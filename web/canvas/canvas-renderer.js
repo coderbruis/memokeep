@@ -97,7 +97,12 @@
       dctx.setTransform(k, 0, 0, k, 0, 0);
       drawPaper(dctx);
       // 横线和方格预览只存内容。松手复用像素时也要先铺好当前倍率的纸张。
-      if (released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
+      // 当前层的文本和便利贴用 DOM 编辑。仅在其上还有内容时才分配透明画布。
+      const upper = scene.aboveNotes;
+      const split = upper && visible.length && shared.layers.aboveActive(visible.at(-1).element) &&
+        visible.some(e => e.note && shared.layers.canEdit(e.element));
+      if (!split && upper?.width) upper.width = upper.height = 0;
+      if (!split && released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
         dctx.restore();
         return;
       }
@@ -116,19 +121,40 @@
       const left = (-view.x - 2) / view.z, top = (-view.y - 2) / view.z;
       const right = (shared.width - view.x + 2) / view.z, bottom = (shared.height - view.y + 2) / view.z;
       let plainColor = null;
+      let ctx = dctx, foreground;
+      if (split) {
+        if (upper.width !== dry.width) upper.width = dry.width;
+        if (upper.height !== dry.height) upper.height = dry.height;
+        foreground = upper.getContext('2d');
+        foreground.clearRect(0, 0, upper.width, upper.height);
+        foreground.save();
+        foreground.beginPath();
+        foreground.rect(0, 0, Math.round(shared.width * k), Math.round(shared.height * k));
+        foreground.clip();
+        foreground.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
+        foreground.beginPath();
+        for (const p of pages.values()) { const q = pageRect(p); foreground.rect(q.x, q.y, q.w, q.h); }
+        foreground.clip();
+      }
       for (const entry of visible) {
         const b = entry.element.bounds;
         if (b && (b.maxX < left || b.minX > right || b.maxY < top || b.minY > bottom)) continue;
+        if (foreground && ctx === dctx && shared.layers.aboveActive(entry.element)) {
+          ctx = foreground;
+          plainColor = null;
+        }
         // 普通笔只需切换颜色。逐笔填充，保留交叉处的透明度；特殊笔与图片自行保存、恢复状态。
         if (entry.path && !NS.APPEARANCE[entry.tool]) {
           if (plainColor !== entry.color) {
             plainColor = entry.color;
-            dctx.fillStyle = rgba(plainColor);
+            ctx.fillStyle = rgba(plainColor);
           }
-          dctx.fill(entry.path);
-        } else if (entry.path) paintStroke(dctx, entry.path, entry.tool, entry.color);
-        else if (entry.image) NS.drawCanvasImage(dctx, entry.element.bounds, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
+          ctx.fill(entry.path);
+        } else if (entry.path) paintStroke(ctx, entry.path, entry.tool, entry.color);
+        else if (entry.image) NS.drawCanvasImage(ctx, entry.element.bounds, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
+        else if (entry.note && shared.layers && !shared.layers.canEdit(entry.element)) NS.paintLayerNote(ctx, entry, shared.ink, drawDry);
       }
+      foreground?.restore();
       dctx.restore();
     }
     function drawDryIncremental(entries) {

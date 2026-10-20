@@ -23,7 +23,8 @@ const ReviewPresentation = (() => {
     const parts = []; let start = 0;
     for (const match of String(value || '').matchAll(imagePattern)) {
       if (match.index > start) parts.push({ text: String(value).slice(start, match.index) });
-      parts.push({ reference: match[2], alt: match[1], width: Math.max(20, Math.min(100, Number(match[3]) || 48)), token: match[0] });
+      const defaultWidth = match[1] === '画布快照' ? 100 : 48;
+      parts.push({ reference: match[2], alt: match[1], width: Math.max(20, Math.min(100, Number(match[3]) || defaultWidth)), token: match[0] });
       start = match.index + match[0].length;
     }
     if (start < String(value || '').length) parts.push({ text: String(value).slice(start) });
@@ -31,6 +32,7 @@ const ReviewPresentation = (() => {
   }
   function imageNode(part) {
     const image = element('img', 'card-inline-image');
+    if (part.alt === '画布快照') image.dataset.canvasSnapshot = '1';
     image.alt = part.alt || '卡片图片'; image.dataset.reference = part.reference;
     image.dataset.width = String(part.width); image.style.width = `${part.width}%`;
     image.draggable = false;
@@ -243,9 +245,11 @@ const ReviewPresentation = (() => {
         });
         body.appendChild(historySection);
         const source = element('section', 'review-memory-section');
-        source.appendChild(element('h4', '', '来源笔记'));
-        source.appendChild(element('strong', 'review-memory-note-title', note?.title || '手动创建'));
-        if (note) {
+        const canvas = card.canvasSource?.canvasId && globalThis.MemoKeepDesktopCanvasCards?.describe(card);
+        source.appendChild(element('h4', '', canvas ? '来源画布' : '来源笔记'));
+        source.appendChild(element('strong', 'review-memory-note-title', canvas?.title || note?.title || '手动创建'));
+        if (canvas?.missing) source.appendChild(element('p', 'review-memory-excerpt', '原画布已删除，快照仍可复习'));
+        if (note && !canvas) {
           let content = note.content || '';
           if (note.metadata?.editorMode === 'note' && note.metadata?.noteContentInitialized) {
             const template = document.createElement('template');
@@ -254,7 +258,9 @@ const ReviewPresentation = (() => {
             content = template.content.textContent || '';
           }
           source.appendChild(element('p', 'review-memory-excerpt', content.slice(0, 600) || '暂无正文'));
-          const openSource = element('button', 'review-memory-source-link', '查看原文 →');
+        }
+        if (canvas ? !canvas.missing : note) {
+          const openSource = element('button', 'review-memory-source-link', canvas ? '定位原图 →' : '查看原文 →');
           openSource.type = 'button'; openSource.onclick = () => sourceButton.click(); source.appendChild(openSource);
         }
         body.appendChild(source);

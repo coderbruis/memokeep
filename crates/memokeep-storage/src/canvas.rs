@@ -257,6 +257,7 @@ pub struct ApplyReport {
 #[serde(rename_all = "camelCase")]
 pub struct CanvasInfo {
     pub canvas_id: String,
+    pub generation: i64,
     pub title: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -697,7 +698,7 @@ impl CanvasStore {
             None => None,
         };
         let mut stmt = self.conn.prepare(
-            "SELECT canvas_id, title, created_at, updated_at, paper, layout FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
+            "SELECT canvas_id, title, created_at, updated_at, paper, layout, generation FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
         )?;
         let rows = stmt.query_map([], |r| {
             let paper: Option<String> = r.get(4)?;
@@ -705,7 +706,7 @@ impl CanvasStore {
             let paper = paper.and_then(|text| serde_json::from_str(&text).ok());
             let layout: Option<String> = r.get(5)?;
             let layout = layout.and_then(|text| serde_json::from_str(&text).ok());
-            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper, layout })
+            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper, layout, generation: r.get(6)? })
         })?;
         let mut out = Vec::new();
         for row in rows {

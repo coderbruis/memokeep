@@ -94,6 +94,7 @@
     }
     async function importFile(file) {
       if (ctx.readOnly) return;
+      if (ctx.layers?.writable === false) return ctx.toast('请先选择可写图层');
       // 连续粘贴时一次只解码一张大图。离开画布前也要等资源入库、元素写入。
       const task = Promise.resolve(importing).then(() => insertFile(file));
       importing = task;
@@ -138,7 +139,7 @@
     function visibleImages() {
       if (source !== ctx.visible) {
         source = ctx.visible;
-        pictures = source.filter(entry => entry.image);
+        pictures = source.filter(entry => entry.image && (!ctx.layers || ctx.layers.canEdit(entry.element)));
       }
       return pictures;
     }

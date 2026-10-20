@@ -37,6 +37,7 @@ fn free_edition_allows_three_writable_canvases() {
         assert!(s.create_canvas(id, id, i as i64, &FreeQuota).is_ok());
     }
     let err = s.create_canvas("d", "d", 10, &FreeQuota);
+    assert!(s.list_canvases(&FreeQuota).is_ok_and(|rows| rows.iter().all(|c| c.generation == 1)));
     assert!(matches!(err, Err(CanvasError::QuotaExceeded { limit: 3 })));
     assert_eq!(err.map_err(|e| e.to_string()).err().as_deref(), Some("免费版可写 3 张画布，开通会员后不限数量"));
 

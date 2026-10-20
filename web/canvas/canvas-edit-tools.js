@@ -173,6 +173,7 @@
   }
   // 快速平移会淘汰视口缓存。整板仍跟踪屏外笔迹，删除、撤销和换版也会同步更新。
   function currentStroke(ctx, e) {
+    if (ctx.layers && !ctx.layers.canEdit(e)) return false;
     const entry = ctx.cache.get(e.elementId);
     return entry ? entry.element.version === e.version : !!ctx.overview?.get(e.elementId, e.version);
   }
@@ -221,6 +222,7 @@
         for (const job of waiting) job.elements = job.elements.filter(e => !ids.has(e.elementId));
       },
       flush() { return ctx.enqueue(() => run(true)); },
+      cancelPending() { clearTimeout(timer); waiting.length = 0; },
       get pending() { return waiting.length > 0; },
       dispose() { disposed = true; clearTimeout(timer); waiting.length = 0; },
     };
@@ -234,7 +236,12 @@
     bar.className = 'mkc-edit-bar mkc-glass';
     root.append(svg, bar);
     let drag, box, selected = [], clip = [], shape = 'line', mode = 'free', epoch = 0;
-    const active = () => !ctx.readOnly && (['shape', 'text', 'lasso'].includes(tools.tool) || selected.length > 0);
+    // 制卡保留原来的圈选范围，与当前可编辑图层的笔画选集分开。
+    let region = null;
+    const cardLasso = () => tools.tool === 'lasso' && !!ctx.cards;
+    const canSelect = () => tools.tool === 'shape' || tools.tool === 'lasso';
+    const active = () => cardLasso() || (!ctx.readOnly && ctx.layers?.writable !== false && (canSelect() || tools.tool === 'text'));
+    const editable = e => !ctx.layers || ctx.layers.canEdit(e);
     const screen = p => ({ x: p.x * ctx.view.z + ctx.view.x, y: p.y * ctx.view.z + ctx.view.y });
     function previewLine(style) {
       const line = document.createElementNS(svg.namespaceURI, 'polyline');
@@ -342,7 +349,7 @@
       svg.replaceChildren();
       bar.hidden = !active();
       if (bar.hidden) return;
-      if (tools.tool === 'shape' || (tools.tool !== 'lasso' && tools.tool !== 'text' && selected.length)) {
+      if (tools.tool === 'shape') {
         if (selected.length) {
           box = bounds(selected.flatMap(e => corners(e.bounds)));
           renderSelection(box);
@@ -353,10 +360,17 @@
       }
       bar.classList.remove('mkc-shape-bar');
       if (tools.tool === 'text') { bar.textContent = '轻点画布插入文本框'; return; }
-      if (!selected.length) { box = null; return show({ free: '自由圈选', rect: '矩形框选', ...(clip.length ? { paste: '粘贴' } : {}) }, mode); }
+      const make = cardLasso() && region ? { card: '制卡' } : {};
+      if (!selected.length) {
+        box = null;
+        if (region) preview([[...region.polygon, region.polygon[0]]]);
+        return show({ ...make, free: '自由圈选', rect: '矩形框选',
+          ...(clip.length && !ctx.readOnly && ctx.layers?.writable !== false ? { paste: '粘贴' } : {}),
+          ...(region ? { close: '完成' } : {}) }, mode);
+      }
       box = bounds(selected.flatMap(e => corners(e.bounds)));
       renderSelection(box);
-      show({ ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
+      show({ ...make, ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
         flipH: '水平翻转', rot90: '旋转90°', copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
         color: '应用笔色', png: '图片', remove: '删除', close: '完成' });
       if (!words) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
@@ -365,6 +379,7 @@
     }
     function reset() {
       epoch++;
+      region = null;
       drag?.session.cancel();
       selected = []; box = null;
       render();
@@ -375,10 +390,10 @@
       ctx.enqueue(async () => {
         if (ticket !== epoch || !active()) return;
         const candidates = ctx.visible
-          .filter(({ element: e }) => e.kind === 'stroke'
+          .filter(({ element: e }) => e.kind === 'stroke' && editable(e)
             && worldPt.x >= e.bounds.minX - tol && worldPt.x <= e.bounds.maxX + tol
             && worldPt.y >= e.bounds.minY - tol && worldPt.y <= e.bounds.maxY + tol)
-          .sort((a, b) => b.element.z - a.element.z);
+          .reverse();
         if (!candidates.length) { selected = []; render(); return; }
         const ids = await ink.hit(candidates.map(en => ({ id: en.element.elementId, bytes: en.element.payload })), [worldPt.x, worldPt.y], tol);
         if (ticket !== epoch || !active()) return;
@@ -399,34 +414,8 @@
         render();
       });
     }
-    function shapeCandidatesAt(worldPt, tol) {
-      return ctx.visible
-        .filter(({ element: e }) => e.kind === 'stroke'
-          && Math.max(e.bounds.maxX - e.bounds.minX, e.bounds.maxY - e.bounds.minY) >= 36
-          && worldPt.x >= e.bounds.minX - tol && worldPt.x <= e.bounds.maxX + tol
-          && worldPt.y >= e.bounds.minY - tol && worldPt.y <= e.bounds.maxY + tol)
-        .sort((a, b) => b.element.z - a.element.z);
-    }
-    function hasShapeCandidateNear(worldPt) {
-      return !ctx.readOnly && shapeCandidatesAt(worldPt, 22 / ctx.view.z).length > 0;
-    }
-    async function tryTapSelectShape(worldPt) {
-      if (ctx.readOnly) return false;
-      const tol = 22 / ctx.view.z;
-      const candidates = shapeCandidatesAt(worldPt, tol);
-      if (!candidates.length) return false;
-      const ticket = ++epoch;
-      const ids = await ink.hit(candidates.map(en => ({ id: en.element.elementId, bytes: en.element.payload })), [worldPt.x, worldPt.y], tol);
-      if (ticket !== epoch || ctx.readOnly) return false;
-      const hitSet = new Set(ids);
-      const found = candidates.find(en => hitSet.has(en.element.elementId));
-      if (!found) return false;
-      selected = [found.element];
-      render();
-      return true;
-    }
     function selectElements(list) {
-      if (ctx.readOnly || !list?.length) return;
+      if (!active() || !canSelect() || !list?.length || !list.every(editable)) return;
       epoch++;
       selected = list.slice();
       render();
@@ -435,8 +424,9 @@
       const ticket = ++epoch;
       ctx.enqueue(async () => {
         if (ticket !== epoch) return;
-        const hits = await strokesInSelection(ink, ctx.visible, poly, () => ticket !== epoch);
+        const hits = ctx.readOnly ? [] : await strokesInSelection(ink, ctx.visible.filter(en => editable(en.element)), poly, () => ticket !== epoch);
         if (ticket !== epoch) return;
+        if (cardLasso()) region = { bounds: bounds(poly), polygon: poly };
         selected = hits;
         render();
       });
@@ -452,6 +442,7 @@
     }
     function replace(removed, prepare) {
       const ticket = ++epoch;
+      region = null;
       selected = []; box = null;
       render();
       ctx.enqueue(async () => {
@@ -459,7 +450,7 @@
         const added = await prepare();
         await commitEdit(removed, added, await toEntries(added), () => {
           ctx.record({ added, removed });
-          if (ticket === epoch && (tools.tool === 'lasso' || tools.tool === 'shape' || (added.length && tools.tool === 'pen'))) { selected = added.slice(); render(); }
+          if (ticket === epoch && canSelect()) { selected = added.slice(); render(); }
         });
       });
     }
@@ -540,7 +531,7 @@
       });
     }
     const shapeTimers = new Set();
-    function scheduleShapeSnap(source, shapePaths, baseStyle, delayMs = 1000) {
+    function scheduleShapeSnap(source, shapePaths, baseStyle, selectionTicket) {
       if (!source?.length || !shapePaths?.length) return;
       const run = () => {
         if (ctx.disposed || ctx.readOnly) return;
@@ -549,7 +540,7 @@
           shapeTimers.add(retry);
           return;
         }
-        const style = { ...(baseStyle || tools.strokeStyle({}).style), tool: NS.TOOL.FINELINER, flags: 0, speed: 0 };
+        const style = { ...baseStyle, tool: NS.TOOL.FINELINER, flags: 0, speed: 0 };
         ctx.enqueue(async () => {
           if (ctx.disposed || ctx.readOnly || !source.every(e => currentStroke(ctx, e))) return;
           const added = [];
@@ -565,17 +556,18 @@
           if (ctx.disposed || ctx.readOnly || !source.every(e => currentStroke(ctx, e))) return;
           await commitEdit(source, added, entries, () => {
             ctx.record({ added, removed: source });
-            if (!drag && !ctx.inkBusy && !selected.length) {
+            // 只有主动使用图形工具且期间没有切换工具或选区，规整后才显示控制点。
+            if (tools.tool === 'shape' && selectionTicket === epoch && !drag && !ctx.inkBusy && !selected.length) {
               selected = added.slice();
               render();
             }
           });
         });
       };
-      const timer = setTimeout(() => { shapeTimers.delete(timer); run(); }, delayMs);
+      const timer = setTimeout(() => { shapeTimers.delete(timer); run(); }, 1000);
       shapeTimers.add(timer);
     }
-    function draw(paths, onCommitted) {
+    function draw(paths, snapPaths) {
       if (!paths.length) return;
       const style = { ...tools.strokeStyle({}).style, tool: NS.TOOL.FINELINER, flags: 0, speed: 0 };
       const ticket = ++epoch;
@@ -591,8 +583,8 @@
         if (!added.length) return;
         await commitEdit([], added, await toEntries(added), () => {
           ctx.record({ added, removed: [] });
-          if (onCommitted) onCommitted(added);
-          else if (ticket === epoch && (tools.tool === 'lasso' || tools.tool === 'shape')) { selected = added.slice(); render(); }
+          if (snapPaths) scheduleShapeSnap(added, snapPaths, style, ticket);
+          else if (ticket === epoch && tools.tool === 'shape') { selected = added.slice(); render(); }
         });
       });
     }
@@ -607,6 +599,8 @@
       if (tools.tool === 'shape' && !selected.length) { shape = id; render(); return; }
       if (id === 'free' || id === 'rect') { mode = id; reset(); return; }
       if (id === 'close') return reset();
+      if (id === 'card' && region && cardLasso()) return ctx.cards.create(region);
+      if (ctx.readOnly || ctx.layers?.writable === false) return;
       if (id === 'paste' && clip.length) {
         const b = bounds(clip.flatMap(e => corners(e.bounds)));
         const p = ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
@@ -641,10 +635,7 @@
       const start = ctx.toWorld(p);
       if (tools.tool === 'text') { notes.createText(start); tools.selectTool('pen'); return true; }
       const handle = hitHandle(p);
-      if (!handle) {
-        reset();
-        if (!['shape', 'text', 'lasso'].includes(tools.tool)) return false;
-      }
+      if (!handle) reset();
       drag = { id: e.pointerId, start, handle, originBox: box ? { ...box } : null, points: [start],
         session: ctx.sessions.open('edit', () => { clearTimeout(drag.timer); drag = null; render(); }) };
       return true;
@@ -703,7 +694,7 @@
         if (end) {
           render();
           if (shape === 'auto' && !snapped && paths.length) {
-            draw([points], added => scheduleShapeSnap(added, paths, null, 1000));
+            draw([points], paths);
           } else draw(paths);
         } else if (shape === 'auto') {
           drag.snapped = false;
@@ -713,7 +704,7 @@
         } else preview(paths, false);
       } else if (end) {
         svg.replaceChildren();
-        if (movedPx < 14) { tapSelect(start); return true; }
+        if (movedPx < 14) { if (!ctx.readOnly) tapSelect(start); else reset(); return true; }
         const poly = mode === 'rect' ? corners(bounds([start, p])) : points;
         if (poly.length >= 3) select(poly);
         else reset();
@@ -735,7 +726,7 @@
       shapeTimers.clear();
       disposeNatural();
     };
-    return { natural, restoreWord, selectElements, scheduleShapeSnap, hasShapeCandidateNear, tryTapSelectShape, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
+    return { natural, restoreWord, selectElements, scheduleShapeSnap, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
       get selecting() { return selected.length > 0; } };
   }
   // 实时图形美化：仅对明显的大尺寸几何图形（大括号、圆/椭圆、矩形、三角、长直线）自动规整，避免误触普通手写字迹。

@@ -217,7 +217,7 @@
           <label class="mkc-switch-row"><span>自动取消选择</span><input type="checkbox" class="mkc-switch" data-s="autoDeselect"></label>
           <label class="mkc-switch-row"><span>仅擦除荧光笔笔迹</span><input type="checkbox" class="mkc-switch" data-s="hlOnly"></label>
         </div>
-        <button type="button" class="mkc-er-clear" data-act="eraser-clear"><span>清除当前页笔迹（保留跨页笔迹）</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M10 12l4 4m0-4l-4 4"/></svg></button>
+        <button type="button" class="mkc-er-clear" data-act="eraser-clear"><span>清除本层当前页笔迹（保留跨页笔迹）</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M10 12l4 4m0-4l-4 4"/></svg></button>
       </div>`;
 
   /** ctx 即编辑器的 shared（见 canvas-editor.js 的「模块共用」）。 */
@@ -707,7 +707,7 @@
     toolbar.addEventListener('click', e => {
       if (suppressClick) { suppressClick = false; return; }
       const b = e.target.closest('button');
-      if (!b || ctx.readOnly) return;
+      if (!b || (ctx.readOnly && !(ctx.cards && b.dataset.tool === 'lasso'))) return;
       if (b.dataset.color) { color = Number(b.dataset.color) >>> 0; savePens(); renderSwatches(); return; }
       if (b.dataset.size) { pens[penKey].size = Number(b.dataset.size); savePens(); renderSwatches(); return; }
       if (b.dataset.act === 'cur') {

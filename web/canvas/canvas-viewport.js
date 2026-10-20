@@ -131,6 +131,10 @@
   function createGestureView(o) {
     let session = null, queued = 0;
     const view = o.view;
+    function transformDry(transform) {
+      o.dry.style.transform = transform;
+      if (o.aboveNotes) o.aboveNotes.style.transform = transform;
+    }
 
     function begin() {
       if (session) return false;
@@ -150,7 +154,7 @@
       }
       const d = session.dry, ds = view.z / d.z, dx = view.x - d.x * ds, dy = view.y - d.y * ds;
       const preview = o.overview.paint(view, { dx, dy, ds, width, height, base: d });
-      o.dry.style.transform = tf(dx, dy, d.lite ? ds / LITE_RES : ds);
+      transformDry(tf(dx, dy, d.lite ? ds / LITE_RES : ds));
       const far = ds < 0.7 || ds > 1.6 || Math.abs(dx) > width * 0.3 || Math.abs(dy) > height * 0.3;
       // 刚开图时底图可能尚未完成。即使只拖动一点，也要用已加载的内容补齐露出的边缘。
       const exposed = dx > 0 || dy > 0 || dx + width * ds < width || dy + height * ds < height;
@@ -185,7 +189,7 @@
     function rebase() {
       session.dry = { x: view.x, y: view.y, z: view.z, lite: true, at: performance.now() };
       o.renderDry(o.size().dpr * LITE_RES);
-      o.dry.style.transform = tf(0, 0, 1 / LITE_RES);
+      transformDry(tf(0, 0, 1 / LITE_RES));
     }
 
     /**
@@ -205,6 +209,7 @@
       session = null;
       cancelRebase();
       for (const el of [o.dry, ...layers]) { el.style.transform = ''; el.style.willChange = ''; }
+      if (o.aboveNotes) o.aboveNotes.style.transform = '';
       o.overview.hide();
     }
 

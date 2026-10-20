@@ -17,7 +17,7 @@ const MemoKeepCardEditor = (() => {
     });
     function serialize(node) {
       if (node.nodeType === 3) return node.nodeValue;
-      if (node.tagName === 'IMG') return `![图片](${node.dataset.reference}#w=${node.dataset.width || 48})`;
+      if (node.tagName === 'IMG') return `![${node.dataset.canvasSnapshot ? '画布快照' : '图片'}](${node.dataset.reference}#w=${node.dataset.width || 48})`;
       if (node.tagName === 'BR') return '\n';
       const text = Array.from(node.childNodes).map(serialize).join('');
       return ['DIV', 'P'].includes(node.tagName) ? text + '\n' : text;
@@ -279,6 +279,7 @@ const MemoKeepCardEditor = (() => {
       formats?.reset(info.card || {});
       setSaving(false); error(''); $('cardTagDraft').value = ''; $('cardTags').value = tags().join(', '); baseline = values();
       source = info.sourceText || ''; sourceName = info.sourceTitle || '';
+      if (info.card?.canvasSource?.canvasId) sourceName = window.MemoKeepDesktopCanvasCards.describe(info.card).label;
       $('cardSourceName').textContent = sourceName || (info.hasSource ? '来源笔记不可用' : '手动创建');
       $('cardSourceExcerpt').textContent = source || (info.hasSource ? '来源不可用' : '未关联笔记');
       $('cardSourceExpand').hidden = !source; $('cardSourceExpand').setAttribute('aria-expanded', 'false'); $('cardSourceExpand').textContent = '查看原文'; $('cardSourceExcerpt').hidden = true; $('cardSourceExcerpt').classList.remove('is-expanded');

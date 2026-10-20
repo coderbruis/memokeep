@@ -13,6 +13,7 @@
         const planned = Array.isArray(planIds) ? new Set(planIds) : null;
         // options.key：单独复习某几张（比如笔记里的「现在复习」），不打断今天的整轮。
         runtime.reviewSessionKey = options.key ? String(options.key) : planned ? 'daily-plan' : scopeOnly === true && environment.cardScope.type !== 'all' ? `${environment.cardScope.type}:${environment.cardScope.id}${environment.cardScope.point ? `:${environment.cardScope.point}` : ''}` : 'all';
+        if (scopeOnly === true && environment.cardScope.source) runtime.reviewSessionKey += `:source:${environment.cardScope.source}`;
         const candidates = (scopeOnly === true ? cardsInScope().filter(card => card.status === 'active' && card.dueAt <= now()) : dueCards()).filter(card => !planned || planned.has(card.id));
         const prioritized = ReviewSession.priority(candidates);
         runtime.reviewScopeIds = (scopeOnly === true ? cardsInScope() : store.data.cards).filter(card => !planned || planned.has(card.id)).map(card => card.id);

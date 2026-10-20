@@ -54,19 +54,35 @@
       const type = helpers.cardFormats?.formatLabel(card) || '问答卡';
       const item = state.knowledge.itemById(card.knowledgeItemId);
       const sourceDocument = documentById(item?.documentId);
+      const canvas = card.canvasSource?.canvasId && root.MemoKeepDesktopCanvasCards?.describe(card);
       $('#cardDetailId').value = card.id;
       presentation.renderContent($('#cardDetailQuestion'), card.question, card);
       presentation.renderAnswer($('#cardDetailAnswer'), card.answer, card);
       $('#cardDetailMeta').innerHTML = `
         <span><small>所属知识库</small><strong>${escapeHtml(cardLibraryLabel(card))}</strong></span>
-        <span><small>来源笔记</small><strong>${escapeHtml(cardSourceNoteLabel(card))}</strong></span>
+        <span><small>${canvas ? '来源画布' : '来源笔记'}</small><strong>${escapeHtml(canvas ? canvas.title : cardSourceNoteLabel(card))}</strong></span>
         <span><small>学习状态</small><strong>${cardStageMeta[stage].label}</strong></span>
         <span><small>累计复习</small><strong>${Number(card.reviewCount || 0)} 次</strong></span>
         <span><small>卡片类型</small><strong>${escapeHtml(type)}</strong></span>
         ${card.tags?.length ? `<div class="card-detail-tags">${card.tags.map(tag => `<i>${escapeHtml(tag)}</i>`).join('')}</div>` : ''}`;
       // 制卡标记：卡片来自笔记的哪一段，可以「定位到原文」；原文删掉了就提示一下。
       const anchor = card.sourceAnchor, anchorDocument = anchor && documentById(anchor.documentId);
-      if (anchor && root.MemoKeepCardAnchors) {
+      if (canvas) {
+        const row = document.createElement('div');
+        row.className = `card-detail-anchor${canvas.missing ? ' is-missing' : ''}`;
+        row.innerHTML = canvas.missing
+          ? '<span>原画布已删除，快照仍可复习</span>'
+          : '<svg aria-hidden="true"><use href="#icon-canvas"></use></svg><span>画布选区快照</span><button type="button" class="secondary" data-canvas-locate>定位原图</button>';
+        row.querySelector('[data-canvas-locate]')?.addEventListener('click', () => {
+          $('#cardDetailDialog').close();
+          void root.MemoKeepCanvas.locateCard(card);
+        });
+        $('#cardDetailMeta').appendChild(row);
+        if (!canvas.missing) root.MemoKeepDesktopCanvasCards.offerComparison(card, row, () => {
+          $('#cardDetailDialog').close();
+          void root.MemoKeepCanvas.locateCard(card, true);
+        });
+      } else if (anchor && root.MemoKeepCardAnchors) {
         const holder = document.createElement('div');
         holder.innerHTML = anchorDocument?.metadata?.editorMode === 'note' && anchorDocument.metadata.noteContentInitialized ? sanitizeRichNoteContent(anchorDocument.metadata.noteContent || '').replace(/<\/(p|h[1-6]|li|blockquote|pre|div)>/gi, '$&\n') : renderMarkdown(anchorDocument?.content || '');
         const status = anchorDocument ? root.MemoKeepCardAnchors.resolve(holder.textContent, anchor).status : 'missing';

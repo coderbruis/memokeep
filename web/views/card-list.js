@@ -38,12 +38,12 @@
       const weakPoints = root.MemoKeepPointRecall?.weakCount(card) || 0;
       const answer = isPoint ? String(card.answer || '').replace(/\*\*/g, '').split('\n').filter(Boolean).join(' · ') : summary(card.answer);
       return `
-        <tr class="card-table-row ${isSelected ? 'selected' : ''}" data-card-row="${escapeHtml(card.id)}" tabindex="0" aria-label="编辑卡片：${question}">
+        <tr class="card-table-row ${isSelected ? 'selected' : ''}" data-card-row="${escapeHtml(card.id)}" tabindex="0" aria-label="${card.canvasSource ? '查看' : '编辑'}卡片：${question}">
           <td class="card-select-cell"><input type="checkbox" data-select-card="${escapeHtml(card.id)}" ${isSelected ? 'checked' : ''} aria-label="选择卡片：${question}"></td>
           <td class="card-content-cell">
             <strong class="card-row-question" title="${question}">${isPoint ? '<span class="card-point-badge">知识点</span>' : ''}<span class="card-row-question-text">${question}</span></strong>
             ${answer ? `<div class="card-row-answer">${escapeHtml(answer)}</div>` : ''}
-            ${source || tags.length ? `<div class="card-row-meta">${source ? `<span class="card-row-source">${icon('file-text')}${escapeHtml(source)}</span>` : ''}${tags.map(tag => `<button type="button" class="card-row-tag" data-card-tag="${escapeHtml(tag)}" title="只看标签「${escapeHtml(tag)}」">#${escapeHtml(tag)}</button>`).join('')}${weakPoints ? `<button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button>` : ''}</div>` : weakPoints ? `<div class="card-row-meta"><button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button></div>` : ''}
+            ${source || tags.length ? `<div class="card-row-meta">${source ? `<span class="card-row-source">${icon(card.canvasSource ? 'canvas' : 'file-text')}${escapeHtml(source)}</span>` : ''}${tags.map(tag => `<button type="button" class="card-row-tag" data-card-tag="${escapeHtml(tag)}" title="只看标签「${escapeHtml(tag)}」">#${escapeHtml(tag)}</button>`).join('')}${weakPoints ? `<button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button>` : ''}</div>` : weakPoints ? `<div class="card-row-meta"><button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button></div>` : ''}
           </td>
           <td class="card-status-cell"><span class="card-stage-badge ${stage}">${STAGE_LABEL[stage] || cardStageMeta[stage].label}</span></td>
           ${renderHistoryCell(card)}
@@ -56,11 +56,27 @@
         </tr>`;
     }
 
+    function renderSources(scopedCards) {
+      const host = $('#cardSourceFilters');
+      if (!host || !root.MemoKeepCanvasCards) return;
+      const selected = runtime.cardScope.source || 'all';
+      const cards = selected === 'all' ? scopedCards : cardsInScope({ ignoreSource: true });
+      host.hidden = !cards.length && selected === 'all';
+      const sourceOf = root.MemoKeepCanvasCards.sourceLookup(state.read());
+      const counts = { all: cards.length, manual: 0, note: 0, canvas: 0 };
+      for (const card of cards) counts[sourceOf(card)]++;
+      const names = { all: '全部来源', manual: '自定义', note: '笔记', canvas: '画布' };
+      host.innerHTML = Object.entries(names).map(([id, name]) =>
+        `<button type="button" data-card-source="${id}" aria-pressed="${id === selected}" ${id !== 'all' && !counts[id] && id !== selected ? 'disabled' : ''}>${name}<span>${counts[id]}</span></button>`
+      ).join('');
+    }
+
     function render() {
       closeCardContentMenus();
       renderCardWorkspace();
       const scopedCards = cardsInScope();
-      const tagScope = JSON.stringify(runtime.cardScope);
+      renderSources(scopedCards);
+      const tagScope = JSON.stringify([runtime.cardScope.type, runtime.cardScope.id, runtime.cardScope.point]);
       if (runtime.cardTagScopeKey !== tagScope) { runtime.selectedCardTags.clear(); runtime.cardTagScopeKey = tagScope; $('#cardTagSearch').value = ''; $('#cardTagFilter').open = false; }
       const query = $('#cardSearch')?.value?.trim().toLowerCase() || '';
       const existingCardIds = new Set(state.cards.all.map(card => card.id));
@@ -98,7 +114,7 @@
         sourceLabel: query && helpers.createSourceLabelLookup ? helpers.createSourceLabelLookup() : sourceLabel, matchesTags: matchesCardTags });
       const pageCards = paginateCards(matchingCards, query);
       const visibleCardIds = pageCards.map(card => card.id);
-      const hasFilters = Boolean(query || runtime.activeCardFilter !== 'all' || runtime.activeCardKind !== 'all' || runtime.activeCardRecall !== 'all' || runtime.activeCardLibraryFilter !== 'all' || runtime.selectedCardTags.size);
+      const hasFilters = Boolean((runtime.cardScope.source && !scopedCards.length) || query || runtime.activeCardFilter !== 'all' || runtime.activeCardKind !== 'all' || runtime.activeCardRecall !== 'all' || runtime.activeCardLibraryFilter !== 'all' || runtime.selectedCardTags.size);
       renderCardTagFilters(scopedCards, matchingCards.length);
       const advancedCount = Number(runtime.activeCardKind !== 'all') + Number(runtime.activeCardRecall !== 'all') + Number(runtime.activeCardLibraryFilter !== 'all') + runtime.selectedCardTags.size;
       const filterCount = $('#cardAdvancedCount');
@@ -142,7 +158,7 @@
     }
 
     function paginateCards(cards, query) {
-      const filterKey = JSON.stringify([runtime.cardScope.type, runtime.cardScope.id, query, runtime.activeCardFilter, runtime.activeCardLibraryFilter, [...runtime.selectedCardTags].sort(), runtime.cardTagMatchMode]);
+      const filterKey = JSON.stringify([runtime.cardScope, query, runtime.activeCardFilter, runtime.activeCardLibraryFilter, [...runtime.selectedCardTags].sort(), runtime.cardTagMatchMode]);
       if (filterKey !== runtime.cardPageFilterKey) {
         runtime.cardPage = 1;
         runtime.cardPageFilterKey = filterKey;

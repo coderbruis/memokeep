@@ -14,7 +14,10 @@
   const runtime = () => application.cards.runtime;
   const now = () => applicationShell.config.now();
   const esc = value => applicationShell.actions.escapeHtml(String(value ?? ''));
-  const model = () => MemoKeepCardTopics.build(data(), { now: now(), stageOf: card => applicationShell.actions.cardStage(card) });
+  const model = () => MemoKeepCardTopics.build(runtime().cardScope.source
+    ? { ...data(), cards: cardsInScope({ allTopics: true }) } : data(),
+    { now: now(), stageOf: card => applicationShell.actions.cardStage(card),
+      canvasTitle: card => window.MemoKeepDesktopCanvasCards?.describe(card).title });
 
   function ago(at) {
     if (!at) return '还没复习过';
@@ -78,7 +81,7 @@
   function renderDetail(view, scope) {
     const head = $('#cardTopicHead');
     const topic = view.topicById(scope.id);
-    if (!topic) { head.innerHTML = ''; return; }
+    if (!topic) { head.innerHTML = '<button type="button" class="ct-back" data-topic-back>‹ 全部主题</button>'; return; }
     const point = scope.point ? topic.points.find(item => item.id === scope.point) : null;
     const target = point || topic;
     const chip = (id, label, count, active) => `<button type="button" class="ct-point${active ? ' is-active' : ''}" data-topic-point="${esc(id)}" aria-pressed="${active}">${esc(label)}${count ? ` <em>${count}</em>` : ''}</button>`;
@@ -141,7 +144,7 @@
   // ---------- 操作 ----------
   function rerender() { application.views.cards.render(); }
   function openTopic(id, point = null) {
-    runtime().cardScope = { type: 'topic', id, point: point || null };
+    runtime().cardScope = { type: 'topic', id, point: point || null, source: runtime().cardScope.source };
     runtime().selectedCardIds.clear();
     runtime().activeCardFilter = 'all';
     rerender();
@@ -156,7 +159,7 @@
     const topics = [...selected].map(id => view.topicById(id)).filter(Boolean);
     const ids = topics.flatMap(topic => topic.dueIds);
     if (!ids.length) return;
-    await application.operations.review.startReview(false, ids, { key: `topics:${topics.map(topic => topic.id).sort().join(',')}` });
+    await application.operations.review.startReview(true, ids, { key: `topics:${topics.map(topic => topic.id).sort().join(',')}` });
   }
 
   function onClick(event) {
@@ -169,7 +172,7 @@
     if (!target || !ready()) return;
     if (target.dataset.cardView) {
       mode = target.dataset.cardView; store.set(VIEW_KEY, mode);
-      if (mode === 'topics' && runtime().cardScope.type !== 'topic') runtime().cardScope = { type: 'all', id: '' };
+      if (mode === 'topics' && runtime().cardScope.type !== 'topic') runtime().cardScope = { type: 'all', id: '', source: runtime().cardScope.source };
       if (mode === 'list' && runtime().cardScope.type === 'topic') { /* 详情本身就是列表，不变 */ }
       rerender(); return;
     }
@@ -180,7 +183,7 @@
     if (target.dataset.topicOpen) { event.stopPropagation(); openTopic(target.dataset.topicOpen); return; }
     if (target.hasAttribute('data-topic-clear')) { selected.clear(); render(); return; }
     if (target.hasAttribute('data-topic-review-selected')) { void reviewSelected(); return; }
-    if (target.hasAttribute('data-topic-back')) { runtime().cardScope = { type: 'all', id: '' }; mode = 'topics'; store.set(VIEW_KEY, mode); rerender(); return; }
+    if (target.hasAttribute('data-topic-back')) { runtime().cardScope = { type: 'all', id: '', source: runtime().cardScope.source }; mode = 'topics'; store.set(VIEW_KEY, mode); rerender(); return; }
     if (target.hasAttribute('data-topic-point')) { openTopic(runtime().cardScope.id, target.dataset.topicPoint || null); return; }
     if (target.classList.contains('ct-tile')) openTopic(target.dataset.topic);
   }

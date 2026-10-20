@@ -125,6 +125,77 @@ for (const engine of [webkit, chromium]) {
     await page.goto('https://canvas.test/');
     await checkToolbarDock(page);
     await checkPaperSeam(page);
+    // 短笔和点画常落在上一笔的命中范围内。书写时每次抬笔都要落库，图形工具仍可主动点选。
+    await page.evaluate(async () => {
+      const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore(), root = document.querySelector('#board');
+      await store.createCanvas('dots', '折笔和点画');
+      const editor = C.mountCanvasEditor(root, { store, ink: C.canvasInk(), canvasId: 'dots' });
+      const get = selector => root.querySelector(selector);
+      const rows = async () => {
+        if (!(await editor.flush()).success) throw Error('点画测试未完成保存');
+        return store.queryViewport('dots', { minX: -1000, minY: -1000, maxX: 2000, maxY: 2000 });
+      };
+      const stroke = (pointerType, points) => {
+        points.forEach(([clientX, clientY], i) => {
+          const end = i === points.length - 1;
+          get('.mkc-wet').dispatchEvent(new PointerEvent(end ? 'pointerup' : i ? 'pointermove' : 'pointerdown', {
+            pointerType, pointerId: 1, clientX, clientY, pressure: .5, buttons: end ? 0 : 1, bubbles: true, cancelable: true,
+          }));
+        });
+        return rows();
+      };
+      // 等待延迟规整确实替换了原笔，再检查它是否错误地打开选框。
+      const waitForSnap = async before => {
+        const id = before.at(-1).elementId;
+        const until = performance.now() + 3500;
+        while (performance.now() < until) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          const after = await rows();
+          if (after.length === before.length && !after.some(e => e.elementId === id)) return;
+        }
+        throw Error('手绘规整没有完成');
+      };
+      const selected = () => !!get('.mkc-edit-bar:not([hidden]) [data-edit=flipV]');
+      try {
+        // 先模拟手指，避免手写笔抬起后的防误触时间窗。
+        let count = 0;
+        for (const type of ['touch', 'mouse', 'pen']) {
+          for (const points of [
+            [[300, 300], [340, 297], [360, 296], [359, 309], [335, 340]],
+            [[343, 310], [345, 311], [346, 312]],
+            [[360, 305], [360, 305]],
+          ]) {
+            const saved = await stroke(type, points);
+            if (saved.length !== ++count || selected())
+              throw Error(type + ' 书写时误选已有笔迹或丢失第 ' + count + ' 笔');
+          }
+        }
+        get('[data-tool=shape]').click();
+        get('[data-edit=rect]').click();
+        await stroke('pen', [[400, 480], [500, 510], [600, 560]]);
+        get('[data-edit=close]').click();
+        await stroke('pen', [[500, 480], [500, 480]]);
+        if (!selected()) throw Error('图形工具无法重新选中矩形');
+        get('[data-edit=rot90]').click();
+        const saved = await rows(), b = saved.at(-1).bounds;
+        if (saved.length !== count + 1 || b.maxX - b.minX >= b.maxY - b.minY)
+          throw Error('选中矩形后旋转未生效或改动了手写笔迹数量');
+        get('[data-edit=close]').click();
+        get('[data-edit=auto]').click();
+        const line = Array.from({ length: 12 }, (_, i) => [300 + i * 15, 400 + i % 2]);
+        await waitForSnap(await stroke('pen', line));
+        if (!selected()) throw Error('主动使用图形工具规整后未选中图形');
+        get('[data-tool=pen][data-type=fountain]').click();
+        get('[data-writing-shape]').click();
+        await waitForSnap(await stroke('pen', line));
+        if (selected()) throw Error('普通笔自动规整后不应弹出图形选框');
+        const panned = await stroke('touch', [[355, 400], [355, 400]]);
+        if (selected() || panned.length !== count + 3) throw Error('手指平移模式下轻点误触选框或落笔');
+        const dotted = await stroke('pen', [[355, 400], [355, 400]]);
+        if (selected() || dotted.length !== count + 4) throw Error('规整后的图形附近吞掉点画');
+        get('[data-writing-shape]').click();
+      } finally { editor.destroy(); }
+    });
     // 整板读取失败后，重新定位应按版本复用条目，不能按同一个 ID 把旧文字盖回去。
     await page.evaluate(async () => {
       const C = window.MemoKeepCanvas, root = document.querySelector('#board'), store = C.createMemoryCanvasStore();

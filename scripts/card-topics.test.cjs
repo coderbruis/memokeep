@@ -43,6 +43,26 @@ test('topicOf: card folder first, then knowledge base; second level is the topic
   assert.deepEqual([of('x1').topicId, of('x1').topicName], ['unfiled', '未分类']);
 });
 
+test('canvas points retain their cards after rename or deletion and respect deeper directories', () => {
+  const d = data(), canvasSource = { canvasId: 'diagram', title: '架构图' };
+  d.cards = [
+    card('a', { knowledgeBaseId: 'kafka', canvasSource, tags: ['消息'] }),
+    card('b', { knowledgeBaseId: 'kafka', canvasSource: { ...canvasSource, generation: 1, title: '原图' } }),
+    card('c', { knowledgeBaseId: 'kafka', canvasSource: { ...canvasSource, generation: 2 } }),
+    card('d', { knowledgeBaseId: 'deep', canvasSource })
+  ];
+  const points = canvasTitle => topics.build(d, { now: NOW, canvasTitle }).topicById('library:kafka').points;
+  const before = topics.topicOf(d.cards[0], d);
+  const renamed = points(() => '副本架构').find(p => p.id === before.pointId);
+  assert.equal(renamed.name, '副本架构');
+  assert.deepEqual(renamed.cardIds, ['a', 'b']);
+  const removed = points().find(p => p.id === before.pointId);
+  assert.equal(removed.name, '架构图');
+  assert.deepEqual(removed.cardIds, renamed.cardIds);
+  assert.notEqual(topics.topicOf(d.cards[2], d).pointId, before.pointId);
+  assert.equal(topics.topicOf(d.cards[3], d).pointId, 'library:deep');
+});
+
 test('build: due, new, weak, retention, minutes and next due per topic and point', () => {
   const view = topics.build(data(), { now: NOW, stageOf: c => c.status === 'paused' ? 'paused' : !c.reviewCount ? 'new' : c.dueAt <= NOW ? 'due' : 'mastered' });
   assert.deepEqual(view.groups.map(group => group.name), ['后端', '英语', '其他'], 'Groups by due, 其他 last');

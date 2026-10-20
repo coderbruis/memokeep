@@ -3,7 +3,7 @@
     function normalize(input = {}) {
       const migratedCards = Array.isArray(input.cards) ? input.cards.map(card => ({
         ...(Object.prototype.hasOwnProperty.call(card,'cardFolderId') ? {cardFolderId:card.cardFolderId || null} : {}),
-        ...Object.fromEntries(['cardType','imageOcclusion','reverseOf','splitFrom','source','favorite','pointKey','pointDocumentId','pointOrphan','pointOptIn','pointHeading','sourceAnchor','sourceAnchorDismissed','pointRecall','recallNote','hardMark','splitHintDismissed','extensions','keyPoints','criteria','formatExtensions','clozeText','blankIndex','clozeGroupId'].filter(key => Object.hasOwn(card, key)).map(key => [key, env.structuredClone(card[key])])),
+        ...Object.fromEntries(['cardType','imageOcclusion','reverseOf','splitFrom','source','favorite','pointKey','pointDocumentId','pointOrphan','pointOptIn','pointHeading','sourceAnchor','canvasSource','sourceAnchorDismissed','pointRecall','recallNote','hardMark','splitHintDismissed','extensions','keyPoints','criteria','formatExtensions','clozeText','blankIndex','clozeGroupId'].filter(key => Object.hasOwn(card, key)).map(key => [key, env.structuredClone(card[key])])),
         id: card.id || config.uid(), knowledgeBaseId: card.knowledgeBaseId || null, knowledgeItemId: card.knowledgeItemId || null, cardNotebookId: card.cardNotebookId || null,
         question: card.question || '', answer: card.answer || '', direction: card.direction || 'forward', tags: card.tags || [],
         status: card.status || 'active', dueAt: Number(card.dueAt || config.now()), lastReviewedAt: card.lastReviewedAt || null,

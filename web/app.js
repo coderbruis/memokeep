@@ -4,6 +4,7 @@ const application = MemoKeepBootstrap.createApplication({
     editor: MemoKeepEditor, views: MemoKeepViews, domain: MemoKeepDomain },
   ports: applicationPorts
 });
+window.MemoKeepDesktopCanvasCards = MemoKeepApplication.createDesktopCanvasCards?.(application, applicationShell, window.MemoKeepCanvasCards);
 const applicationStartup = MemoKeepBootstrap.createStartup({
   window, state: applicationPorts.startupState, hooks: applicationPorts.startupHooks,
   shell: MemoKeepViews.createShellView({ ...applicationPorts.shell, state: applicationPorts.startupState }),

@@ -129,6 +129,65 @@ function setup() {
   return { context, window, document, calls, $, $$, evaluate, listClick, visible, openPopovers, bindOrganization };
 }
 
+test('canvas cards use the ordinary library, survive normalization and refresh only the snapshot', async () => {
+  const { context, evaluate, $, visible, listClick, calls } = setup();
+  const domain = require('../web/domain/canvas-cards.js');
+  const { createDesktopCanvasCards } = require('../web/application/desktop-canvas-cards.js');
+  const images = new Map();
+  context.openNoteTabs = [];
+  context.desktop = {
+    async saveNoteImage({ bytes, mimeType }) {
+      assert.equal(mimeType, 'image/png');
+      const id = crypto.randomUUID();
+      images.set(id, 'data:image/png;base64,' + Buffer.from(bytes).toString('base64'));
+      return { id };
+    },
+    async readNoteImage(id) { return { dataUrl: images.get(id) }; },
+    async deleteNoteImage(id) { images.delete(id); }
+  };
+  context.MemoKeepCanvasCards = domain;
+  const adapter = context.MemoKeepDesktopCanvasCards = createDesktopCanvasCards(evaluate('application'), evaluate('applicationShell'), domain);
+  assert.equal(adapter.describe({ canvasSource: { canvasId: 'blank' } }).title, '未命名画布');
+  const dataUrl = 'data:image/png;base64,aW5r';
+  const canvasSource = { canvasId: 'math', title: '几何 <图>', generation: 2, bounds: { minX: 0, minY: 10, maxX: 60, maxY: 50 }, elementIds: ['stroke-1'] };
+  const card = await adapter.save({ question: '  勾股定理？  ', dataUrl, canvasSource, topic: 'folder:work' });
+  assert.equal(card.question, '勾股定理？');
+  assert.equal(card.cardFolderId, 'work');
+  assert.equal(card.cardType, 'qa');
+  assert.equal(card.canvasSource.bounds.maxY, 50);
+  assert.equal(await adapter.snapshot(card), dataUrl);
+  assert.equal(adapter.topics({ canvasId: 'math' })[0].value, 'folder:work');
+  assert.equal($('[data-card-source="canvas"] span').textContent, '1');
+  $('[data-card-source="canvas"]').click();
+  assert.deepEqual(visible(), [card.id]);
+  assert.equal($('#cardStartReviewBtn span').textContent, '复习此目录 · 1');
+  assert.equal($('.card-row-source').textContent, '画布 · 几何 <图>');
+  await listClick('[data-card-row]');
+  assert.deepEqual(calls.details, [card.id]);
+  await listClick('[data-edit-card]');
+  assert.deepEqual(calls.edits, [card.id]);
+  $('[data-card-source="note"]').click();
+  assert.deepEqual(visible(), ['due', 'new', 'paused']);
+  evaluate('data = normalize(structuredClone(data));');
+  const old = adapter.list().find(c => c.id === card.id);
+  old.answer = '提示\n' + old.answer.replace(')', '#w=60)');
+  old.reviewCount = 6;
+  old.schedulerData = { stability: 2 };
+  const refreshed = await adapter.save({ cardId: card.id, canvasSource, dataUrl: 'data:image/png;base64,bmV3' });
+  assert.equal(refreshed.reviewCount, 6);
+  assert.equal(refreshed.schedulerData.stability, 2);
+  assert.equal(refreshed.question, card.question);
+  assert.equal(await adapter.snapshot(refreshed), 'data:image/png;base64,bmV3');
+  assert.match(refreshed.answer, /^提示\n.*#w=60\)$/);
+  assert.equal(images.size, 1);
+  await assert.rejects(adapter.save({ cardId: 'missing', canvasSource, dataUrl }), /卡片已删除/);
+  await assert.rejects(adapter.save({ cardId: card.id, canvasSource: { ...canvasSource, generation: 3 }, dataUrl }), /来源已改变/);
+  assert.equal(await adapter.snapshot(refreshed), 'data:image/png;base64,bmV3');
+  assert.equal(images.size, 1);
+  await assert.rejects(adapter.save({ question: '不存在', topic: 'folder:gone', canvasSource, dataUrl }), /主题已删除/);
+  assert.equal(images.size, 1);
+});
+
 test('parent directory includes descendant notebooks and cards, with full breadcrumb paths', () => {
   const { $, evaluate, visible, context } = setup();
   evaluate(`data.cardFolders.find(folder => folder.id === 'other').parentId = 'work';`);

@@ -123,9 +123,9 @@
           <span class="mk-canvas-slot" data-slot="history"></span>
           <div class="mk-canvas-mid"><button type="button" class="mk-canvas-title" title="点击重命名"></button></div>
           <span class="mk-canvas-slot" data-slot="finger"></span>
-          <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5L14 3.5Z"/><path d="M14 3.5V8.5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></svg></button>
+          <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5L14 3.5Z"/><path d="M14 3.5V8.5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></svg><span class="mk-tb-lbl">纸张</span></button>
           <div class="mk-canvas-export">
-            <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg></button>
+            <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg><span class="mk-tb-lbl">导出</span></button>
             <div class="mk-canvas-export-menu" role="menu" hidden>
               <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
               <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
@@ -162,7 +162,7 @@
         // 先把还在排队的笔画写进存储，导出的是最新内容。
         const target = editor, source = current, request = nav;
         if (!target || !await saved(target) || request !== nav || target !== editor || target.unsavedCount) return;
-        const { path, scale } = await NS.exportCanvas(store, canvasInk(), { canvasId: source.canvasId, title: source.title, format, paper: NS.paperOf(source) });
+        const { path, scale } = await NS.exportCanvas(store, canvasInk(), { canvasId: source.canvasId, title: source.title, format, paper: NS.paperOf(source), layout: source.layout });
         if (path) toast(`已导出：${path}${scale < 1 ? `（画布较大，已缩小到 ${Math.round(scale * 100)}%）` : ''}`);
       } catch (error) {
         toast(error.code === 'EMPTY' ? error.message : `导出失败：${error.message}`, true);
@@ -220,7 +220,7 @@
         },
       };
     }
-    async function open(info, byId = false) {
+    async function open(info, byId = false, target) {
       const observer = NS.sessionObserver;
       if (!observer && !byId) return mount(info);
       const request = ++nav;
@@ -231,7 +231,10 @@
         try { fresh = (await store.listCanvases()).find(c => c.canvasId === info.canvasId); }
         catch (error) { toast(`画布列表读取失败：${error.message}`, true); return false; }
         if (request !== nav) return false;
-        if (!fresh) { toast('这张画布已被删除', true); return false; }
+        if (!fresh || (target?.generation && fresh.generation && target.generation !== fresh.generation)) {
+          toast(target?.cardId ? '原画布已删除或已更换，卡片快照仍可复习' : '这张画布已被删除', true);
+          return false;
+        }
         Object.assign(info, fresh);
         return await mount(info);
       } finally { observer?.ready(); }
@@ -257,6 +260,7 @@
         store: protectedStore, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
         // 布局保存后同步到画布信息（和列表共用同一个对象），再次打开时用最新的页面和定位点。
         onLayout: layout => { info.layout = layout; },
+        cards: options.cards, info,
         slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]'), writing: $('[data-slot="writing"]') },
         onError: error => {
           global.MemoKeepDiagnostics?.record('canvas', error);
@@ -295,9 +299,18 @@
     }
     /** 按编号打开：画布信息从存储的列表里取。 */
     async function openById(id, target) {
+      if (target?.cardId) {
+        const source = options.cards?.list().find(c => c.id === target.cardId)?.canvasSource;
+        if (source?.canvasId !== id || !NS.isCardRegion(source) ||
+            (current?.canvasId === id && source.generation && current.generation && source.generation !== current.generation)) {
+          toast('原选区不可用，卡片快照仍可复习', true);
+          return false;
+        }
+        target = { ...target, bounds: source.bounds, generation: source.generation };
+      }
       if (current?.canvasId === id) { ++nav; if (target) editor.locate(target); return true; }
       const info = { canvasId: id };
-      if (!await open(info, true)) return false;
+      if (!await open(info, true, target)) return false;
       if (target && current === info) editor.locate(target);
       return true;
     }
@@ -325,8 +338,10 @@
       if (format) exportCurrent(format);
     });
     $('.mk-canvas-bar').addEventListener('click', event => {
-      if (event.target.closest('[data-act="writing"]')) setExportMenu(false);
-      else if ($('.mkc-writing-pop.on')) editor?.closePops();
+      const writing = event.target.closest('[data-act="writing"]');
+      if (writing || event.target.closest('[data-act="layers"], [data-act="cards"]')) setExportMenu(false);
+      const otherPop = writing || event.target.closest('.mk-canvas-export, .mk-canvas-paper-btn, [data-act="cards"]');
+      if ((!writing && $('.mkc-writing-pop.on')) || (otherPop && $('[data-act="layers"][aria-expanded="true"]'))) editor?.closePops();
     }, true);
     container.addEventListener('pointerdown', event => { if (!event.target.closest('.mk-canvas-export')) setExportMenu(false); });
     // Safari 的捏合手势：编辑页里一律不让它缩放网页（画布缩放由编辑器自己处理）。

@@ -60,6 +60,8 @@
   function openPaperDialog({ mode = 'create', title = '', placeholder = '', folder = '', folders = [], onCreateFolder, paper, expand } = {}) {
     const state = { ...(paper ? NS.paperOf({ paper }) : defaultPaper()) };
     let expandMode = expand ? (NS.normalizeExpand ? NS.normalizeExpand(expand) : expand) : defaultExpand();
+    let expandTouched = !!expand;
+    let selectedCategory = 'all';
     let selectedFolder = String(folder || '').trim();
     const folderList = [...new Set([...(Array.isArray(folders) ? folders : []), ...(selectedFolder ? [selectedFolder] : [])].filter(Boolean))];
     let addingFolder = false;
@@ -67,6 +69,11 @@
     const mine = palette();
     const creating = mode === 'create';
     const recommendedSpacing = kind => NS.PAPER_RECOMMENDED_SPACING?.[kind] || (kind === 'lines' ? 32 : 28);
+    const templates = NS.PAPER_TEMPLATES || NS.PAPER_KINDS.map(k => ({ id: k, name: NS.PAPER_KIND_LABELS[k], kind: k, cat: ['basic'], expand: 'both', usesAccent: false }));
+    const categories = NS.PAPER_CATEGORIES || [{ id: 'all', name: '全部' }];
+    const accents = NS.PAPER_ACCENTS || [];
+    const activeTplId = () => state.template || state.kind;
+    const activeTpl = () => templates.find(t => t.id === activeTplId()) || templates[0];
     const overlay = doc.createElement('div');
     overlay.className = 'mk-paper-overlay';
     overlay.innerHTML = `
@@ -77,31 +84,46 @@
             <h2 id="mkPaperTitle">${creating ? '新建画布' : '更换纸张'}</h2>
             <button type="submit" class="mk-paper-ok">${creating ? '创建' : '应用'}</button>
           </div>
-          <div class="mk-paper-body">
-            ${creating ? `
-              <label class="mk-paper-field"><span>画布名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>
-              <div class="mk-paper-field">
-                <span>所属目录</span>
-                <div class="mk-paper-folders" role="radiogroup" aria-label="所属目录"></div>
-                <div class="mk-paper-folder-add" hidden>
-                  <input type="text" class="mk-paper-name mk-folder-inline-inp" maxlength="40" placeholder="输入新目录名称">
-                  <button type="button" class="mk-folder-inline-ok" data-folder-confirm>添加</button>
+          <div class="mk-paper-body mk-paper-split">
+            <div class="mk-paper-left">
+              <div class="mk-paper-stage">
+                <div class="mk-paper-big-sheet" aria-hidden="true"></div>
+                <div class="mk-paper-stage-meta">
+                  <strong class="mk-paper-stage-name"></strong>
+                  <small class="mk-paper-stage-sub"></small>
                 </div>
               </div>
-            ` : ''}
-            <div class="mk-paper-gallery" role="radiogroup" aria-label="纸张类型"></div>
-            ${creating ? `
-              <div class="mk-paper-field">
-                <span>画布扩展方向</span>
-                <div class="mk-paper-expand" role="radiogroup" aria-label="画布扩展方向"></div>
-              </div>
-            ` : ''}
-            <div class="mk-paper-tune">
-              <div class="mk-paper-tune-row"><span class="k">背景颜色</span><div class="mk-paper-colors" data-key="background"></div></div>
-              <div class="mk-paper-tune-row" data-guide><span class="k">辅助线色</span><div class="mk-paper-colors" data-key="guide"></div></div>
-              <div class="mk-paper-tune-row" data-guide><span class="k">线条间距</span><div class="mk-paper-slider"><input type="range" min="16" max="56" step="2" aria-label="辅助线间距"><b></b></div></div>
+              ${creating ? `
+                <div class="mk-paper-left-fields">
+                  <label class="mk-paper-field"><span>画布名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>
+                  <div class="mk-paper-field">
+                    <span>所属目录</span>
+                    <div class="mk-paper-folders" role="radiogroup" aria-label="所属目录"></div>
+                    <div class="mk-paper-folder-add" hidden>
+                      <input type="text" class="mk-paper-name mk-folder-inline-inp" maxlength="40" placeholder="输入新目录名称">
+                      <button type="button" class="mk-folder-inline-ok" data-folder-confirm>添加</button>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
             </div>
-            <label class="mk-paper-check"><input type="checkbox" class="mk-paper-default"${creating ? ' checked' : ''}> ${creating ? '设为以后新建的默认纸张与扩展方向' : '设为以后新建的默认纸张'}</label>
+            <div class="mk-paper-right">
+              ${creating ? `
+                <div class="mk-paper-cats" role="tablist" aria-label="纸张模板分类"></div>
+                <div class="mk-paper-gallery" role="radiogroup" aria-label="纸张模板"></div>
+                <div class="mk-paper-field">
+                  <span>画布扩展方向</span>
+                  <div class="mk-paper-expand" role="radiogroup" aria-label="画布扩展方向"></div>
+                </div>
+              ` : `<p class="mk-paper-lock-note">已创建画布不支持修改纸张类型，可调整配色与线条间距。</p>`}
+              <div class="mk-paper-tune">
+                <div class="mk-paper-tune-row"><span class="k">背景颜色</span><div class="mk-paper-colors" data-key="background"></div></div>
+                <div class="mk-paper-tune-row" data-accent><span class="k">主题边框色</span><div class="mk-paper-accents"></div></div>
+                <div class="mk-paper-tune-row" data-guide><span class="k">辅助线色</span><div class="mk-paper-colors" data-key="guide"></div></div>
+                <div class="mk-paper-tune-row" data-guide><span class="k">线条间距</span><div class="mk-paper-slider"><input type="range" min="16" max="56" step="2" aria-label="辅助线间距"><b></b></div></div>
+              </div>
+              <label class="mk-paper-check"><input type="checkbox" class="mk-paper-default"${creating ? ' checked' : ''}> ${creating ? '设为以后新建的默认纸张与扩展方向' : '设为以后新建的默认纸张'}</label>
+            </div>
           </div>
         </form>
         <div class="mk-paper-picker" hidden>
@@ -127,13 +149,48 @@
     function render() {
       const showV = !creating || expandMode === 'both' || expandMode === 'vertical';
       const showH = !creating || expandMode === 'both' || expandMode === 'horizontal';
-      $('.mk-paper-gallery').innerHTML = NS.PAPER_KINDS.map(k => {
-        const previewStyle = cssTextOf({ ...state, kind: k }, 0.56);
-        const dots = creating
+      const curId = activeTplId();
+      const curTpl = activeTpl();
+      const bigSheet = $('.mk-paper-big-sheet');
+      if (bigSheet) {
+        const bigSvg = NS.renderPaperSvg ? NS.renderPaperSvg(state, 'big_') : '';
+        const bigDots = creating
           ? `<i class="mk-tpl-dot mk-tpl-dot-n${showV ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-s${showV ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-w${showH ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-e${showH ? ' show' : ''}"></i>`
           : '';
-        return `<button type="button" role="radio" data-kind="${k}" class="mk-paper-tpl${state.kind === k ? ' on' : ''}" aria-checked="${state.kind === k}"><span class="mk-paper-tpl-sheet" style="${previewStyle}">${dots}</span><span class="mk-paper-tpl-name">${NS.PAPER_KIND_LABELS[k]}</span></button>`;
-      }).join('');
+        bigSheet.innerHTML = bigSvg + bigDots;
+        if (!bigSvg) bigSheet.setAttribute('style', cssTextOf(state, 0.85));
+        else bigSheet.removeAttribute('style');
+        const expandMeta = EXPAND_OPTIONS.find(m => m.id === expandMode);
+        $('.mk-paper-stage-name').textContent = curTpl?.name || NS.PAPER_KIND_LABELS[state.kind] || '纸张';
+        $('.mk-paper-stage-sub').textContent = creating && expandMeta
+          ? `${curTpl?.sub ? curTpl.sub + ' · ' : ''}${expandMeta.label}（${expandMeta.sub}）`
+          : (curTpl?.sub || `${state.spacing} pt`);
+      }
+      const catsEl = $('.mk-paper-cats');
+      if (catsEl) {
+        catsEl.innerHTML = categories.map(c =>
+          `<button type="button" role="tab" data-cat="${c.id}" class="mk-paper-cat${selectedCategory === c.id ? ' on' : ''}" aria-selected="${selectedCategory === c.id}">${c.name}</button>`
+        ).join('');
+      }
+      const galleryEl = $('.mk-paper-gallery');
+      if (galleryEl) {
+        const list = selectedCategory === 'all' ? templates : templates.filter(t => t.cat?.includes(selectedCategory));
+        galleryEl.innerHTML = list.map((t, idx) => {
+          const isOn = curId === t.id;
+          const previewPaper = { ...state, kind: t.kind, template: NS.PAPER_KINDS.includes(t.id) ? undefined : t.id };
+          const svg = NS.renderPaperSvg ? NS.renderPaperSvg(previewPaper, `dl_${idx}_`) : '';
+          const previewStyle = svg ? '' : cssTextOf(previewPaper, 0.56);
+          const dots = creating
+            ? `<i class="mk-tpl-dot mk-tpl-dot-n${showV ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-s${showV ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-w${showH ? ' show' : ''}"></i><i class="mk-tpl-dot mk-tpl-dot-e${showH ? ' show' : ''}"></i>`
+            : '';
+          const badge = t.badge ? `<em class="mk-tpl-badge">${esc(t.badge)}</em>` : '';
+          return `<button type="button" role="radio" data-tpl="${t.id}" class="mk-paper-tpl${isOn ? ' on' : ''}" aria-checked="${isOn}">
+            <span class="mk-paper-tpl-sheet" style="${previewStyle}">${svg}${badge}${dots}</span>
+            <span class="mk-paper-tpl-name">${esc(t.name)}</span>
+            ${t.sub ? `<span class="mk-paper-tpl-sub">${esc(t.sub)}</span>` : ''}
+          </button>`;
+        }).join('');
+      }
       const foldersEl = $('.mk-paper-folders');
       if (foldersEl) {
         foldersEl.innerHTML =
@@ -150,7 +207,18 @@
         ).join('');
       }
       overlay.querySelectorAll('.mk-paper-colors').forEach(box => { box.innerHTML = swatches(box.dataset.key); });
-      overlay.querySelectorAll('[data-guide]').forEach(el => { el.hidden = state.kind === 'blank'; });
+      const accentRow = $('[data-accent]');
+      if (accentRow) {
+        accentRow.hidden = !curTpl?.usesAccent;
+        const curAccent = state.accent || accents[0]?.hex;
+        const accBox = $('.mk-paper-accents');
+        if (accBox) {
+          accBox.innerHTML = accents.map(a =>
+            `<button type="button" class="mk-paper-dot${curAccent === a.hex ? ' on' : ''}" data-accent-hex="${a.hex}" style="background:${a.hex}" title="${esc(a.name)}" aria-label="${esc(a.name)}" aria-pressed="${curAccent === a.hex}"></button>`
+          ).join('');
+        }
+      }
+      overlay.querySelectorAll('[data-guide]').forEach(el => { el.hidden = state.kind === 'blank' && !state.template; });
       const range = $('.mk-paper-slider input');
       range.min = String(Math.min(16, state.spacing));
       range.max = String(Math.max(56, state.spacing));
@@ -212,10 +280,19 @@
         if (!t.closest('.mk-paper-picker') && !t.closest('[data-more]')) picker.hidden = true;
         if (!button) return;
         if (button.classList.contains('mk-paper-cancel')) return finish(null);
-        if (button.dataset.kind) {
-          state.kind = button.dataset.kind;
+        if (button.dataset.cat) { if (!creating) return; selectedCategory = button.dataset.cat; }
+        else if (button.dataset.tpl) {
+          if (!creating) return;
+          const tpl = templates.find(item => item.id === button.dataset.tpl);
+          if (!tpl) return;
+          state.kind = tpl.kind;
+          if (NS.PAPER_KINDS.includes(tpl.id)) delete state.template;
+          else state.template = tpl.id;
+          if (tpl.usesAccent && !state.accent && accents[0]) state.accent = accents[0].hex;
           if (!spacingTouched && state.kind !== 'blank') state.spacing = recommendedSpacing(state.kind);
+          if (creating && !expandTouched && tpl.expand) expandMode = tpl.expand;
         }
+        else if (button.dataset.accentHex) { state.accent = button.dataset.accentHex; }
         else if (button.dataset.folder !== undefined) { selectedFolder = button.dataset.folder; addingFolder = false; }
         else if (button.hasAttribute('data-folder-new')) {
           addingFolder = !addingFolder;
@@ -241,7 +318,7 @@
           addingFolder = false;
           if (inp) inp.value = '';
         }
-        else if (button.dataset.expand) expandMode = button.dataset.expand;
+        else if (button.dataset.expand) { expandMode = button.dataset.expand; expandTouched = true; }
         else if (button.dataset.color) state[button.closest('[data-key]').dataset.key] = button.dataset.color;
         else if (button.dataset.more) return openPicker(button.dataset.more, button);
         else if (button.dataset.pick) state[pickerKey] = button.dataset.pick;

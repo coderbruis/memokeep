@@ -521,6 +521,7 @@
     <section id="cardsView" class="view hidden">
       <div id="cardBreadcrumb" class="card-breadcrumb">记忆卡片 / 全部卡片</div>
       <div class="section-title"><div><div class="card-title-line"><h1 id="cardWorkspaceTitle">全部卡片</h1><button type="button" id="cardTitleRenameBtn" class="card-title-rename" hidden aria-label="修改名称" title="修改名称"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg></button></div><p id="cardWorkspaceSubtitle" class="muted" hidden></p></div><div class="button-row"><div id="cardViewToggle" class="ct-view-toggle" role="group" aria-label="卡片视图" hidden><button type="button" data-card-view="topics" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>主题</button><button type="button" data-card-view="list" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg>列表</button></div><button type="button" id="importCardsBtn" class="secondary">导入卡片</button><button type="button" id="newCardBtn" class="primary"><svg aria-hidden="true"><use href="#icon-plus"></use></svg><span>新建卡片</span></button><button type="button" id="cardStartReviewBtn" class="secondary"><svg aria-hidden="true"><use href="#icon-play"></use></svg><span>开始复习</span></button></div></div>
+      <div id="cardSourceFilters" class="ct-seg" role="group" aria-label="按卡片来源筛选" hidden></div>
       <div id="cardTopicHead" class="ct-head" hidden></div>
       <div id="cardTopicsBoard" class="ct-board" hidden></div>
       <div class="card-review-summary" role="status">
@@ -975,6 +976,7 @@
   <script src="domain/pomodoro.js"></script>
   <script src="domain/content-search.js"></script>
   <script src="domain/card-list.js"></script>
+  <script src="domain/canvas-cards.js"></script>
   <script src="domain/review-history.js"></script>
   <script src="persistence/storage-adapter.js"></script>
   <script src="persistence/save-coordinator.js"></script>
@@ -983,6 +985,7 @@
   <script src="application/card-operations.js"></script>
   <script src="application/card-trash.js"></script>
   <script src="application/card-runtime.js"></script>
+  <script src="application/desktop-canvas-cards.js"></script>
   <script src="application/memo-operations.js"></script>
   <script src="application/plan-operations.js"></script>
   <script src="application/settings-operations.js"></script>
@@ -1065,6 +1068,8 @@
   <script src="canvas/ink-client.js"></script>
   <script src="canvas/canvas-image.js"></script>
   <script src="canvas/canvas-pages.js"></script>
+  <script src="canvas/canvas-layers.js"></script>
+  <script src="canvas/canvas-layer-panel.js"></script>
   <script src="canvas/canvas-overview.js"></script>
   <script src="canvas/canvas-viewport.js"></script>
   <script src="canvas/canvas-toolbar.js"></script>
@@ -1080,6 +1085,7 @@
   <script src="canvas/canvas-export.js"></script>
   <script src="canvas/paper-dialog.js"></script>
   <script src="canvas/canvas-library.js"></script>
+  <script src="canvas/canvas-cards.js"></script>
   <script src="canvas/canvas-board.js"></script>
   <script src="canvas/canvas-view.js"></script>
   <script src="app.js"></script>

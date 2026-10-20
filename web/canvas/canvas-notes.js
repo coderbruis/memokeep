@@ -172,6 +172,7 @@
         bounds: { minX: x, minY: y, maxX: x + note.w, maxY: y + note.h }, payload: enc.encode(JSON.stringify(note)) };
       ctx.addEntries([{ element, note }]);
       render();
+      ctx.drawDry();
       noteEls.get(element.elementId)?.querySelector('textarea').focus();
       ctx.enqueue(async () => {
         ctx.record({ added: [element], removed: [] });
@@ -222,7 +223,7 @@
     function renderNotes(entries) {
       const seen = new Set();
       for (const entry of entries) {
-        if (!entry.note) continue;
+        if (!entry.note || (ctx.layers && !ctx.layers.canEdit(entry.element))) continue;
         const id = entry.element.elementId, n = entry.note, b = entry.element.bounds;
         seen.add(id);
         let el = noteEls.get(id);
@@ -300,7 +301,11 @@
         <textarea placeholder="写点什么…" spellcheck="false"></textarea><span class="mkc-note-resize"></span>`;
       return el;
     }
-    const entryOf = el => cache.get(el.closest('.mkc-note')?.dataset.id);
+    function editableNote(id) {
+      const entry = cache.get(id);
+      return entry && (!ctx.layers || ctx.layers.canEdit(entry.element)) ? entry : null;
+    }
+    const entryOf = el => editableNote(el.closest('.mkc-note')?.dataset.id);
     layer.addEventListener('input', e => {
       const entry = entryOf(e.target);
       if (!entry || ctx.readOnly) return;
@@ -545,7 +550,7 @@
       const view = preview?.view || ctx.view;
       const all = (preview?.entries || ctx.visible).filter(e => {
         // 文本框和识别词的底色透明，不能把下面便利贴的笔画整块裁掉。
-        if (!e.note || e.note.style === 'textbox') return false;
+        if (!e.note || e.note.style === 'textbox' || (ctx.layers && !ctx.layers.canEdit(e.element))) return false;
         const b = e.element.bounds;
         return b.maxX * view.z + view.x > 0 && b.minX * view.z + view.x < width &&
           b.maxY * view.z + view.y > 0 && b.minY * view.z + view.y < height;
@@ -633,12 +638,12 @@
       menu.style.top = `${Math.min(ctx.height - menu.offsetHeight - 12, b.bottom - r.top + 8)}px`;
     }
     menu.addEventListener('change', e => {
-      const entry = cache.get(menu.dataset.id);
+      const entry = editableNote(menu.dataset.id);
       if (!ctx.readOnly && entry?.note.style === 'textbox' && e.target.type === 'color')
         writeNote(entry, { ...entry.note, foreground: e.target.value }, { immediate: true });
     });
     menu.addEventListener('click', e => {
-      const b = e.target.closest('button'), entry = cache.get(menu.dataset.id);
+      const b = e.target.closest('button'), entry = editableNote(menu.dataset.id);
       if (ctx.readOnly || !b || !entry) return;
       if (b.dataset.noteDelete != null) { menu.classList.remove('on'); remove(entry.element.elementId); return; }
       if (entry.note.handwriting) {

@@ -79,13 +79,14 @@
     const home = $('.mk-canvas-home');
 
     // 编辑页（canvas-board.js）：打开画布时盖住列表，返回时回到列表。
+    let listReady = false;
     const board = NS.createCanvasBoard(view.lastElementChild, {
-      store, toast, deviceId: 'desktop',
+      store, toast, deviceId: 'desktop', cards: options.cards,
       onOpen: () => { home.hidden = true; markSidebar(); },
       onClosed: () => { home.hidden = false; markSidebar(); },
       onBack: () => refresh(),
       // 编辑页里改名后侧栏跟着变。
-      onChange: () => renderSidebar(),
+      onChange: info => { Object.assign(canvases.find(c => c.canvasId === info.canvasId) || {}, info); renderSidebar(); },
     });
 
     function showNotice(text) {
@@ -97,6 +98,7 @@
     async function refresh({ reset = false } = {}) {
       const run = ++listRun;
       if (reset) {
+        listReady = false;
         for (const card of cards.values()) card.node.remove();
         cards.clear();
       }
@@ -109,6 +111,7 @@
       const maximum = await limit;
       if (run !== listRun) return;
       canvases = next;
+      listReady = true;
       const quota = $('.mk-canvas-quota');
       quota.hidden = !persistent || maximum == null;
       if (!quota.hidden) {
@@ -260,10 +263,18 @@
       for (const info of canvases) {
         if (run !== thumbnailRun) return;
         const card = cards.get(info.canvasId);
-        if (!card || card.updatedAt === info.updatedAt) continue;
+        if (!card) continue;
+        const layers = JSON.stringify(info.layout?.layers);
+        if (card.updatedAt === info.updatedAt && card.layers === layers) continue;
         const { slot } = card;
+        // 隐藏图层后，加载失败也不能继续展示旧图上的内容。
+        if (card.layers !== layers && slot.classList.contains('has-image')) {
+          slot.innerHTML = BOARD_ICON;
+          slot.classList.remove('has-image');
+          card.updatedAt = null;
+        }
         try {
-          const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId);
+          const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId, info.layout);
           if (run !== thumbnailRun) return;
           if (data.bounds) {
             const image = NS.drawThumbnail(doc.createElement('canvas'), data, { width: 400, height: 300, background: null });
@@ -275,6 +286,7 @@
             slot.classList.remove('has-image');
           }
           card.updatedAt = info.updatedAt;
+          card.layers = layers;
         } catch { /* 保留旧图，下次刷新重试。 */ }
       }
     }
@@ -382,7 +394,8 @@
     });
 
     /** 从侧栏打开某张画布：列表里还没有时先刷新一次。 */
-    async function openById(id) {
+    async function openById(id, target) {
+      if (target) return board.openById(id, target);
       if (board.current?.canvasId === id) return;
       if (!canvases.some(c => c.canvasId === id)) await refresh();
       open(id);
@@ -391,6 +404,9 @@
     return {
       refresh,
       openById,
+      canvasInfo: id => board.current?.canvasId === id ? board.current :
+        listReady ? canvases.find(c => c.canvasId === id) || null : undefined,
+      cardChanged: source => NS.cardRegionChanged(store, canvases.find(c => c.canvasId === source.canvasId), source),
       /** 回到画布列表（侧栏「全部画布」）。 */
       home: async () => { if (await board.close()) await refresh(); },
       create,
@@ -462,6 +478,7 @@
       const navButton = doc.querySelector('nav .nav[data-view="canvas"]');
       const getPage = attachCanvasPage(view, {
         toast: appToast,
+        cards: global.MemoKeepDesktopCanvasCards,
         sidebar: {
           list: doc.getElementById('canvasNavList'),
           count: doc.getElementById('canvasNavCount'),
@@ -471,6 +488,14 @@
         },
       });
       NS.flushForWindowClose = () => getPage().flush();
+      NS.cardCanvasInfo = id => getPage().canvasInfo(id);
+      NS.cardChanged = source => getPage().cardChanged(source);
+      NS.locateCard = async (card, compare = false) => {
+        const { canvasId, bounds, generation } = card.canvasSource;
+        if (!NS.isCardRegion(card.canvasSource)) { appToast('原选区不可用，快照仍可复习', true); return false; }
+        if (view.classList.contains('hidden')) navButton?.click();
+        return getPage().openById(canvasId, { bounds, cardId: card.id, generation, compare });
+      };
     };
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true }); else start();
   }

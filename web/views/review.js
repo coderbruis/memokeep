@@ -61,11 +61,17 @@
         // 接着复习某个主题（或剩下全部）。
         onReviewTopic: root.MemoKeepCardTopicsView ? async id => {
           runtime.reviewOutcomeController.stop(); $('#reviewResultDialog').close(); showView('cards');
-          if (id === 'all') { application.cards.runtime.cardScope = { type: 'all', id: '' }; renderCards(); await operations().startReview(true); }
+          if (id === 'all') { application.cards.runtime.cardScope = { type: 'all', id: '', source: application.cards.runtime.cardScope.source }; renderCards(); await operations().startReview(true); }
           else await root.MemoKeepCardTopicsView.reviewTopic(id);
         } : null,
         onOpenSource: openNote ? async cardId => {
           const card = state.read().cards.find(candidate => candidate.id === cardId);
+          if (card?.canvasSource?.canvasId) {
+            runtime.reviewOutcomeController.stop(); $('#reviewResultDialog').close();
+            if (root.MemoKeepDesktopCanvasCards.describe(card).missing) application.views.cardDetail.openCardDetail(card);
+            else await root.MemoKeepCanvas.locateCard(card);
+            return;
+          }
           const sourceDocument = documentById(card?.cardType === 'point' ? card.pointDocumentId : state.knowledge.itemById(card?.knowledgeItemId)?.documentId);
           if (!sourceDocument) { showToast('找不到来源笔记'); return; }
           runtime.reviewOutcomeController.stop(); $('#reviewResultDialog').close();
@@ -223,10 +229,12 @@
         presentation.renderContent($('#reviewQuestion'), card.question, card); presentation.renderAnswer($('#reviewAnswer'), card.answer, card); $('#reviewSource').textContent = sourceLabel(card);
       }
       const sourceText = $('#reviewOpenSource')?.querySelector('.rv-source-label');
-      if (sourceText) sourceText.textContent = isPoint ? '详细' : '出处';
+      const canvas = card.canvasSource?.canvasId && root.MemoKeepDesktopCanvasCards?.describe(card);
+      if (canvas && !canvas.missing) root.MemoKeepDesktopCanvasCards.offerComparison(card, $('#reviewAnswer'), () => leaveToNote(card, true));
+      if (sourceText) sourceText.textContent = canvas ? '定位原图' : isPoint ? '详细' : '出处';
       $('#reviewDialog .review-card-stage').scrollTop = 0;
       const sourceButton = $('#reviewOpenSource');
-      sourceButton.classList.toggle('hidden', !sourceDocument);
+      sourceButton.classList.toggle('hidden', canvas ? canvas.missing : !sourceDocument);
       sourceButton.dataset.documentId = sourceDocument?.id || '';
       // 编辑入口：知识点去原笔记改要点；普通卡片在复习上面直接编辑（保存后刷新这张卡）。
       const editButton = $('#reviewEditCard');
@@ -251,6 +259,8 @@
     }
 
     function openReviewSourceDrawer() {
+      const card = currentCard();
+      if (card?.canvasSource?.canvasId) return leaveToNote(card);
       const sourceDocument = documentById($('#reviewOpenSource').dataset.documentId);
       if (!sourceDocument) return;
       runtime.reviewMemoryPanel?.close();
@@ -356,17 +366,20 @@
       editCard(card);
     }
     // 离开复习去原笔记：进度已保存；笔记页右下角出现「继续复习」，点一下回到这张卡。
-    async function leaveToNote(card = currentCard()) {
+    async function leaveToNote(card = currentCard(), compare = false) {
       if (!card) return;
       const item = state.knowledge.itemById(card.knowledgeItemId);
       const documentId = card.cardType === 'point' ? card.pointDocumentId : card.sourceAnchor?.documentId || item?.documentId;
-      if (!documentId || !documentById(documentId)) { showToast('找不到原笔记'); return; }
+      const canvas = card.canvasSource?.canvasId && root.MemoKeepDesktopCanvasCards?.describe(card);
+      if (canvas?.missing) { showToast('原画布已删除，快照仍可复习'); return; }
+      if (!canvas && (!documentId || !documentById(documentId))) { showToast('找不到原笔记'); return; }
       closeReviewSourceDrawer();
       runtime.reviewVoice?.reset();
       // 再练不改排期、也没有可续的进度：直接结束再练（不弹完成页），去原笔记编辑。
       if (runtime.practice) finishPractice({ toNote: true });
       else { runtime.reviewResume = { cardId: card.id }; $('#reviewDialog').close(); showResumePill(); }
-      if (card.cardType === 'point' && openPointNote) await openPointNote(card);
+      if (canvas) await root.MemoKeepCanvas.locateCard(card, compare);
+      else if (card.cardType === 'point' && openPointNote) await openPointNote(card);
       else if (card.sourceAnchor && locateCardSource && await locateCardSource(card)) { /* 已定位到原文 */ }
       else await openNote?.(documentId);
     }

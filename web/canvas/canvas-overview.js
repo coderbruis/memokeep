@@ -27,8 +27,11 @@
   function createOverview(o) {
     const preview = o.canvas;
     const entries = new Map(); // elementId -> 条目（与编辑器共用同一个对象）
-    // 美化字、文本框和便签由 DOM 显示。复用整板查询，但不把字烘进底图或计入密集笔迹。
+    // 当前可写层的文字和便签交给 DOM，其余层按遮挡顺序绘入预览。
     const notes = new Map();
+    const visible = e => !o.layers || o.layers.isVisible(e.element);
+    const staticNote = e => o.layers && !o.layers.canEdit(e.element);
+    const compare = (a, b) => (o.layers?.compare || NS.byLayer)(a.element, b.element);
     let coverage = null;
     let frame = null, dirty = null, full = true, timer = 0, loadingChanges = null, disposed = false;
     const c = preview.getContext('2d');
@@ -96,10 +99,14 @@
         else { c.fillStyle = paper.background; c.fillRect(0, 0, preview.width, preview.height); }
       }
       c.setTransform(scale, 0, 0, scale, toPx.x, toPx.y);
-      const list = [...entries.values()].filter(e => overlaps(e.element.bounds, world)).sort((x, y) => NS.byLayer(x.element, y.element));
-      for (const e of list) {
+      const list = [...entries.values()].filter(e => overlaps(e.element.bounds, world) && visible(e));
+      if (o.layers) for (const e of notes.values()) {
+        if (overlaps(e.element.bounds, world) && visible(e) && staticNote(e)) list.push(e);
+      }
+      for (const e of list.sort(compare)) {
         if (e.path) NS.paintStroke(c, e.path, e.tool, e.color);
         else if (e.image) NS.drawCanvasImage(c, e.element.bounds, e.image, NS.decodeImage(e.image, () => mark(e.element.bounds), getAsset));
+        else if (e.note) NS.paintLayerNote(c, e, o.ink, markAll);
       }
       c.restore();
     }
@@ -152,8 +159,8 @@
       notesIn(bounds) {
         if (!coverage) return null;
         const list = [];
-        for (const entry of notes.values()) if (overlaps(entry.element.bounds, bounds)) list.push(entry);
-        return list.sort((a, b) => NS.byLayer(a.element, b.element));
+        for (const e of notes.values()) if (overlaps(e.element.bounds, bounds) && visible(e) && !staticNote(e)) list.push(e);
+        return list.sort(compare);
       },
       /** 快速拖出预取区时只补缺失的条目；停下后不传 cache，重建预取区。 */
       entriesIn(bounds, cache) {
@@ -167,7 +174,12 @@
         for (const e of list) {
           if (!e || !(e.note || e.path || e.image)) continue;
           loadingChanges?.add(e.element.elementId);
-          if (e.note) { notes.set(e.element.elementId, e); continue; }
+          if (e.note) {
+            const old = notes.get(e.element.elementId);
+            notes.set(e.element.elementId, e);
+            if (staticNote(e) || (old && staticNote(old))) markAll();
+            continue;
+          }
           const old = entries.get(e.element.elementId);
           entries.set(e.element.elementId, e);
           mark(union(old?.element.bounds, e.element.bounds));
@@ -176,6 +188,7 @@
       remove(ids) {
         for (const id of ids) {
           loadingChanges?.add(id);
+          if (notes.has(id) && staticNote(notes.get(id))) markAll();
           notes.delete(id);
           const old = entries.get(id);
           if (old) { entries.delete(id); mark(old.element.bounds); }

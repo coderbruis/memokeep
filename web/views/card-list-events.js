@@ -1,7 +1,13 @@
 (function expose(root) {
   function createCardListBindings({ $, $$, state, runtime, view, actions, save }) {
+    function openCard(card, edit = false) {
+      if (!edit && card?.canvasSource?.canvasId) return actions.openCardDetail(card);
+      if (card?.cardType === 'point' && actions.openPointNote) return actions.openPointNote(card);
+      return actions.openCardDialog(card);
+    }
 async function handleCardListClick(event) {
   if (event.target.closest('[data-card-clear-filters]')) {
+    delete runtime.cardScope.source;
     runtime.selectedCardTags.clear();
     runtime.activeCardFilter = 'all'; runtime.activeCardKind = 'all'; runtime.activeCardRecall = 'all'; runtime.activeCardLibraryFilter = 'all'; $('#cardSearch').value = '';
     view.render(); $('#cardSearch').focus(); return;
@@ -22,6 +28,7 @@ async function handleCardListClick(event) {
   const emptyAction = event.target.closest('[data-card-empty-action]')?.dataset.cardEmptyAction;
   if (emptyAction) {
     if (emptyAction === 'reset') {
+      delete runtime.cardScope.source;
       runtime.selectedCardTags.clear();
       runtime.activeCardFilter = 'all'; runtime.activeCardKind = 'all'; runtime.activeCardRecall = 'all'; runtime.activeCardLibraryFilter = 'all'; $('#cardSearch').value = '';
       view.render();
@@ -52,9 +59,7 @@ async function handleCardListClick(event) {
   const toggleCardId = event.target.closest('[data-toggle-card]')?.dataset.toggleCard;
   const deleteCardId = event.target.closest('[data-delete-card]')?.dataset.deleteCard;
 
-  // 知识点的内容来自笔记，编辑就打开笔记。
-  const openCard = card => card?.cardType === 'point' && actions.openPointNote ? actions.openPointNote(card) : actions.openCardDialog(card);
-  if (editCardId) openCard(state.cards.all.find(card => card.id === editCardId));
+  if (editCardId) openCard(state.cards.all.find(card => card.id === editCardId), true);
 
   if (toggleCardId) {
     const card = state.cards.all.find(candidate => candidate.id === toggleCardId);
@@ -82,7 +87,7 @@ async function handleCardListClick(event) {
       if (!row) return;
       event.preventDefault();
       const card = state.cards.all.find(item => item.id === row.dataset.cardRow);
-      if (card?.cardType === 'point' && actions.openPointNote) actions.openPointNote(card); else actions.openCardDialog(card);
+      openCard(card);
     }
 
     function bind() {
@@ -90,6 +95,16 @@ async function handleCardListClick(event) {
       actions.bindCardContentMenus();
       actions.bindCardTagFilters();
       $('#cardSearch').oninput = view.render;
+      const sources = $('#cardSourceFilters');
+      if (sources) sources.onclick = event => {
+        const source = event.target.closest('[data-card-source]')?.dataset.cardSource;
+        if (!source) return;
+        if (source === 'all') delete runtime.cardScope.source;
+        else runtime.cardScope.source = source;
+        runtime.selectedCardIds.clear();
+        view.render();
+        sources.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      };
       const kindFilter = $('#cardKindFilter');
       if (kindFilter) kindFilter.onchange = event => { runtime.activeCardKind = event.target.value; view.render(); };
       const recallFilter = $('#cardRecallFilter');

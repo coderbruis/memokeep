@@ -1,7 +1,7 @@
 // 记忆卡片按主题（design/prototype/card-topics-20261112.md）。
 // 主题从卡片所在位置来：有卡片目录用卡片目录，否则用卡片所属的知识库（大多数卡片是从笔记做的）。
 // 第一级 = 分组（后端），第二级 = 主题（kafka / 数据库）；只有一级的放进「其他」分组。
-// 技术点 = 更深一级的目录 / 知识库，否则是卡片来自的笔记，再否则是第一个标签。
+// 技术点 = 更深一级的目录 / 知识库，否则是卡片来自的画布或笔记，再否则是第一个标签。
 (function expose(root) {
   const COLORS = 6;
   const SECONDS_PER_CARD = 20;
@@ -18,8 +18,12 @@
     } else if (card.knowledgeBaseId && index.libraries.has(card.knowledgeBaseId)) {
       for (let node = index.libraries.get(card.knowledgeBaseId), guard = 0; node && guard < 20; node = index.libraries.get(node.parentId), guard++) path.unshift({ kind: 'library', id: node.id, name: node.name || '未命名知识库' });
     }
-    // 技术点：更深的一级优先，其次是来源笔记（知识点 → 笔记；问答卡 → 知识条目的笔记；卡片笔记本），再其次第一个标签。
     let point = path[2] ? { id: `${path[2].kind}:${path[2].id}`, name: path[2].name } : null;
+    const source = card.canvasSource;
+    if (!point && source?.canvasId) {
+      // 重命名只影响显示，原画布删除后仍按制卡时保存的来源归组。
+      point = { id: `canvas:${source.canvasId}:${source.generation || 1}`, name: index.canvasTitle?.(card) || source.title || '未命名画布' };
+    }
     if (!point) {
       const documentId = card.pointDocumentId || index.items.get(card.knowledgeItemId)?.documentId || index.notebooks.get(card.cardNotebookId)?.sourceDocumentId;
       const document = documentId && index.documents.get(documentId);
@@ -30,9 +34,9 @@
     return { path, point: point || { id: 'none', name: '其他' } };
   }
 
-  function indexOf(data) {
+  function indexOf(data, canvasTitle) {
     const byId = list => new Map((list || []).map(item => [item.id, item]));
-    return { folders: byId(data.cardFolders), notebooks: byId(data.cardNotebooks), libraries: byId(data.knowledgeBases), documents: byId(data.documents), items: byId(data.items) };
+    return { folders: byId(data.cardFolders), notebooks: byId(data.cardNotebooks), libraries: byId(data.knowledgeBases), documents: byId(data.documents), items: byId(data.items), canvasTitle };
   }
 
   // 卡片所在的主题和技术点：{ groupId, groupName, topicId, topicName, pointId, pointName }。
@@ -59,8 +63,8 @@
   const isWeak = list => (list || []).slice(-5).filter(record => record.rating === 'again').length >= 2;
 
   // 主题看板的数据：分组 → 主题 → 技术点，带到期、新卡、学习中、已掌握、薄弱、记住率、上次复习。
-  function build(data, { now = Date.now(), stageOf, days = 30 } = {}) {
-    const index = indexOf(data);
+  function build(data, { now = Date.now(), stageOf, days = 30, canvasTitle } = {}) {
+    const index = indexOf(data, canvasTitle);
     const ratings = recentRatings(data.reviewRecords);
     const since = now - days * 86400000;
     const groups = new Map(), topics = new Map();

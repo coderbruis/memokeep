@@ -117,7 +117,7 @@
   function align(ctx, box, settings, previous) {
     let distance = Infinity, target;
     for (const { note, element } of previous ? [previous] : ctx.cache.values()) {
-      if (!note?.handwriting || note.h < box.h * .6 || note.h > box.h * 1.6) continue;
+      if (!note?.handwriting || note.h < box.h * .6 || note.h > box.h * 1.6 || (ctx.layers && !ctx.layers.canEdit(element))) continue;
       const b = element.bounds, dx = box.x - b.maxX, dy = box.y - b.minY;
       const sameLine = dx >= 0 && dx < note.h * 3 && Math.abs(dy) < note.h * .55;
       const nextLine = settings.uniform && Math.abs(box.x - b.minX) < note.h && dy > note.h && dy < note.h * 2.1;
@@ -311,6 +311,7 @@
         return job.done;
       },
       get pending() { return waiting.length > 0 || manual.size > 0; },
+      cancelPending() { clear(); manual.clear(); },
       async flush() {
         clearTimeout(timer);
         if (manual.size) await Promise.all(Array.from(manual, job => job.done));

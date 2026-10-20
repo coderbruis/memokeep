@@ -15,6 +15,9 @@
     function documentById(id) { return env.application.state.knowledge.documentById(id) || env.noteDraftTab(id)?.draftDocument; }
 
     function cardSourceLabel(card, knowledge, findDocument) {
+      if (card.canvasSource?.canvasId) {
+        return root.MemoKeepDesktopCanvasCards?.describe(card).label || `画布 · ${card.canvasSource.title || '未命名画布'}`;
+      }
       const documentId = card.cardType === 'point' ? card.pointDocumentId : knowledge.itemById(card.knowledgeItemId)?.documentId;
       return findDocument(documentId)?.title || knowledge.libraryById(card.knowledgeBaseId)?.name || '手动创建';
     }

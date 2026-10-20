@@ -132,17 +132,21 @@ function cardDestination(value) {
   if (value.startsWith('folder:')) return { cardFolderId: value.slice(7) };
   return value ? { cardNotebookId: value } : { cardFolderId: null };
 }
-function cardsInScope() {
-  // 主题 / 技术点（design/prototype/card-topics-20261112.md）。
+function cardsInScope({ ignoreSource = false, allTopics = false } = {}) {
   const scope = application.cards.runtime.cardScope;
+  const data = applicationShell.state.persistence.data;
+  const sourceOf = !ignoreSource && scope.source && MemoKeepCanvasCards.sourceLookup(data);
+  const cards = sourceOf ? data.cards.filter(card => sourceOf(card) === scope.source) : data.cards;
+  if (allTopics || scope.type === 'all') return cards;
+  // 主题 / 技术点（design/prototype/card-topics-20261112.md）。
   if (scope.type === 'topic' && window.MemoKeepCardTopics) {
-    const data = applicationShell.state.persistence.data, index = MemoKeepCardTopics.indexOf(data);
-    return data.cards.filter(card => { const where = MemoKeepCardTopics.topicOf(card, data, index); return where.topicId === scope.id && (!scope.point || where.pointId === scope.point); });
+    const index = MemoKeepCardTopics.indexOf(data);
+    return cards.filter(card => { const where = MemoKeepCardTopics.topicOf(card, data, index); return where.topicId === scope.id && (!scope.point || where.pointId === scope.point); });
   }
   const folderIds = new Set(MemoKeepDirectoryTree.entries(applicationShell.state.persistence.data.cardFolders)
     .filter(({ item, parents }) => item.id === application.cards.runtime.cardScope.id || parents.some(parent => parent.id === application.cards.runtime.cardScope.id))
     .map(({ item }) => item.id));
-  return applicationShell.state.persistence.data.cards.filter(card => {
+  return cards.filter(card => {
     const notebook = applicationShell.state.persistence.data.cardNotebooks.find(note => note.id === card.cardNotebookId);
     if (application.cards.runtime.cardScope.type === 'notebook') return notebook?.id === application.cards.runtime.cardScope.id;
     if (application.cards.runtime.cardScope.type === 'folder') return folderIds.has(cardFolderId(card));
