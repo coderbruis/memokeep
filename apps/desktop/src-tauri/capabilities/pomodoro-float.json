@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pomodoro-float",
+  "description": "The pinned focus timer reads the workspace and drives the timer only.",
+  "platforms": [
+    "macOS"
+  ],
+  "windows": [
+    "pomodoro-float"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "memokeep-workspace:allow-read",
+    "memokeep-workspace:allow-record-status",
+    "memokeep-workspace:allow-pomodoro-get",
+    "memokeep-workspace:allow-pomodoro-command",
+    "memokeep-workspace:allow-pomodoro-float-position",
+    "memokeep-workspace:allow-pomodoro-float-move",
+    "memokeep-workspace:allow-pomodoro-float-pointer",
+    "memokeep-workspace:allow-open-app"
+  ]
+}

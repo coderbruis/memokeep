@@ -50,14 +50,14 @@ impl Serialize for BackgroundError {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
 }
 
-fn writer<R: Runtime>(
+pub(crate) fn writer<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Option<Arc<dyn crate::WorkspaceWriter>>, BackgroundError> {
     let current = app.try_state::<DesktopWriter>();
@@ -106,6 +106,7 @@ fn announce<R: Runtime>(app: &AppHandle<R>, event: Value) {
     if event["quiet"] != true {
         notify_completion(&event);
     }
+    crate::float::sync(app, &event["state"], Some(&event["event"]));
     let _ = app.emit("workspace-pomodoro", event);
     let _ = app.emit("workspace-changed", ());
 }
@@ -351,6 +352,19 @@ fn send_notification(notification: Notification) -> bool {
     if cfg!(feature = "smoke-test") {
         return false;
     }
+    let title = if notification.title.trim().is_empty() {
+        "MemoKeep".to_owned()
+    } else {
+        bounded(&notification.title, 80)
+    };
+    if let Some(sent) = crate::notify::send(
+        &title,
+        &bounded(&notification.body, 512),
+        notification.silent,
+    ) {
+        return sent;
+    }
+    // 未打包运行（开发时直接启动可执行文件）没有系统通知中心，用 osascript 兜底。
     let child = Command::new("/usr/bin/osascript")
         .args(["-e", &notification_script(&notification)])
         .stdout(Stdio::null())
@@ -393,7 +407,7 @@ pub(crate) async fn open_app<R: Runtime>(
     database: State<'_, Database>,
 ) -> Result<(), BackgroundError> {
     database
-        .access(window.label(), "desktop")
+        .access_timer(window.label())
         .map_err(|_| BackgroundError::Permission)?;
     let main = window
         .app_handle()
@@ -411,7 +425,7 @@ pub(crate) async fn pomodoro_get<R: Runtime>(
     database: State<'_, Database>,
 ) -> Result<Value, BackgroundError> {
     database
-        .access(window.label(), "desktop")
+        .access_timer(window.label())
         .map_err(|_| BackgroundError::Permission)?;
     // The blocking read owns a database-path reference until SQLite closes.
     let path = Arc::clone(&database.path);
@@ -429,7 +443,7 @@ pub(crate) async fn pomodoro_command<R: Runtime>(
     payload: Value,
 ) -> Result<Value, BackgroundError> {
     database
-        .access(window.label(), "desktop")
+        .access_timer(window.label())
         .map_err(|_| BackgroundError::Permission)?;
     let writer = writer(window.app_handle())?;
     // The worker uses the same database and coordinated writer as ordinary saves.
@@ -447,6 +461,7 @@ pub(crate) async fn pomodoro_command<R: Runtime>(
     .await
     .map_err(|_| BackgroundError::Worker)??;
     // The command result is also returned to the requesting view after delivery.
+    crate::float::sync(window.app_handle(), &result, None);
     let _ = window.app_handle().emit(
         "workspace-pomodoro",
         serde_json::json!({"state": result, "event": null}),

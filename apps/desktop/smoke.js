@@ -13,7 +13,12 @@ const assert = (value, message) => { if (!value) throw new Error(message); };
 async function until(check, label) {
   const deadline = Date.now() + 12_000;
   while (!check()) {
-    if (Date.now() >= deadline) throw new Error(`等待超时：${label}`);
+    if (Date.now() >= deadline) {
+      const startup = label === '页面加载' ? [document.querySelector('#startupLoadingText')?.textContent,
+        document.querySelector('#startupLoadingHint')?.textContent,
+        `ready=${typeof applicationShell !== 'undefined' && applicationShell.state.persistence.applicationDataReady}`].filter(Boolean).join(' · ') : '';
+      throw new Error(`等待超时：${label}${startup ? `（${startup}）` : ''}`);
+    }
     await new Promise(resolve => setTimeout(resolve, 35));
   }
 }

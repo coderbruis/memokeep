@@ -351,12 +351,6 @@
       all ??= env.MemoKeepDomain.searchContent(state.persistence.data, query);
       state.shell.workspaceSearchRenderedQuery = query;
       const sources = new Map((state.persistence.data.cardNotebooks || []).map(note => [note.id, note.sourceDocumentId]));
-      for (const entry of all) {
-        const noteId = entry.kind === 'note' ? entry.id : entry.kind === 'notebook' ? sources.get(entry.id) : null;
-        if (!noteId) continue;
-        const hit = actions.findNotePassage?.(actions.documentById(noteId), terms);
-        if (hit) { entry.hit = { ...hit, noteId }; entry.excerpt = hit.text; }
-      }
       if (state.shell.workspaceSearchScope !== 'all' && !all.some(entry => entry.kind === state.shell.workspaceSearchScope)) state.shell.workspaceSearchScope = 'all';
       const scope = state.shell.workspaceSearchScope || 'all';
       scopes.hidden = !all.length;
@@ -381,7 +375,12 @@
         const visible = scope === 'all' ? group.slice(0, WORKSPACE_SEARCH_GROUP_LIMIT) : group;
         const more = group.length > visible.length ? `<button type="button" class="product-search-more" data-workspace-search-scope="${kind}" tabindex="-1">查看全部 ${group.length} 个</button>` : '';
         html += `<div class="product-search-group" role="group" aria-label="${meta.label}"><div class="product-search-group-label"><span>${meta.label}</span>${more}</div>`;
-        visible.forEach(entry => { html += workspaceSearchRow(entry, entries.length, terms); entries.push(entry); });
+        visible.forEach(entry => {
+          const noteId = entry.kind === 'note' ? entry.id : entry.kind === 'notebook' ? sources.get(entry.id) : null;
+          const hit = noteId && actions.findNotePassage?.(actions.documentById(noteId), terms);
+          const rendered = hit ? { ...entry, hit: { ...hit, noteId }, excerpt: hit.text } : entry;
+          html += workspaceSearchRow(rendered, entries.length, terms); entries.push(rendered);
+        });
         html += '</div>';
       }
       state.shell.workspaceSearchEntries = entries;
@@ -669,7 +668,6 @@
             String(state.knowledge.knowledgeTreeCollapsed)
             );
             actions.renderSidebarKnowledgeTree();
-            actions.renderLibraries();
           }
           if (button.dataset.view === 'plans') actions.togglePlanNav?.();
           if (button.dataset.view === 'cards') {
@@ -677,7 +675,6 @@
             env.application.cards.runtime.selectedCardIds.clear();
             const group = config.$('.card-nav-group');
             group.classList.toggle('tree-collapsed');
-            env.application.views.cards.render();
           }
           actions.showView(button.dataset.view);
         };

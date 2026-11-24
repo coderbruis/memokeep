@@ -79,10 +79,8 @@
 .workspace-page-tab button:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
 .workspace-page-tab button:disabled { cursor: wait; opacity: .55; }
 
-:is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key][draggable="true"],
-:is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key][draggable="true"] > :is(.note-tab-select, .workspace-page-tab-select, [data-open-tab]) { cursor: grab; }
-:is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key][draggable="true"]:active,
-:is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key][draggable="true"] > :is(.note-tab-select, .workspace-page-tab-select, [data-open-tab]):active { cursor: grabbing; }
+/* Tabs keep the normal arrow cursor while hovering, clicking, closing or dragging. */
+html :is(#noteTabsBar, #workspaceOpenTabs) :is([data-workspace-tab-key], [data-workspace-tab-key] *) { cursor: default; }
 :is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key].is-workspace-tab-drop-target { box-shadow: inset 2px 0 var(--blue); }
 :is(#noteTabsBar, #workspaceOpenTabs) [data-workspace-tab-key].is-workspace-tab-drop-after { box-shadow: inset -2px 0 var(--blue); }
 

@@ -33,6 +33,8 @@
       config.$('#inlineMarkdownNoteForm').dataset.editorToken = session.editorToken;
       config.$('#inlineMarkdownNoteForm').dataset.documentId = session.document?.id || 'new';
       session.editorRoot = config.$('#inlineMarkdownNoteForm');
+      // 版本扩展（如 Pro 插件）可以在笔记工具栏上加自己的入口；社区版没有实现时什么也不做。
+      actions.syncEditionNoteChrome?.(session.document?.id || null);
       const setEditorInitializing = initializing => {
         session.editorInitializing = initializing;
         session.editorRoot.setAttribute('aria-busy', String(initializing));
@@ -53,6 +55,8 @@
       session.imageTokenLayer = config.$('#noteImageTokenLayer');
       session.imageLightbox = config.$('#noteImageLightbox');
       session.imagePreviewViewer = env.bindNoteImagePreview(session.imageLightbox);
+      // 预览已移到 body，初始化结束时不会再被解除 inert；它平时隐藏，不需要这道保护。
+      session.imageLightbox.inert = false;
       session.tokenLayer = config.$('#inlineCardTokenLayer');
       session.previewOverlay = config.$('#inlineCardPreviewOverlay');
       session.previewHead = session.previewOverlay.querySelector('.inline-card-preview-head');
@@ -340,7 +344,7 @@
           setSaveError: features.setSaveError, refreshSaveState: features.refreshSaveState },
         actions: { isCurrent: features.isCurrentEditor, capture: features.captureSnapshot,
           // 保存后同步知识点：要点删掉了，对应的复习卡片也删掉；要点改了，卡片内容跟着改。
-          persist: async snapshot => { const result = await features.persistSnapshot(snapshot); actions.syncKnowledgePoints?.(); return result; },
+          persist: async snapshot => { const result = await features.persistSnapshot(snapshot); actions.syncKnowledgePoints?.(); actions.syncEditionNoteChrome?.(session.target?.id || null); return result; },
           refreshPending: () => state.persistence.sharedDataRefreshPending, refresh: () => env.application.persistence.refresh(), draft: () => env.noteDraftTab(), snapshotsMatch: features.snapshotsMatch }
       });
       state.editor.saveActiveNoteEditor = session.noteSaveSession.save;

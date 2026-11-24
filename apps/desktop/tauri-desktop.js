@@ -292,6 +292,10 @@ window.memoKeepDesktop = {
     command: (command, payload = {}) => pomodoroCommand('command', { command, payload }),
     onState: callback => desktopEvent('workspace-pomodoro', callback),
     onOpenPanel: callback => desktopEvent('workspace-pomodoro-open', callback),
+    // Only the pinned timer window may read or move its own position.
+    getFloatPosition: () => pomodoroCommand('float_position'),
+    moveFloat: (position, save = false) => pomodoroCommand('float_move', { x: Number(position?.x), y: Number(position?.y), save: save === true }),
+    getFloatPointer: () => pomodoroCommand('float_pointer'),
   },
   speech: {
     available: () => speechCommand('available').catch(() => false),

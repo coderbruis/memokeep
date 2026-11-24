@@ -1,3 +1,25 @@
+// Editors currently applying a Markdown conversion; their own edits must not trigger the input fallback.
+const noteMarkdownTransforming = new WeakSet();
+
+// Block rules shared by the space keybinding and the typed-input fallback. Returns [format, value] or null.
+function noteMarkdownBlockRule(line, prefixText) {
+  const formats = line.formats();
+  // Once a heading exists, spaces must not reinterpret its text as another block.
+  if (formats.table || formats.header || formats['code-block']) return null;
+  const prefix = prefixText.replace(/^ {0,3}/, '');
+  const heading = /^(#{1,6})$/.exec(prefix);
+  const task = /^(?:[-+*] )?\[([ xX]?)\]$/.exec(prefix);
+  // 引用（包括要点块）里不能再套列表或标题：Quill 一行只能有一种块格式，转换会把这一行挤出引用。
+  // 「1. 」「- 」等留作普通文字，导出 Markdown 时仍是引用里的列表。
+  if (formats.blockquote && (heading || task || /^(?:[-+*]|\d{1,9}[.)])$/.test(prefix))) return null;
+  if (heading) return ['header', heading[1].length];
+  if (prefix === '>') return ['blockquote', true];
+  if (/^[-+*]$/.test(prefix)) return ['list', 'bullet'];
+  if (/^\d{1,9}[.)]$/.test(prefix)) return ['list', 'ordered'];
+  if (task) return ['list', /x/i.test(task[1]) ? 'checked' : 'unchecked'];
+  return null;
+}
+
 function createNoteMarkdownBindings() {
   const Delta = window.Quill.import('delta');
   const escaped = (text, index) => {
@@ -18,16 +40,23 @@ function createNoteMarkdownBindings() {
     return { line, offset, start, prefix };
   };
   const finish = (quill, delta, index) => {
-    quill.history.cutoff();
-    quill.updateContents(delta, 'user');
-    quill.setSelection(index, 0, 'user');
-    quill.history.cutoff();
-    quill.scrollSelectionIntoView();
+    noteMarkdownTransforming.add(quill);
+    try {
+      quill.history.cutoff();
+      quill.updateContents(delta, 'user');
+      quill.setSelection(index, 0, 'user');
+      quill.history.cutoff();
+      quill.scrollSelectionIntoView();
+    } finally { noteMarkdownTransforming.delete(quill); }
   };
   const transformBlock = (quill, state, format, value, space) => {
     const length = state.offset + (space ? 1 : 0);
     // Retain the typed space in history so one undo recovers the literal Markdown.
-    if (space) quill.insertText(state.start + state.offset, ' ', 'user');
+    if (space) {
+      noteMarkdownTransforming.add(quill);
+      try { quill.insertText(state.start + state.offset, ' ', 'user'); }
+      finally { noteMarkdownTransforming.delete(quill); }
+    }
     const delta = new Delta().retain(state.start).delete(length)
       .retain(state.line.length() - length - 1).retain(1, { [format]: value });
     finish(quill, delta, state.start);
@@ -60,21 +89,9 @@ function createNoteMarkdownBindings() {
       key: ' ', collapsed: true,
       handler(range, context) {
         const state = contextAt(this.quill, range, context);
-        // Once a heading exists, spaces must not reinterpret its text as another block.
-        if (!state || state.line.formats().table || state.line.formats().header
-          || context.format.code || context.format.link) return true;
-        const prefix = state.prefix.replace(/^ {0,3}/, '');
-        const heading = /^(#{1,6})$/.exec(prefix);
-        const task = /^(?:[-+*] )?\[([ xX]?)\]$/.exec(prefix);
-        // 引用（包括要点块）里不能再套列表或标题：Quill 一行只能有一种块格式，转换会把这一行挤出引用。
-        // 「1. 」「- 」等留作普通文字，导出 Markdown 时仍是引用里的列表。
-        if (state.line.formats().blockquote && (heading || task || /^(?:[-+*]|\d{1,9}[.)])$/.test(prefix))) return true;
-        if (heading) return transformBlock(this.quill, state, 'header', heading[1].length, true);
-        if (prefix === '>') return transformBlock(this.quill, state, 'blockquote', true, true);
-        if (/^[-+*]$/.test(prefix)) return transformBlock(this.quill, state, 'list', 'bullet', true);
-        if (/^\d{1,9}[.)]$/.test(prefix)) return transformBlock(this.quill, state, 'list', 'ordered', true);
-        if (task) return transformBlock(this.quill, state, 'list', /x/i.test(task[1]) ? 'checked' : 'unchecked', true);
-        return true;
+        if (!state || context.format.code || context.format.link) return true;
+        const rule = noteMarkdownBlockRule(state.line, state.prefix);
+        return rule ? transformBlock(this.quill, state, rule[0], rule[1], true) : true;
       }
     },
     'markdown code fence': {
@@ -124,4 +141,56 @@ function createNoteMarkdownBindings() {
       }
     }
   };
+}
+
+// WebKit and input methods may deliver the space with keyCode 229 / isComposing, or
+// without a matching keydown, so the binding above never sees it. Fall back to the
+// committed text: a user-typed space after a block marker converts the same way.
+function bindNoteMarkdownInputRules(quill) {
+  const Delta = window.Quill.import('delta');
+  let timer = null, attempts = 0;
+  const convert = index => {
+    timer = null;
+    if (!quill.isEnabled() || noteMarkdownTransforming.has(quill)) return;
+    // Wait until the input method commits; editing the line mid-composition breaks it.
+    if (quill.composition?.isComposing || quill.selection.composing) {
+      if (attempts++ < 20) timer = setTimeout(() => convert(index), 50);
+      return;
+    }
+    if (index >= quill.getLength() || !/^[ \u00a0]$/.test(quill.getText(index, 1))) return;
+    const [line, offset] = quill.getLine(index);
+    if (!line || line.statics.blotName !== 'block' && line.statics.blotName !== 'list' && line.statics.blotName !== 'blockquote') return;
+    const start = quill.getIndex(line), prefix = quill.getText(start, offset);
+    // getText omits embeds; offsets must still refer to the original document.
+    if (prefix.length !== offset) return;
+    const marker = quill.getFormat(Math.max(start, index - 1), 1);
+    if (marker.code || marker.link) return;
+    const rule = noteMarkdownBlockRule(line, prefix);
+    if (!rule) return;
+    const length = offset + 1, selection = quill.getSelection();
+    const delta = new Delta().retain(start).delete(length).retain(line.length() - length - 1).retain(1, { [rule[0]]: rule[1] });
+    noteMarkdownTransforming.add(quill);
+    try {
+      quill.history.cutoff();
+      quill.updateContents(delta, 'user');
+      // Keep the caret where the user is typing; it moves left by the removed marker.
+      const caret = selection && selection.index > index ? Math.max(start, selection.index - length) : start;
+      quill.setSelection(caret, 0, 'user');
+      quill.history.cutoff();
+    } finally { noteMarkdownTransforming.delete(quill); }
+  };
+  const onChange = (delta, _old, source) => {
+    if (source !== 'user' || noteMarkdownTransforming.has(quill)) return;
+    const ops = delta.ops || [];
+    const retain = typeof ops[0]?.retain === 'number' && !ops[0].attributes ? ops[0].retain : 0;
+    const insert = ops[retain ? 1 : 0];
+    if (ops.length !== (retain ? 2 : 1) || typeof insert?.insert !== 'string' || insert.attributes && Object.keys(insert.attributes).some(key => key === 'code' || key === 'link')) return;
+    // Only a space typed right after a line-start marker, e.g. "#" + " ".
+    if (!/[ \u00a0]$/.test(insert.insert) || insert.insert.length > 2) return;
+    clearTimeout(timer); attempts = 0;
+    const index = retain + insert.insert.length - 1;
+    timer = setTimeout(() => convert(index), 0);
+  };
+  quill.on('text-change', onChange);
+  return () => { clearTimeout(timer); quill.off('text-change', onChange); };
 }

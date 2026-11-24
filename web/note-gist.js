@@ -13,6 +13,31 @@ function setNoteGistStyle(value) {
   document.documentElement.dataset.gistStyle = noteGistStyle();
 }
 if (typeof document !== 'undefined') document.documentElement.dataset.gistStyle = noteGistStyle();
+// 复习卡片预览的内容，和复习界面一致（web/views/review.js）：正面是题目（没写「题目：」用标题），
+// 背面是要点各行；行内只保留加粗。直接读编辑器里的块，没保存的修改也能预览。
+function noteGistCardContent(blocks, heading, gist) {
+  const clean = value => value.replace(/\s+/g, ' ');
+  const lines = [];
+  for (let index = gist.from; index <= gist.to; index++) {
+    const block = blocks[index];
+    if (index === gist.question || !block?.textContent.trim()) continue;
+    const parts = [];
+    const walker = block.ownerDocument.createTreeWalker(block, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.data) continue;
+      let bold = false;
+      for (let parent = node.parentNode; parent && parent !== block; parent = parent.parentNode) if (/^(STRONG|B)$/.test(parent.nodeName)) bold = true;
+      const last = parts.at(-1);
+      if (last && last.bold === bold) last.text += node.data; else parts.push({ text: node.data, bold });
+    }
+    parts.forEach(part => { part.text = clean(part.text); });
+    if (parts.length) { parts[0].text = parts[0].text.trimStart(); parts.at(-1).text = parts.at(-1).text.trimEnd(); }
+    lines.push(parts.filter(part => part.text));
+  }
+  const name = clean(heading.textContent).trim();
+  return { question: gist.title || name, heading: gist.title ? name : '', lines };
+}
+
 function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
   const root = quill.root;
   const layer = document.createElement('div');
@@ -174,6 +199,7 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
     style: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="6" r="1.4"/><circle cx="8.5" cy="4.5" r="1.4"/><circle cx="11.5" cy="7" r="1.4"/><path d="M8 14a6 6 0 1 1 6-6c0 1.7-1.3 2.4-2.6 2.4H10a1.4 1.4 0 0 0-1 2.4c.3.4.1 1.2-1 1.2z"/></svg>',
     delete: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>',
     ask: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.4 6.4a1.7 1.7 0 1 1 2.4 1.5c-.5.3-.8.6-.8 1.2M8 11.3h.01"/></svg>',
+    preview: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3"/></svg>',
   };
   // 每个标题段落可能有几个按钮：速览「看详细」；编辑时有要点 →「收起详细 / 样式 / 删除」，没有 →「写要点」。
   function renderButtons() {
@@ -183,6 +209,8 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
       const kinds = [];
       // 要点上的「加入复习 / 复习中 / 已暂停」一直显示（速览时也显示）。
       if (gist && section.key && shell()?.pointStatus) kinds.push('review');
+      // 有要点内容就能预览复习卡片（不管加没加入复习，速览时也可以）。
+      if (gist?.lines) kinds.push('preview');
       if (skim) { if (gist && end - 1 > gist.to) kinds.push('detail'); }
       else if (gist) {
         if (quill.isEnabled()) kinds.push('delete', 'style');
@@ -235,6 +263,12 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
         entry.button.setAttribute('aria-haspopup', info.status === 'off' ? 'false' : 'dialog');
         entry.button.title = info.status === 'off' ? '把这个要点加入复习：和卡片一起，按遗忘规律安排' : info.status === 'on' ? '查看复习情况' : '已暂停复习，点开可以恢复';
         entry.anchor = () => root.children[gist.marker];
+      } else if (kind === 'preview') {
+        entry.button.innerHTML = icons.preview;
+        entry.button.setAttribute('aria-label', `预览「${name}」的复习卡片`);
+        entry.button.setAttribute('aria-haspopup', 'dialog');
+        entry.button.dataset.tooltip = '预览复习卡片';
+        entry.anchor = () => root.children[gist.marker];
       } else if (kind === 'style') {
         entry.button.innerHTML = icons.style;
         entry.button.setAttribute('aria-label', '要点样式');
@@ -270,8 +304,8 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
     const parent = column.getBoundingClientRect();
     const scale = parent.width / column.offsetWidth || 1;
     const editorRect = root.getBoundingClientRect();
-    // 要点块右上角从右往左排：删除、样式、收起详细、写题目。
-    const order = { delete: 0, style: 1, fold: 2, ask: 3 };
+    // 要点块右上角从右往左排：删除、样式、预览卡片、收起详细、写题目。
+    const order = { delete: 0, style: 1, preview: 2, fold: 3, ask: 4 };
     const places = entries().map(entry => {
       const node = entry.anchor?.();
       const rect = node?.getBoundingClientRect();
@@ -279,7 +313,7 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
       if (entry.kind in order) {
         const group = buttons.get(entry.heading);
         let right = (rect.right - parent.left) / scale - 8;
-        for (const kind of ['delete', 'style', 'fold', 'ask']) {
+        for (const kind of ['delete', 'style', 'preview', 'fold', 'ask']) {
           const other = group?.get(kind);
           if (!other) continue;
           const width = other.button.offsetWidth || 26;
@@ -402,8 +436,55 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
     else if (kind === 'delete') deleteGist(heading);
     else if (kind === 'ask') writeQuestion(heading);
     else if (kind === 'review') void reviewChip(heading);
+    else if (kind === 'preview') openPreview(heading);
     event?.stopPropagation();
   }
+  // ——— 预览复习卡片：只看，不评分、不改排期 ———
+  const preview = document.createElement('dialog');
+  preview.className = 'note-gist-preview';
+  preview.setAttribute('aria-label', '复习卡片预览');
+  let previewHeading = null, previewContent = null, disposed = false;
+  function renderPreview(content, revealed) {
+    const esc = value => String(value ?? '').replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+    const lines = content.lines.map(parts => `<li>${parts.map(part => part.bold ? `<b>${esc(part.text)}</b>` : esc(part.text)).join('')}</li>`).join('');
+    preview.innerHTML = `<div class="preview-head"><span class="kind"><svg aria-hidden="true"><use href="#icon-lightbulb"></use></svg>知识点</span><span class="badge">预览 · 不计入复习</span><button type="button" class="close" data-preview-action="close" aria-label="关闭预览"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+      <div class="stage"><p class="question">${esc(content.question)}</p>${content.heading ? `<p class="source">出自「${esc(content.heading)}」</p>` : ''}
+      <div class="answer"${revealed ? '' : ' hidden'}><span class="label">要点</span><ul>${lines}</ul></div></div>
+      <div class="preview-foot"><button type="button" class="primary" data-preview-action="toggle">${revealed ? '隐藏要点' : '显示要点'}</button></div>`;
+    preview.dataset.revealed = String(revealed);
+  }
+  function openPreview(heading) {
+    const section = sections.find(item => item.heading === heading);
+    if (!section?.gist?.lines) return;
+    closeMenu(); closeCard();
+    previewHeading = heading;
+    previewContent = noteGistCardContent([...root.children], heading, section.gist);
+    renderPreview(previewContent, false);
+    if (!preview.isConnected) document.body.append(preview);
+    if (!preview.open) preview.showModal?.();
+    preview.querySelector('[data-preview-action="toggle"]')?.focus();
+  }
+  function closePreview() {
+    if (preview.open) preview.close(); else preview.remove();
+  }
+  preview.addEventListener('click', event => {
+    // 点卡片外面的遮罩也关闭。
+    if (event.target === preview) { closePreview(); return; }
+    const action = event.target.closest('[data-preview-action]')?.dataset.previewAction;
+    if (action === 'close') closePreview();
+    else if (action === 'toggle') {
+      renderPreview(previewContent, preview.dataset.revealed !== 'true');
+      preview.querySelector('[data-preview-action="toggle"]')?.focus();
+    }
+  });
+  preview.addEventListener('close', () => {
+    preview.remove();
+    const button = buttons.get(previewHeading)?.get('preview')?.button;
+    previewHeading = null;
+    // close 事件是异步的：笔记已经切走时不再抢焦点。
+    if (disposed) return;
+    if (button && !button.hidden) button.focus({ preventScroll: true }); else quill.focus({ preventScroll: true });
+  });
   // ——— 加入复习 ———
   const card = document.createElement('div');
   card.className = 'note-gist-review-pop';
@@ -634,6 +715,9 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
     observer.disconnect();
     window.removeEventListener('resize', schedule);
     if (frame !== null) cancelAnimationFrame(frame);
+    disposed = true;
+    if (preview.open) preview.close();
+    preview.remove();
     layer.remove();
     style.remove();
     gapStyle.remove();
@@ -642,4 +726,4 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
     window.dispatchEvent(new CustomEvent('memokeep-note-gists', { detail: { count: 0, skim: false } }));
   };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { bindNoteGist, NOTE_GIST_MARKER };
+if (typeof module !== 'undefined' && module.exports) module.exports = { bindNoteGist, noteGistCardContent, NOTE_GIST_MARKER };

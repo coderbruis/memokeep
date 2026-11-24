@@ -62,7 +62,7 @@ html[data-appearance="dark"] #noteTabsBar { --note-tab-faint: #737b89; --note-ta
 #noteTabsBar .note-tab.is-active::before, #noteTabsBar .note-tab.is-active::after { bottom: 0; width: var(--note-tab-corner); height: var(--note-tab-corner); }
 #noteTabsBar .note-tab.is-active::before { left: calc(-1 * var(--note-tab-corner)); background: radial-gradient(circle at 0 0, transparent calc(var(--note-tab-corner) - 1.25px), var(--line) calc(var(--note-tab-corner) - .75px), var(--line) calc(var(--note-tab-corner) - .25px), var(--note-tab-surface) calc(var(--note-tab-corner) + .25px)); }
 #noteTabsBar .note-tab.is-active::after { right: calc(-1 * var(--note-tab-corner)); background: radial-gradient(circle at 100% 0, transparent calc(var(--note-tab-corner) - 1.25px), var(--line) calc(var(--note-tab-corner) - .75px), var(--line) calc(var(--note-tab-corner) - .25px), var(--note-tab-surface) calc(var(--note-tab-corner) + .25px)); }
-#noteTabsBar .note-tab-select { display: flex; align-items: center; flex: 1; gap: 0; min-width: 0; height: 100%; padding: 0 2px 0 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: inherit; font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
+#noteTabsBar .note-tab-select { display: flex; align-items: center; flex: 1; gap: 0; min-width: 0; height: 100%; padding: 0 2px 0 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: inherit; font-size: 13px; font-weight: 400; text-align: left; cursor: default; }
 #noteTabsBar .note-tab.is-active .note-tab-select { font-weight: 600; }
 #noteTabsBar .note-tab-dirty { flex: none; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--note-tab-faint); }
 #noteTabsBar .note-tab.is-active .note-tab-dirty { background: var(--note-tab-unsaved); }
@@ -83,8 +83,6 @@ html #librariesView.has-note-tabs #noteRichToolbar.ql-toolbar.ql-snow { backgrou
 
 .note-window-drag-space { position: fixed; z-index: 151; -webkit-app-region: drag; user-select: none; }
 .note-window-drag-space[hidden] { display: none; }
-
-.note-tab[draggable=true]{cursor:grab}.note-tab[draggable=true]:active{cursor:grabbing}
 
 /* 顶部标题行：离开笔记后仍能看到已打开的标签，点一下回去。 */
 /* 页面自己是选中的标签（workspace-design.css 的 .workspace-titlebar），笔记标签排在它后面、都不选中：只有文字，上次编辑的那篇字色深一点并带「上次编辑」标记。

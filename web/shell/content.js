@@ -233,7 +233,8 @@
             quote.push(lines[index].replace(/^\s{0,3}>\s?/, ''));
             index += 1;
           }
-          html.push(`<blockquote>${quote.map(actions.markdownInlineHtml).join('<br>')}</blockquote>`);
+          // 每行一个 blockquote，和编辑器保存的结构一致；要点块（[!要点]）按行识别，合成一段会认不出来。
+          html.push(quote.map(text => `<blockquote>${text.trim() ? actions.markdownInlineHtml(text) : '<br>'}</blockquote>`).join(''));
           continue;
         }
 

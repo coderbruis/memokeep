@@ -107,6 +107,13 @@
     state.shell.selectionCardPreferencePending = false;
     state.knowledge.knowledgeOperationPending = false;
 
+    // 卡片新建、修改、删除后刷新页面。开着普通笔记时不重建笔记编辑器（重建会让笔记滚回顶部），
+    // 只刷新正文旁的卡片标记和大纲计数；卡片笔记里有卡片列表，仍整页重画。
+    const renderAfterCardChange = () => {
+      const keepNote = Boolean(state.editor.editingMarkdownDocumentId) && !state.editor.editingCardNotebookId;
+      actions.renderAll(keepNote);
+      if (keepNote) env.window.MemoKeepNoteCardMarks?.refresh?.();
+    };
     const ports = {
       data: { read: () => state.persistence.data, replace: value => { state.persistence.data = value; } },
       cardBulk: { $: config.$, document: env.document, setTimer: (...args) => env.setTimeout(...args), clearTimer: id => env.clearTimeout(id), directory: env.MemoKeepDirectoryTree,
@@ -119,7 +126,7 @@
           updateInlineNoteRows: (...args) => actions.updateInlineNoteRows(...args),
           showToast: (...args) => actions.showToast(...args),
           showConfirmDialog: (...args) => actions.showConfirmDialog(...args),
-          renderAll: (...args) => actions.renderAll(...args),
+          renderAll: renderAfterCardChange,
           cardNotebookOptions: (...args) => env.cardNotebookOptions(...args),
           cardDestination: (...args) => env.cardDestination(...args),
           renderTrash: (...args) => actions.renderTrash(...args),
@@ -146,7 +153,7 @@
           renderLearningCardActions: card => actions.renderLearningCardActions?.(card) || '',
           showConfirmDialog: (...args) => actions.showConfirmDialog(...args),
           deleteUnreferencedNoteImageFiles: (...args) => actions.deleteUnreferencedNoteImageFiles(...args),
-          renderAll: (...args) => actions.renderAll(...args),
+          renderAll: renderAfterCardChange,
           showToast: (...args) => actions.showToast(...args),
           cardStage: (...args) => actions.cardStage(...args),
           cardStageMeta: config.cardStageMeta,
@@ -163,6 +170,7 @@
           escapeHtml: (...args) => actions.escapeHtml(...args),
           cardDueLabel: (...args) => actions.cardDueLabel(...args),
           sourceLabel: (...args) => actions.sourceLabel(...args),
+          createSourceLabelLookup: () => actions.createSourceLabelLookup(),
           matchesCardTags: (...args) => env.matchesCardTags(...args),
           renderCardTagFilters: (...args) => env.renderCardTagFilters(...args),
           summary: (...args) => env.ReviewPresentation.summary(...args),
@@ -236,7 +244,7 @@
           get activeId() { return state.editor.editingMarkdownDocumentId; }, get actionPending() { return env.noteTabActionPending || state.shell.pageTabPending; },
           get batchPending() { return env.noteTabBatchPending; }, get saving() { return state.persistence.dataSavePending; },
           get isNoteWindow() { return config.isNoteWindow; }, hasChanges: () => state.editor.activeNoteEditorHasChanges?.()
-        }, actions: { documentById: id => actions.documentById(id), activeNotebooks: () => env.activeCardNotebooks(),
+        }, actions: { documentById: id => actions.documentById(id), documents: () => [...state.persistence.data.documents, ...(state.persistence.data.cardDocuments || [])], activeNotebooks: () => env.activeCardNotebooks(),
           escapeHtml: actions.escapeHtml, fileIcon: doc => env.noteFileIcon(doc), fileExtension: doc => env.noteFileExtension(doc),
           rememberWorkspace: options => actions.rememberOpenNotes?.(options),
           syncPageTabChrome: () => actions.syncPageTabChrome?.(),
@@ -244,6 +252,8 @@
           orderWorkspaceTabs: items => config.isNoteWindow ? items : actions.orderWorkspaceTabs?.(items) || items,
           reorderWorkspaceTabs: config.isNoteWindow ? null : (...args) => actions.reorderWorkspaceTabs(...args),
           moveWorkspaceTab: config.isNoteWindow ? null : (...args) => actions.moveWorkspaceTab(...args),
+          closeWorkspaceGroup: config.isNoteWindow ? null : (...args) => actions.closeWorkspaceTabGroup(...args),
+          workspaceTabsPending: () => !config.isNoteWindow && Boolean(actions.workspaceTabActionPending?.()),
           closeGroup: (...args) => env.closeNoteTabGroup(...args), closeTab: (...args) => env.closeNoteTab(...args), activate: id => env.activateNoteTab(id),
           requestNew: (...args) => env.requestNewNoteFile(...args), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) } } },
       storage: { desktop: config.desktop, localStorage: env.localStorage, storageKey: config.STORAGE_KEY, eventTarget: env.window },

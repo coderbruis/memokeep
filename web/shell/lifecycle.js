@@ -86,9 +86,16 @@
         state.persistence.persistedData = env.structuredClone(raw || {});
         state.persistence.data = actions.normalize(raw || {});
         actions.syncPluginState?.();
-        const legacyCardDeletes = state.persistence.data.trash.filter(entry => entry.type === 'card' && !entry.inlineSource
-        && !state.persistence.data.cards.some(card => card.knowledgeItemId === entry.card?.knowledgeItemId)
-        && state.persistence.data.items.some(item => item.id === entry.card?.knowledgeItemId && item.itemType === 'inline-card'));
+        let legacyCardDeletes = state.persistence.data.trash.filter(entry => entry.type === 'card' && !entry.inlineSource);
+        if (legacyCardDeletes.length) {
+          const cardItemIds = new Set(state.persistence.data.cards.map(card => card.knowledgeItemId));
+          const inlineItemIds = new Set(state.persistence.data.items.filter(item => item.itemType === 'inline-card').map(item => item.id));
+          legacyCardDeletes = legacyCardDeletes.filter(entry => {
+            const id = entry.card?.knowledgeItemId;
+            // Set matches NaN, while the legacy strict ID comparison never did.
+            return !Number.isNaN(id) && !cardItemIds.has(id) && inlineItemIds.has(id);
+          });
+        }
         actions.removeTrashedInlineRows(legacyCardDeletes);
         const repairedCardDeletes = legacyCardDeletes.some(entry => entry.inlineSource);
         state.knowledge.selectedLibraryId = state.persistence.data.knowledgeBases[0]?.id || null;

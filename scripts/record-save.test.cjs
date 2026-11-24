@@ -3,6 +3,44 @@ const assert = require('node:assert/strict');
 const { recordFixture } = require('./fixtures/record-save.cjs');
 const deferred = () => { let resolve; return { promise: new Promise(yes => { resolve = yes; }), resolve: () => resolve() }; };
 
+test('batch note saves preserve source order, additions, removals and later typing', async () => {
+  const gate = deferred(), entered = deferred();
+  const h = recordFixture({ count: 6, async beforeWrite() { entered.resolve(); await gate.promise; } });
+  const untouched = h.state.data.documents[5];
+  const pending = h.saving.transactNote(data => {
+    data.documents[4].title = 'four'; data.documents[1].title = 'one';
+    data.documents = data.documents.filter(row => row.id !== 'note-2');
+    data.documents.push({ id: 'added', title: 'new', content: 'body' });
+  });
+  await entered.promise;
+  h.state.data.documents[1].content = 'typed while saving';
+  gate.resolve(); await pending;
+  assert.deepEqual(h.state.data.documents.map(row => row.id), ['note-0', 'note-1', 'note-3', 'note-4', 'note-5', 'added']);
+  assert.equal(h.state.data.documents[1].title, 'one');
+  assert.equal(h.state.data.documents[1].content, 'typed while saving');
+  assert.notEqual(h.state.baseline.documents[1].content, 'typed while saving');
+  assert.equal(h.state.data.documents[3].title, 'four');
+  assert.equal(h.state.data.documents[4], untouched);
+  assert.equal(h.calls.filter(row => ['write_records', 'write_fields'].includes(row.name)).length, 1);
+  assert.deepEqual(h.remote().documents.map(row => row.id), ['note-0', 'note-1', 'note-3', 'note-4', 'note-5', 'added']);
+});
+
+test('batch conflict baselines retain the first duplicate ID and undefined for a new record', async () => {
+  const patches = require('../web/state-merge.js');
+  const { createSaveCoordinator } = require('../web/persistence/save-coordinator.js');
+  const data = { documents: [{ id: 'a', title: 'first' }, { id: 'b', title: 'second' }] };
+  const state = { ready: true, data, baseline: { documents: [data.documents[0], { id: 'a', title: 'duplicate' }, data.documents[1]] } };
+  let request;
+  const saving = createSaveCoordinator({ state, patches, normalize: structuredClone, onError() {}, storage: {
+    supportsPatches: true, async writeChanges(patch) { request = patch; return { data: patches.applyDataPatch(data, patch), token: 2 }; }
+  } });
+  await saving.transactNote(draft => { draft.documents[0].title = 'updated'; draft.documents.push({ id: 'new', title: 'added' }); });
+  const changes = request.fields[0].changes;
+  assert.equal(changes[0].before.title, 'first');
+  assert.equal(changes[1].before, undefined);
+  assert.deepEqual(state.data.documents.map(row => row.id), ['a', 'b', 'new']);
+});
+
 test('actual note save path transfers only the affected record and shares every unaffected body', async () => {
   const h = recordFixture(), original = h.state.data.documents[500];
   await h.saving.transactNote(data => { data.documents[0].title = 'changed'; data.documents[0].metadata.versions.push({ title: 'previous' }); });

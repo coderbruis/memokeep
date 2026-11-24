@@ -5,6 +5,7 @@ const expandedNoteTagIds = new Set();
 let noteTagDialogTarget = null;
 let noteTagCreated = null;
 let noteTagOperationPending = false;
+const noteTagTreeRenderings = new WeakMap();
 const NOTE_TAG_PAGE_SIZE = 10;
 let noteTagHomePage = 1;
 let noteTagHomeSearch = '';
@@ -33,8 +34,17 @@ function noteTagAncestorIds(id) {
   return result;
 }
 function noteTagDescendantIds(id) {
-  const ids = new Set([id]), tags = applicationShell.state.persistence.data.noteTags;
-  for (let pass = 0; pass < tags.length; pass++) { let changed = false; for (const tag of tags) if (tag.parentId && ids.has(tag.parentId) && !ids.has(tag.id)) { ids.add(tag.id); changed = true; } if (!changed) break; }
+  const ids = new Set([id]), children = new Map();
+  for (const tag of applicationShell.state.persistence.data.noteTags) {
+    if (!tag.parentId) continue;
+    if (!children.has(tag.parentId)) children.set(tag.parentId, []);
+    children.get(tag.parentId).push(tag.id);
+  }
+  const pending = [id];
+  for (let index = 0; index < pending.length; index++) for (const child of children.get(pending[index]) || []) {
+    if (ids.has(child)) continue;
+    ids.add(child); pending.push(child);
+  }
   return ids;
 }
 function noteTagPath(id) { const lookup = noteTagsById(); return noteTagAncestorIds(id).map(value => lookup.get(value).tag.name).join(' / '); }
@@ -78,25 +88,56 @@ function renderDocumentNoteTags(doc, limit = Infinity) {
   return tags.length ? `<div class="document-note-tags">${tags.slice(0, limit).map(tag => `<span title="${noteDirectoryAttribute(tag.name)}">${applicationShell.actions.escapeHtml(tag.name)}</span>`).join('')}${remaining.length ? `<span title="${noteDirectoryAttribute(remaining.map(tag => tag.name).join('、'))}">+${remaining.length}</span>` : ''}</div>` : '';
 }
 
+function renderSidebarNoteTagGroups(tree, groups) {
+  const markup = groups.map(group => group.markup).join('') || '<p class="note-tag-empty">还没有标签</p>';
+  const previous = noteTagTreeRenderings.get(tree), nodes = tree.children && Array.from(tree.children);
+  const reusable = groups.length && previous && tree.ownerDocument?.createElement
+    && nodes.length === previous.length && tree.childNodes.length === nodes.length && groups.length === previous.length
+    && previous.every((group, index) => group.id === groups[index].id && group.node === nodes[index]);
+  if (reusable) {
+    for (let index = 0; index < groups.length; index++) {
+      if (previous[index].markup === groups[index].markup) continue;
+      const template = tree.ownerDocument.createElement('template');
+      template.innerHTML = groups[index].markup;
+      tree.replaceChild(template.content.firstChild, nodes[index]);
+    }
+  } else tree.innerHTML = markup;
+  const rendered = tree.children && Array.from(tree.children);
+  if (groups.length && rendered?.length === groups.length) {
+    noteTagTreeRenderings.set(tree, groups.map((group, index) => ({ ...group, node: rendered[index] })));
+  } else noteTagTreeRenderings.delete(tree);
+}
+
 function renderSidebarNoteTags() {
   const tree = applicationShell.config.$('#noteTagTree');
   if (!tree) return;
   if (selectedNoteTagId && !['all', 'untagged'].includes(selectedNoteTagId) && !noteTagById(selectedNoteTagId)) selectedNoteTagId = 'all';
   tree.hidden = !noteTagTreeExpanded;
   applicationShell.config.$('#noteTagsNav').setAttribute('aria-expanded', String(noteTagTreeExpanded));
-  if (!noteTagTreeExpanded) { tree.replaceChildren(); syncNoteTagSelection(); return; }
+  if (!noteTagTreeExpanded) { noteTagTreeRenderings.delete(tree); tree.replaceChildren(); syncNoteTagSelection(); return; }
   const tags = applicationShell.state.persistence.data.noteTags, documents = applicationShell.state.persistence.data.documents, seen = new Set();
-  const children = new Map(); tags.forEach(tag => { const parent = tag.parentId && noteTagById(tag.parentId) ? tag.parentId : null; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(tag); });
+  if (!tags.length) { renderSidebarNoteTagGroups(tree, []); syncNoteTagSelection(); return; }
+  const lookup = noteTagsById(), children = new Map(), documentsByTag = new Map();
+  tags.forEach(tag => { const parent = tag.parentId && lookup.has(tag.parentId) ? tag.parentId : null; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(tag); });
+  for (const doc of documents) {
+    if (!doc.tagIds) continue;
+    const ids = new Set(Array.isArray(doc.tagIds) ? doc.tagIds : tags.filter(tag => doc.tagIds.includes(tag.id)).map(tag => tag.id));
+    for (const id of ids) {
+      if (!documentsByTag.has(id)) documentsByTag.set(id, []);
+      documentsByTag.get(id).push(doc);
+    }
+  }
   const render = (tag, depth = 0) => {
     if (seen.has(tag.id)) return ''; seen.add(tag.id);
     const id = noteDirectoryAttribute(tag.id), name = noteDirectoryAttribute(tag.name), descendants = children.get(tag.id) || [];
-    const docs = documents.filter(doc => doc.tagIds?.includes(tag.id));
+    const docs = documentsByTag.get(tag.id) || [];
     const canExpand = docs.length > 0 || descendants.length > 0, expanded = canExpand && expandedNoteTagIds.has(tag.id);
     const toggle = canExpand ? `<button type="button" class="tree-library-toggle note-tag-expand${expanded ? '' : ' collapsed'}" data-expand-note-tag="${id}" aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'}${name}中的笔记和子标签">⌄</button>` : '<span class="note-tag-expand-placeholder" aria-hidden="true"></span>';
     const expansionAttributes = canExpand ? ` aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}"` : '';
     return `<div class="tree-library-group note-tag-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row">${toggle}<button type="button" data-note-tag-directory="${id}" class="tree-library note-tag-directory" title="${noteDirectoryAttribute(noteTagPath(tag.id))}"${expansionAttributes}>${noteTagIcon('tag', 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(tag.name)}</span></button><button type="button" class="tree-more" data-tree-menu-button="note-tag" data-tree-menu-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${name}的更多操作">•••</button><div class="tree-item-menu" popover="auto" role="menu" aria-label="标签操作">${renderNoteTagDirectoryMenu(tag.id)}</div></div><div id="note-tag-documents-${id}" class="note-tag-documents"${expanded ? '' : ' hidden'}>${expanded ? descendants.map(child => render(child, depth + 1)).join('') : ''}${(expanded ? docs : []).map(doc => `<div class="tree-document-row"><button type="button" class="tree-document" data-note-tag-document="${noteDirectoryAttribute(doc.id)}" data-source-note-tag="${id}" title="${noteDirectoryAttribute(doc.title)}">${noteFileIcon(doc, 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(doc.title)}</span></button></div>`).join('')}</div></div>`;
   };
-  tree.innerHTML = (children.get(null) || []).map(tag => render(tag)).join('') || '<p class="note-tag-empty">还没有标签</p>';
+  const groups = (children.get(null) || []).map(tag => ({ id: tag.id, markup: render(tag) })).filter(group => group.markup);
+  renderSidebarNoteTagGroups(tree, groups);
   syncNoteTagSelection();
 }
 
@@ -120,7 +161,8 @@ function syncNoteTagSelection(section = applicationShell.config.$('.shell > .vie
 async function openNoteTagDirectory(id = 'all', { toggleExpanded = false } = {}) {
   if (!await application.editor.session.leaveActiveNoteEditor()) return false;
   selectedNoteTagId = ['all', 'untagged'].includes(id) || noteTagById(id) ? id : 'all';
-  if (toggleExpanded && noteTagById(selectedNoteTagId) && (applicationShell.state.persistence.data.documents.some(doc => doc.tagIds?.some(id => noteTagDescendantIds(selectedNoteTagId).has(id))) || applicationShell.state.persistence.data.noteTags.some(tag => tag.parentId === selectedNoteTagId))) {
+  const descendants = toggleExpanded && noteTagById(selectedNoteTagId) ? noteTagDescendantIds(selectedNoteTagId) : null;
+  if (descendants && (applicationShell.state.persistence.data.documents.some(doc => doc.tagIds?.some(id => descendants.has(id))) || applicationShell.state.persistence.data.noteTags.some(tag => tag.parentId === selectedNoteTagId))) {
     if (expandedNoteTagIds.has(selectedNoteTagId)) expandedNoteTagIds.delete(selectedNoteTagId);
     else expandedNoteTagIds.add(selectedNoteTagId);
   }

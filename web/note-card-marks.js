@@ -2,7 +2,7 @@
 // 制过卡的原文：淡蓝底 + 细下划线；段落左边「卡 N」小标（点开看是哪几张卡）；大纲每节后面显示卡片数。
 // 标记画在编辑器上面的一层，不改笔记内容；位置每次打开 / 编辑后用 web/domain/card-anchors.js 重新找。
 function bindNoteCardMarks(quill, column, options) {
-  const { documentId, cards, sourceDocumentOf, enabled, saveAnchors, openCard, reviewCard, createCard } = options;
+  const { documentId, cards, sourceDocumentOf, createSourceDocumentLookup, enabled, saveAnchors, openCard, reviewCard, createCard, deleteCard } = options;
   const A = window.MemoKeepCardAnchors;
   if (!A) return null;
   const root = quill.root;
@@ -38,8 +38,11 @@ function bindNoteCardMarks(quill, column, options) {
     lastData = all;
     // 以前做的卡片：用卡片答案找段落，找到就补上位置（每张卡每次打开只试一次）。
     const updates = [];
+    let sourceOf;
     for (const card of all) {
-      if (card.sourceAnchor || card.sourceAnchorDismissed || card.cardType === 'point' || tried.has(card.id) || sourceDocumentOf(card) !== id) continue;
+      if (card.sourceAnchor || card.sourceAnchorDismissed || card.cardType === 'point' || tried.has(card.id)) continue;
+      sourceOf ||= createSourceDocumentLookup?.() || sourceDocumentOf;
+      if (sourceOf(card) !== id) continue;
       tried.add(card.id);
       const anchor = A.infer(text, card, { documentId: id, headings: heads });
       if (anchor) updates.push({ cardId: card.id, anchor });
@@ -153,7 +156,7 @@ function bindNoteCardMarks(quill, column, options) {
     popover.innerHTML = `<p class="note-card-pop-head"><span>这一段做过 ${group.items.length} 张卡</span><button type="button" data-card-pop-close aria-label="关闭">×</button></p>
       ${stale.length ? '<p class="note-card-pop-warn">制卡后这段改过，卡片答案可能需要更新。</p>' : ''}
       ${group.items.map(item => { const s = stageOf(item.card); return `<div class="note-card-pop-item" data-card-id="${esc(item.card.id)}"><b>${esc(item.card.question || '（没有问题）')}</b><span class="meta"><span class="st ${s.stage}">${esc(s.label)}</span>${s.next ? `<span>下次 ${esc(s.next)}</span>` : ''}<span>复习过 ${Number(item.card.reviewCount) || 0} 次</span>${item.status === 'stale' ? '<span class="stale">原文改过</span>' : ''}</span>
-        <span class="acts"><button type="button" data-card-open>打开卡片</button><button type="button" data-card-review>复习</button>${item.status === 'stale' ? '<button type="button" data-card-accept>按现在的原文记录</button>' : ''}<button type="button" class="ghost" data-card-unlink>去掉标记</button></span></div>`; }).join('')}
+        <span class="acts"><button type="button" data-card-open>打开卡片</button><button type="button" data-card-review>复习</button>${item.status === 'stale' ? '<button type="button" data-card-accept>按现在的原文记录</button>' : ''}<button type="button" class="ghost" data-card-unlink>去掉标记</button>${deleteCard ? `<button type="button" class="delete" data-card-delete title="删除这张卡片" aria-label="删除这张卡片"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>` : ''}</span></div>`; }).join('')}
       <p class="note-card-pop-foot"><button type="button" data-card-again>＋ 再制一张</button></p>`;
     layer.append(popover);
     placePopover();
@@ -183,6 +186,12 @@ function bindNoteCardMarks(quill, column, options) {
     if (!item) return;
     if (event.target.closest('[data-card-open]')) { closePopover(); openCard(item.card.id); }
     else if (event.target.closest('[data-card-review]')) { closePopover(); reviewCard(item.card.id); }
+    else if (event.target.closest('[data-card-delete]')) {
+      // 删除走卡片的回收站流程：先确认，可撤销；删除后标记和大纲计数会跟着刷新。
+      closePopover();
+      await deleteCard(item.card.id);
+      schedule(0);
+    }
     else if (event.target.closest('[data-card-unlink]')) { await saveAnchors([{ cardId: item.card.id, anchor: null }]); closePopover(); schedule(0); }
     else if (event.target.closest('[data-card-accept]')) {
       const text = A.textOf(quill.getContents());

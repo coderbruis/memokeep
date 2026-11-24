@@ -124,6 +124,11 @@ function withTimeout(promise, ms, message) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })]).finally(() => clearTimeout(timer));
 }
+// image-format.js 不在应用外壳作用域内，提示要经 applicationShell 转发；外壳未就绪时静默。
+function noteImageToast(message, error = false) {
+  const shell = typeof applicationShell !== 'undefined' ? applicationShell : window.applicationShell;
+  shell?.actions?.showToast?.(message, error);
+}
 async function copyNoteImageToClipboard(image) {
   try {
     const desktopCopy = window.memoKeepDesktop?.copyImageToClipboard;
@@ -141,11 +146,11 @@ async function copyNoteImageToClipboard(image) {
     if (!blob) throw new Error('Image conversion failed');
     if (desktopCopy) await withTimeout(desktopCopy(new Uint8Array(await blob.arrayBuffer())), 10000, 'Clipboard timed out');
     else await withTimeout(navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]), 10000, 'Clipboard timed out');
-    showToast('图片已复制');
+    noteImageToast('图片已复制');
     return true;
   } catch (error) {
     console.warn('Image copy failed:', error?.message || error);
-    showToast('图片复制失败，请确认图片已加载后重试', true);
+    noteImageToast('图片复制失败，请确认图片已加载后重试', true);
     return false;
   }
 }

@@ -18,6 +18,8 @@ use uuid::Uuid;
 use crate::{connect, images, read_fields_on, read_records_on, Fields, Snapshot, StorageError};
 
 mod queue;
+#[cfg(test)]
+mod tests;
 pub use queue::enqueue_on;
 
 const MANIFEST: &str = ".memokeep-sync.json";
@@ -400,10 +402,7 @@ fn component(value: &str, fallback: &str) -> String {
     }
 }
 
-fn folder_path(data: &Fields, collection: &str, id: &str) -> PathBuf {
-    let by_id: BTreeMap<_, _> = rows(data, collection)
-        .map(|row| (text(row, "id"), row))
-        .collect();
+fn folder_path(by_id: &BTreeMap<&str, &Value>, id: &str) -> PathBuf {
     let mut seen = BTreeSet::new();
     let mut segments = Vec::new();
     let mut current = id;
@@ -466,14 +465,27 @@ fn output_name(title: &str, id: &str, document: &Value) -> String {
 }
 
 fn outputs(data: &Fields) -> Vec<Output<'_>> {
+    let libraries: BTreeMap<_, _> = rows(data, "knowledgeBases")
+        .map(|row| (text(row, "id"), row))
+        .collect();
+    let folders: BTreeMap<_, _> = rows(data, "cardFolders")
+        .map(|row| (text(row, "id"), row))
+        .collect();
+    let mut documents = BTreeMap::new();
+    if rows(data, "cardNotebooks").next().is_some() {
+        for document in rows(data, "documents").chain(rows(data, "cardDocuments")) {
+            // Source lookup has always preferred the first document, then card documents.
+            documents.entry(text(document, "id")).or_insert(document);
+        }
+    }
     let mut result = Vec::new();
     for document in rows(data, "documents") {
         let library_id = text(document, "knowledgeBaseId");
-        if !rows(data, "knowledgeBases").any(|library| text(library, "id") == library_id) {
+        if !libraries.contains_key(library_id) {
             continue;
         }
         let relative = Path::new("知识库")
-            .join(folder_path(data, "knowledgeBases", library_id))
+            .join(folder_path(&libraries, library_id))
             .join(output_name(
                 text(document, "title"),
                 text(document, "id"),
@@ -487,10 +499,7 @@ fn outputs(data: &Fields) -> Vec<Output<'_>> {
     }
     for notebook in rows(data, "cardNotebooks") {
         let source_id = text(notebook, "sourceDocumentId");
-        let Some(document) = rows(data, "documents")
-            .chain(rows(data, "cardDocuments"))
-            .find(|row| text(row, "id") == source_id)
-        else {
+        let Some(&document) = documents.get(source_id) else {
             continue;
         };
         let title = notebook["name"]
@@ -498,7 +507,7 @@ fn outputs(data: &Fields) -> Vec<Output<'_>> {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| text(document, "title"));
         let relative = Path::new("记忆卡片")
-            .join(folder_path(data, "cardFolders", text(notebook, "folderId")))
+            .join(folder_path(&folders, text(notebook, "folderId")))
             .join(output_name(title, text(notebook, "id"), document));
         result.push(Output {
             key: format!("notebook:{}", text(notebook, "id")),

@@ -115,20 +115,26 @@ html[data-appearance="dark"] { --mb-item: #c99bf0; --mb-item-soft: #2f2440; }
 html #reviewDialog .rv-grade-context { margin: 0 0 14px; color: var(--muted); font-size: 14.5px; line-height: 1.7; }
 html #reviewDialog .rv-grade-context p { margin: 0; padding: 0; color: var(--muted); font-size: 14.5px; font-weight: 400; letter-spacing: 0; line-height: 1.7; text-transform: none; }
 #cardDialog section[data-card-field="answer"] { position: relative; }
-#cardDialog .ce-rich-editor.has-item-gutter { padding-left: 54px; }
+#cardDialog .ce-rich-editor.has-item-gutter { padding-left: 50px; }
 .ce-item-gutter { position: absolute; inset: 0 auto 0 0; width: 0; pointer-events: none; }
 .ce-item-gutter[hidden] { display: none; }
 .ce-item-gutter span { position: absolute; left: 9px; transform: translateY(-50%); padding: 0 5px; border-radius: 4px; background: var(--mb-item-soft); color: var(--mb-item); font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
-.ce-item-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; }
+.ce-item-tools { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; }
 .ce-item-tools[hidden] { display: none; }
-#cardDialog .ce-item-btn { display: inline-flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 6px; height: 30px; min-height: 0; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); box-shadow: none; color: var(--ink); font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; transform: none; }
-#cardDialog .ce-item-btn:hover { background: var(--hover); }
-#cardDialog .ce-item-btn.is-mark { border-color: color-mix(in srgb, var(--mb-item) 45%, var(--line)); color: var(--mb-item); }
+#cardDialog .ce-item-btn { display: inline-flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 5px; height: 28px; min-height: 0; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; transform: none; }
+#cardDialog .ce-item-btn:hover { background: var(--hover); color: var(--ink); }
+#cardDialog .ce-item-btn[hidden] { display: none; }
+#cardDialog .ce-item-btn.is-mark { color: var(--mb-item); }
+#cardDialog .ce-item-btn.is-mark:hover { background: var(--mb-item-soft); color: var(--mb-item); }
 #cardDialog .ce-item-btn svg { width: 14px; height: 14px; flex: none; margin: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ce-item-key { color: var(--muted); font-size: 12px; }
-.ce-item-key kbd { padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 11px; line-height: 18px; }
-.ce-item-count { margin-left: auto; color: var(--muted); font-size: 12px; }
+#cardDialog .ce-item-btn kbd { padding: 0 4px; border-radius: 4px; background: var(--hover); color: var(--muted); font: inherit; font-size: 10.5px; line-height: 16px; }
+/* 标题行：答案 · N 个判断项 ……… 设为判断项 ⌘L | 取消 | ＋ 图片 */
+#cardItemTools .ce-item-count { margin-right: auto; padding-left: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+#cardItemTools .ce-item-count:empty { display: none; }
+#cardItemTools .ce-item-count:empty + .ce-item-btn { margin-left: auto; }
 .ce-item-count b { color: var(--mb-item); }
+#cardDialog .ce-field-head:has(#cardItemTools:not([hidden])) .ce-image-insert { margin-left: 0; }
+#cardDialog .ce-field-head:has(#cardItemTools:not([hidden])) .ce-image-insert::before { content: ""; display: inline-block; width: 1px; height: 12px; margin: 0 8px 0 2px; background: var(--line); vertical-align: -1px; }
 .ce-hint-box.is-item { background: var(--mb-item-soft); }
 
 /* 复习时编辑：来源面板的「去笔记里编辑」、笔记页右下角的「继续复习」 */

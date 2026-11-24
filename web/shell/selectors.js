@@ -14,7 +14,26 @@
 
     function documentById(id) { return env.application.state.knowledge.documentById(id) || env.noteDraftTab(id)?.draftDocument; }
 
-    function sourceLabel(card) { const item = env.application.state.knowledge.itemById(card.knowledgeItemId); const doc = actions.documentById(card.cardType === 'point' ? card.pointDocumentId : item?.documentId); return doc?.title || env.application.state.knowledge.libraryById(card.knowledgeBaseId)?.name || '手动创建'; }
+    function cardSourceLabel(card, knowledge, findDocument) {
+      const documentId = card.cardType === 'point' ? card.pointDocumentId : knowledge.itemById(card.knowledgeItemId)?.documentId;
+      return findDocument(documentId)?.title || knowledge.libraryById(card.knowledgeBaseId)?.name || '手动创建';
+    }
+
+    function sourceLabel(card) { return cardSourceLabel(card, env.application.state.knowledge, actions.documentById); }
+
+    // Built for one synchronous list query, so in-place edits never leave a stale cross-render cache.
+    function createSourceLabelLookup() {
+      const data = env.application.state.read();
+      const indexById = entries => {
+        const index = new Map();
+        for (const entry of entries || []) if (!Number.isNaN(entry.id) && !index.has(entry.id)) index.set(entry.id, entry);
+        return id => index.get(id);
+      };
+      const knowledge = { itemById: indexById(data.items), libraryById: indexById(data.knowledgeBases) };
+      const documents = indexById([...(data.documents || []), ...(data.cardDocuments || [])]);
+      const findDocument = id => documents(id) || env.noteDraftTab(id)?.draftDocument;
+      return card => cardSourceLabel(card, knowledge, findDocument);
+    }
 
     function cardSourceNoteLabel(card) { const item = env.application.state.knowledge.itemById(card.knowledgeItemId); return actions.documentById(item?.documentId)?.title || '手动创建'; }
 
@@ -71,7 +90,7 @@
     function createCard({ question, answer, knowledgeBaseId = null, knowledgeItemId = null, cardNotebookId = null, cardFolderId = undefined, tags = [], createdAt = new Date().toISOString() }) {
       return { id: config.uid(), knowledgeBaseId, knowledgeItemId, cardNotebookId, ...(cardFolderId !== undefined ? {cardFolderId} : {}), question, answer, direction: 'forward', tags, status: 'active', dueAt: config.now(), lastReviewedAt: null, reviewCount: 0, lapseCount: 0, strength: 0, schedulerVersion: 'mvp-1', schedulerData: {}, createdAt, updatedAt: createdAt };
     }
-    return { escapeHtml, todayKey, dueCards, reviewsToday, formatDate, formatBytes, documentById, sourceLabel, cardSourceNoteLabel, availableLibraryName, availableDocumentTitle, deleteUnreferencedNoteImageFiles, cardStage, cardDueLabel, createCard };
+    return { escapeHtml, todayKey, dueCards, reviewsToday, formatDate, formatBytes, documentById, sourceLabel, createSourceLabelLookup, cardSourceNoteLabel, availableLibraryName, availableDocumentTitle, deleteUnreferencedNoteImageFiles, cardStage, cardDueLabel, createCard };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createSelectors });
 })(globalThis);

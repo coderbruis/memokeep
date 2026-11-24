@@ -41,6 +41,7 @@
       get bindNoteGist() { return typeof bindNoteGist === 'function' ? bindNoteGist : undefined; },
       get bindNoteImagePreview() { return bindNoteImagePreview; },
       get bindNoteLinkPaste() { return bindNoteLinkPaste; },
+      get bindNoteMarkdownInputRules() { return bindNoteMarkdownInputRules; },
       get bindNotePlainPaste() { return bindNotePlainPaste; },
       get bindNoteSelectionCards() { return bindNoteSelectionCards; },
       get bindNoteCardMarks() { return typeof bindNoteCardMarks === 'function' ? bindNoteCardMarks : undefined; },

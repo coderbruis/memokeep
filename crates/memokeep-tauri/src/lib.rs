@@ -13,7 +13,11 @@ mod background;
 #[cfg(target_os = "macos")]
 mod files;
 #[cfg(target_os = "macos")]
+mod float;
+#[cfg(target_os = "macos")]
 mod link_preview;
+#[cfg(target_os = "macos")]
+mod notify;
 #[cfg(target_os = "macos")]
 mod speech;
 #[cfg(target_os = "macos")]
@@ -98,6 +102,9 @@ pub struct DesktopWriter(pub Arc<dyn WorkspaceWriter>);
 /// Optional private attachment providers; the public host does not know their tables.
 pub struct DesktopBackupExtensions(pub Vec<Arc<dyn backup::BackupExtension>>);
 
+/// The pinned focus timer window. It may read the workspace and drive the timer only.
+pub(crate) const POMODORO_FLOAT: &str = "pomodoro-float";
+
 struct Database {
     path: Arc<PathBuf>,
     scopes: &'static [&'static str],
@@ -112,6 +119,14 @@ impl Database {
             return Err(CommandError::Permission);
         }
         Ok(())
+    }
+
+    /// Read and timer commands also accept the pinned focus timer window.
+    fn access_timer(&self, label: &str) -> Result<(), CommandError> {
+        if label == POMODORO_FLOAT && self.scopes.contains(&"desktop") {
+            return Ok(());
+        }
+        self.access(label, "desktop")
     }
 
     fn require_direct_write(&self, scope: &str) -> Result<(), CommandError> {
@@ -183,7 +198,11 @@ async fn read<R: Runtime>(
     database: State<'_, Database>,
     scope: String,
 ) -> Result<Snapshot, CommandError> {
-    database.access(window.label(), &scope)?;
+    if scope == "desktop" {
+        database.access_timer(window.label())?;
+    } else {
+        database.access(window.label(), &scope)?;
+    }
     // The blocking task owns a path reference while SQLite is open.
     let path = Arc::clone(&database.path);
     let result =
@@ -312,7 +331,7 @@ async fn record_status<R: Runtime>(
     window: WebviewWindow<R>,
     database: State<'_, Database>,
 ) -> Result<RecordStatus, CommandError> {
-    database.access(window.label(), "desktop")?;
+    database.access_timer(window.label())?;
     // The worker owns the database path while inspecting the optional layout.
     let path = Arc::clone(&database.path);
     Ok(tauri::async_runtime::spawn_blocking(move || {
@@ -790,6 +809,12 @@ fn build_plugin<R: Runtime>(
             #[cfg(target_os = "macos")]
             background::pomodoro_command,
             #[cfg(target_os = "macos")]
+            float::pomodoro_float_position,
+            #[cfg(target_os = "macos")]
+            float::pomodoro_float_move,
+            #[cfg(target_os = "macos")]
+            float::pomodoro_float_pointer,
+            #[cfg(target_os = "macos")]
             background::desktop_notify,
             #[cfg(target_os = "macos")]
             background::open_app,
@@ -819,6 +844,18 @@ fn build_plugin<R: Runtime>(
         .on_event(|_app, _event| {
             #[cfg(target_os = "macos")]
             files::on_event(_app, _event);
+            // A timer pinned in an earlier session reappears once the event loop runs;
+            // creating a window during plugin setup would block startup.
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Ready) {
+                if let Some(database) = _app
+                    .try_state::<Database>()
+                    .filter(|database| database.scopes.contains(&"desktop"))
+                {
+                    let (app, path) = (_app.clone(), Arc::clone(&database.path));
+                    std::thread::spawn(move || float::sync_saved(&app, &path));
+                }
+            }
             if matches!(_event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
                 if let Some(worker) = _app.try_state::<background::WorkerController>() {

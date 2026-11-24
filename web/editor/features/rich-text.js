@@ -23,6 +23,13 @@
   let prefetchingNoteImages = false;
   function createEditorRichText({ state, config, actions, env, session, features }) {
     let creatingCard = false;
+    const createCardSourceDocumentLookup = () => {
+      const items = new Map();
+      for (const item of state.persistence.data.items || []) {
+        if (!Number.isNaN(item.id) && !items.has(item.id)) items.set(item.id, item);
+      }
+      return card => items.get(card.knowledgeItemId)?.documentId || card.pointDocumentId || '';
+    };
     const createCardFromNote = async (selectedText, selectedRange = null) => {
       if (creatingCard || !features.isCurrentEditor() || config.$('#cardDialog')?.open) return false;
       creatingCard = true;
@@ -265,6 +272,7 @@
       });
       session.richContentObserver = new env.MutationObserver(records => { if (records.length) session.serializedRichNote = null; });
       env.bindNotePlainPaste(session.richEditor, actions.showToast);
+      env.bindNoteMarkdownInputRules?.(session.richEditor);
       session.richContentObserver.observe(session.richEditor.root, { subtree: true, childList: true, characterData: true, attributes: true });
       const enhancementRuntime = env.MemoKeepRuntime.createRuntime({ features: env.MemoKeepFeatures, hasEntitlement: id => actions.isPluginEnabled?.(id) ?? true });
       const enhancements = env.MemoKeepEditorEnhancements.create(enhancementRuntime);
@@ -703,7 +711,7 @@
       session.noteCardMarks = env.bindNoteCardMarks?.(session.richEditor, session.richEditorColumn, {
         documentId: () => session.target?.id || '',
         cards: () => state.persistence.data.cards,
-        sourceDocumentOf: card => (state.persistence.data.items || []).find(item => item.id === card.knowledgeItemId)?.documentId || card.pointDocumentId || '',
+        createSourceDocumentLookup: createCardSourceDocumentLookup,
         enabled: () => state.persistence.data.settings.noteCardMarks !== false,
         saveAnchors: updates => env.application.persistence.transact(data => {
           for (const update of updates) {
@@ -719,7 +727,8 @@
           await env.application.persistence.transact(data => { const card = data.cards.find(item => item.id === id); if (card && Number(card.dueAt) > now) card.dueAt = now; });
           await env.application.operations.review.startReview(false, [id], { key: `card:${id}` });
         },
-        createCard: (text, range) => features.createCardFromNote(text, range)
+        createCard: (text, range) => features.createCardFromNote(text, range),
+        deleteCard: id => env.application.views.cardBulk?.deleteCardById(id)
       }) || null;
       features.renderCodeCopyButtons();
       session.codeBlocksResizeObserver = new env.ResizeObserver(features.renderCodeCopyButtons);
@@ -895,7 +904,7 @@
       };
       refreshHistoryActions();
     };
-    return { createCardFromNote, loadRichNote, insertRichNoteImages, applyEditorMode, handleModeMenuOutsideClick, initializeRichNoteEditor };
+    return { createCardFromNote, createCardSourceDocumentLookup, loadRichNote, insertRichNoteImages, applyEditorMode, handleModeMenuOutsideClick, initializeRichNoteEditor };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createEditorRichText });
 })(globalThis);

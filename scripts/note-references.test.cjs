@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const domino = require('@mixmark-io/domino');
 const Delta = require('quill-delta');
 
-function references({ plain = false, reading = false, busy = false } = {}) {
+function references({ plain = false, reading = false, busy = false, observe = false } = {}) {
   const window = domino.createWindow('<main id="librariesView"></main>');
   const document = window.document, view = document.querySelector('main');
   window.Element.prototype.append = function (...nodes) {
@@ -78,10 +78,16 @@ function references({ plain = false, reading = false, busy = false } = {}) {
   const context = { URL };
   vm.runInNewContext(fs.readFileSync(require.resolve('../web/shell/note-navigation.js'), 'utf8'), context);
   const actions = { documentById: id => documents.find(note => note.id === id), showToast: message => toasts.push(message) };
-  context.MemoKeepShell.createNoteNavigation({ state, config: { $: selector => document.querySelector(selector) }, actions,
-    env: { window, document, Event: window.Event } }).bindNoteNavigation();
+  const observer = {};
+  const api = context.MemoKeepShell.createNoteNavigation({ state, config: { $: selector => document.querySelector(selector) }, actions,
+    env: { window, document, Event: window.Event,
+      MutationObserver: observe ? class {
+        constructor(callback) { observer.notify = callback; }
+        observe(target, options) { observer.target = target; observer.options = options; }
+      } : undefined } });
+  api.bindNoteNavigation();
   const dialog = () => document.querySelector('.note-references-dialog') || null;
-  return { state, view, current, toasts, inputs, mount, dialog,
+  return { state, view, current, toasts, inputs, mount, dialog, api, observer, actions, document,
     open() { current.form.querySelector('button').click(); return dialog(); },
     submit() {
       const form = dialog().querySelector('form'), select = form.querySelector('select');
@@ -100,6 +106,63 @@ test('initializing notes reject the references panel with an explicit loading me
   assert.equal(h.open(), null);
   assert.equal(h.current.quill.calls.length, 0);
   assert.match(h.toasts[0], /正在加载/);
+});
+
+test('reference mutations ignore ordinary typing and removed nodes without scanning the editor', () => {
+  const h = references({ observe: true });
+  assert.equal(h.observer.options.characterData, undefined);
+  assert.deepEqual(Array.from(h.observer.options.attributeFilter), ['href']);
+  let scans = 0, lookups = 0;
+  const query = h.view.querySelectorAll.bind(h.view);
+  Object.defineProperty(h.view, 'querySelectorAll', { value: selector => { scans++; return query(selector); } });
+  h.actions.documentById = () => { lookups++; };
+  h.observer.notify([{ type: 'childList', addedNodes: [h.document.createTextNode('普通输入')], removedNodes: [] }]);
+  h.observer.notify([{ type: 'childList', addedNodes: [], removedNodes: [h.current.quill.root] }]);
+  assert.equal(scans, 0); assert.equal(lookups, 0);
+});
+
+test('reference mutations initialize new links and retargeted hrefs, while explicit refresh tracks renames', () => {
+  const h = references({ observe: true }), body = h.current.quill.root;
+  body.innerHTML = '<p><a href="https://memokeep.invalid/notes/stable-target">引用</a></p>';
+  const link = body.querySelector('a');
+  let scans = 0;
+  const query = body.querySelectorAll.bind(body);
+  Object.defineProperty(body, 'querySelectorAll', { value: selector => { scans++; return query(selector); } });
+  h.observer.notify([{ type: 'childList', addedNodes: [body, link] }]);
+  assert.equal(scans, 1, 'Nested added nodes share one subtree query');
+  assert.equal(link.getAttribute('aria-label'), '目标标题');
+  h.state.persistence.data.documents[1].title = '改名后的目标'; h.api.refreshNoteReferences();
+  assert.equal(link.getAttribute('aria-label'), '改名后的目标');
+  link.setAttribute('href', 'https://memokeep.invalid/notes/missing');
+  h.observer.notify([{ type: 'attributes', attributeName: 'href', target: link }]);
+  assert.equal(link.getAttribute('aria-label'), '引用的笔记已移除');
+});
+
+test('a batch of reference links indexes documents once and resolves legacy card documents', () => {
+  const h = references({ observe: true }), body = h.current.quill.root;
+  let reads = 0;
+  h.state.persistence.data.documents = Array.from({ length: 1000 }, (_, i) => ({ get id() { reads++; return `note-${i}`; }, title: `标题${i}` }));
+  h.state.persistence.data.cardDocuments = [{ id: 'card-note', title: '卡片笔记' }];
+  body.innerHTML = Array.from({ length: 100 }, (_, i) => `<a href="https://memokeep.invalid/notes/note-${i}">链接</a>`).join('')
+    + '<a href="https://memokeep.invalid/notes/card-note">卡片</a>';
+  h.observer.notify([{ type: 'childList', addedNodes: [body] }]);
+  assert.ok(reads <= 3000, `Expected one document pass, got ${reads}`);
+  assert.equal(body.querySelector('a').getAttribute('aria-label'), '标题0');
+  assert.equal(body.lastElementChild.getAttribute('aria-label'), '卡片笔记');
+});
+
+test('reference lists skip parsing link-free notes while retaining encoded and uppercase HTML links', () => {
+  const h = references();
+  h.state.persistence.data.documents[1].metadata.noteContent = '<p><A HREF="https&#58;//memokeep.invalid/notes/source">编码引用</A></p>';
+  h.state.persistence.data.documents.push(...Array.from({ length: 50 }, (_, i) => ({ id: `plain-${i}`, title: `正文${i}`,
+    metadata: { editorMode: 'note', noteContent: '<h1>无链接正文</h1><p>普通内容</p>' } })));
+  let parses = 0;
+  const create = h.document.createElement.bind(h.document);
+  h.document.createElement = name => { if (name === 'template') parses++; return create(name); };
+  const dialog = h.open();
+  assert.equal(parses, 1);
+  assert.equal(dialog.querySelectorAll('[data-note-incoming] [data-reference-id]').length, 1);
+  assert.equal(dialog.querySelector('[data-note-incoming] [data-reference-id]').textContent, '目标标题');
 });
 
 test('reading or disabled rich editors still show related notes but cannot insert', () => {

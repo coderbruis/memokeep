@@ -336,6 +336,8 @@ button, a, input, select, textarea, dialog {
 
 /* Keep lightweight operation feedback visible without pinning it to a corner. */
 .toast {
+  /* 高于图片预览（170），预览里的操作提示也要看得到。 */
+  z-index: 175;
   left: 50%;
   right: auto;
   width: max-content;
@@ -2316,8 +2318,9 @@ button, a, input, select, textarea, dialog {
 .note-image-continue:focus-visible span { opacity: 1; }
 .note-image-continue:focus-visible { outline: 1px solid #86afe5; outline-offset: -1px; }
 .note-image-lightbox {
-  position: absolute;
-  z-index: 80;
+  /* 预览挂在 body 上，要盖住标签栏（150）和窗口拖动区（151），否则右上角的关闭按钮点不到。 */
+  position: fixed;
+  z-index: 170;
   inset: 0;
   display: grid;
   place-items: center;

@@ -88,7 +88,7 @@
 
     function linkedIds(note) {
       const ids = new Set();
-      if (note.metadata?.noteContent) {
+      if (note.metadata?.noteContent && /<a[\s/>]/i.test(note.metadata.noteContent)) {
         const template = document.createElement('template');
         template.innerHTML = note.metadata.noteContent;
         for (const link of template.content.querySelectorAll('a[href]')) {
@@ -185,15 +185,17 @@
       const byId = new Map(notes.map(item => [item.id, item]));
       const select = dialog.querySelector('select');
       const filter = dialog.querySelector('input');
+      const directories = env.MemoKeepDirectoryTree?.index(saved().knowledgeBases || []);
       const choices = notes.map(item => {
-        const folder = env.MemoKeepDirectoryTree?.label(saved().knowledgeBases || [], item.knowledgeBaseId);
-        return { id: item.id, label: [folder, item.title || '未命名笔记'].filter(Boolean).join(' / ') };
+        const folder = directories?.label(item.knowledgeBaseId);
+        const label = [folder, item.title || '未命名笔记'].filter(Boolean).join(' / ');
+        return { id: item.id, label, normalizedLabel: label.normalize('NFKC').toLocaleLowerCase() };
       });
       const updateChoices = () => {
         const selected = select.value;
         const query = filter.value.trim().normalize('NFKC').toLocaleLowerCase();
         select.replaceChildren(new env.window.Option('选择笔记', ''));
-        for (const item of choices.filter(item => item.label.normalize('NFKC').toLocaleLowerCase().includes(query))) {
+        for (const item of choices.filter(item => item.normalizedLabel.includes(query))) {
           select.add(new env.window.Option(item.label, item.id));
         }
         if ([...select.options].some(option => option.value === selected)) select.value = selected;
@@ -222,14 +224,43 @@
       dialog.showModal();
     }
 
-    function refreshNoteReferences() {
-      const view = config.$('#librariesView');
-      for (const link of view?.querySelectorAll(`a[href^="${origin}${route}"]`) || []) {
-        const title = actions.documentById(destination(link.getAttribute('href')))?.title || '引用的笔记已移除';
+    const referenceSelector = `a[href^="${origin}${route}"]`;
+    function refreshReferenceLinks(links) {
+      if (!links.length) return;
+      let findDocument = actions.documentById;
+      if (links.length > 1) {
+        const documents = new Map();
+        for (const note of getDocuments()) if (!documents.has(note.id)) documents.set(note.id, note);
+        findDocument = id => documents.get(id) || env.noteDraftTab?.(id)?.draftDocument;
+      }
+      for (const link of links) {
+        const title = findDocument(destination(link.getAttribute('href')))?.title || '引用的笔记已移除';
         if (link.dataset.memokeepTitle === title) continue;
         link.dataset.memokeepTitle = title;
         link.setAttribute('aria-label', title);
       }
+    }
+    function refreshNoteReferences() {
+      refreshReferenceLinks([...config.$('#librariesView')?.querySelectorAll(referenceSelector) || []]);
+    }
+
+    function refreshAddedReferences(records) {
+      const links = new Set(), added = new Set(), view = config.$('#librariesView');
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          if (view?.contains(record.target) && record.target.matches(referenceSelector)) links.add(record.target);
+          continue;
+        }
+        for (const node of record.addedNodes || []) if (node.nodeType === 1 && view?.contains(node)) added.add(node);
+      }
+      for (const node of added) {
+        let parent = node.parentElement;
+        while (parent && !added.has(parent)) parent = parent.parentElement;
+        if (parent) continue;
+        if (node.matches(referenceSelector)) links.add(node);
+        if (node.childElementCount) for (const link of node.querySelectorAll(referenceSelector)) links.add(link);
+      }
+      refreshReferenceLinks([...links]);
     }
 
     function bindNoteNavigation() {
@@ -246,7 +277,7 @@
       }, true);
       const view = config.$('#librariesView');
       if (!view || !env.MutationObserver) return;
-      new env.MutationObserver(refreshNoteReferences).observe(view, { childList: true, characterData: true, subtree: true });
+      new env.MutationObserver(refreshAddedReferences).observe(view, { childList: true, attributes: true, attributeFilter: ['href'], subtree: true });
     }
     return { bindNoteNavigation, refreshNoteReferences, findNotePassage, openNoteAtText };
   }

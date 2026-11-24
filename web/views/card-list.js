@@ -82,7 +82,8 @@
       }).join('');
 
       const matchingCards = selectCardList({ cards: scopedCards, query, stage: runtime.activeCardFilter,
-        libraryId: runtime.activeCardLibraryFilter, kind: runtime.activeCardKind, extra, sort: $('#cardSort').value, stageOf: cardStage, sourceLabel, matchesTags: matchesCardTags });
+        libraryId: runtime.activeCardLibraryFilter, kind: runtime.activeCardKind, extra, sort: $('#cardSort').value, stageOf: cardStage,
+        sourceLabel: query && helpers.createSourceLabelLookup ? helpers.createSourceLabelLookup() : sourceLabel, matchesTags: matchesCardTags });
       const pageCards = paginateCards(matchingCards, query);
       const visibleCardIds = pageCards.map(card => card.id);
       const hasFilters = Boolean(query || runtime.activeCardFilter !== 'all' || runtime.activeCardKind !== 'all' || runtime.activeCardRecall !== 'all' || runtime.activeCardLibraryFilter !== 'all' || runtime.selectedCardTags.size);

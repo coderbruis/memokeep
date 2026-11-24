@@ -86,7 +86,10 @@
     }
 
     function renderMarket() {
-      $('.plugins-categories').innerHTML = ['全部', '复习', '笔记', '工具'].map(category => `<button type="button" class="plugin-category" data-plugin-category="${category}" aria-pressed="${view.category === category}">${category}</button>`).join('');
+      const categories = ['全部', ...['复习', '笔记', '工具'].filter(category => manifests.some(manifest => manifest.category === category))];
+      if (!categories.includes(view.category)) view.category = '全部';
+      $('.plugins-categories').hidden = categories.length < 3;
+      $('.plugins-categories').innerHTML = categories.map(category => `<button type="button" class="plugin-category" data-plugin-category="${category}" aria-pressed="${view.category === category}">${category}</button>`).join('');
       const shown = model.filter(manifests, { category: view.category, query: view.query });
       $('.plugins-grid').innerHTML = shown.map(manifest => `<article class="plugin-market-card" data-plugin-detail="${e(manifest.id)}" tabindex="0" role="button" aria-label="${e(manifest.name)}">
         <div class="plugin-card-top"><span class="plugin-picture">${icon(manifest.icon)}</span><span><b>${e(manifest.name)}${newTag(manifest)}</b><small>${e(manifest.category)} · MemoKeep 官方</small></span></div>
@@ -94,17 +97,17 @@
         || `<div class="plugins-empty">没有找到「${e(view.query)}」相关的插件</div>`;
     }
 
-    function installedRow(manifest) {
-      return `<div class="plugin-installed-row${stateOf(manifest) === 'off' ? ' off' : ''}" data-plugin-id="${e(manifest.id)}">
-        <span class="plugin-picture">${icon(manifest.icon)}</span>
-        <button type="button" class="plugin-row-name" data-plugin-detail="${e(manifest.id)}"><b>${e(manifest.name)}</b><small>${stateOf(manifest) === 'off' ? '已停用，入口已收起，数据都还在' : e(manifest.brief)}</small></button>
-        <span class="plugin-usage">${manifest.nav ? icon('puzzle') : ''}${e(usageOf(manifest))}</span>
-        <div class="plugin-row-actions">${manifest.nav && stateOf(manifest) === 'on' ? `<button type="button" class="plugin-button ghost plugin-row-open" data-plugin-open="${e(manifest.id)}">打开</button>` : ''}${removeButton(manifest)}${switchButton(manifest)}</div></div>`;
+    function installedCard(manifest) {
+      const off = stateOf(manifest) === 'off';
+      return `<article class="plugin-market-card plugin-installed-card${off ? ' off' : ''}" data-plugin-id="${e(manifest.id)}" data-plugin-detail="${e(manifest.id)}" tabindex="0" role="button" aria-label="${e(manifest.name)}">
+        <div class="plugin-card-top"><span class="plugin-picture">${icon(manifest.icon)}</span><span><b>${e(manifest.name)}${newTag(manifest)}</b><small>${e(manifest.category)} · MemoKeep 官方</small></span></div>
+        <div class="plugin-card-kind">${kindOf(manifest)}</div><p>${off ? '已停用，入口已收起，数据都还在' : e(manifest.brief)}</p>
+        <div class="plugin-card-foot"><span class="plugin-card-usage">${e(usageOf(manifest))}</span><span class="plugin-card-actions">${manifest.nav && !off ? `<button type="button" class="plugin-button ghost plugin-card-open" data-plugin-open="${e(manifest.id)}">打开</button>` : ''}${removeButton(manifest)}${switchButton(manifest)}</span></div></article>`;
     }
 
     function installedSection(plugins, { kind, title, description }) {
       if (!plugins.length) return '';
-      return `<section class="plugins-installed-section" data-plugin-kind="${kind}"><h2>${title}</h2><p class="plugins-section-description">${description}</p>${plugins.map(installedRow).join('')}</section>`;
+      return `<section class="plugins-installed-section" data-plugin-kind="${kind}"><h2>${title}</h2><p class="plugins-section-description">${description}</p><div class="plugins-grid">${plugins.map(installedCard).join('')}</div></section>`;
     }
 
     function renderInstalled() {

@@ -24,19 +24,21 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--tomato); outline-offset: 1px; }
 .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.float { position: absolute; inset: 8px; cursor: grab; touch-action: none; }
+/* 贴着窗口底部排版：窗口上方固定留 30px 透明空间放按钮提示（主进程在光标进入这块空间时让点击穿透）。高度和主进程的计时条尺寸对应（胶囊 66、卡片 252，减去四周 8px）。 */
+.float { position: absolute; left: 8px; right: 8px; bottom: 8px; height: min(50px, calc(100% - 16px)); cursor: grab; touch-action: none; }
+.float.card-size { height: min(236px, calc(100% - 16px)); }
 .float.dragging { cursor: grabbing; }
 .float.dragging .shell { box-shadow: 0 0 0 1px var(--line), 0 10px 26px rgb(0 0 0 / 26%); }
 .float.idle .shell { opacity: .82; transition: opacity .15s ease; }
 .float.idle:hover .shell { opacity: 1; }
 .shell { width: 100%; height: 100%; color: var(--ink); background: var(--surface); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 0 0 1px var(--line), 0 6px 18px rgb(0 0 0 / 18%); }
 .ib { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 50%; color: var(--muted); }
-.ib:hover { background: var(--hover); color: var(--ink); }
+.ib:is(:hover, .hover) { background: var(--hover); color: var(--ink); }
 .ib.pin { color: var(--tomato); }
 .ib.on { background: var(--hover); color: var(--ink); }
 /* 选背景颜色：胶囊里原地换成一排色块，卡片里换掉底部那一行；窗口大小不变。 */
 .sw { position: relative; width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%); transition: transform .12s ease; }
-.sw:hover { transform: scale(1.1); }
+.sw:is(:hover, .hover) { transform: scale(1.1); }
 .sw[aria-checked="true"] { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%), 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
 .sw[data-color="auto"] { background: linear-gradient(135deg, #fff 50%, #1e2129 50%); }
 .swatches { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
@@ -73,7 +75,8 @@ button:focus-visible { outline: 2px solid var(--tomato); outline-offset: 1px; }
 .card .meta span { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .card .acts { display: flex; gap: 6px; margin-top: 12px; }
 .card .acts button { flex: 1; height: 32px; border-radius: 8px; background: var(--hover); font-size: 12.5px; font-weight: 500; }
-.card .acts button:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.card .acts button:is(:hover, .hover) { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.card .acts button.primary:is(:hover, .hover) { background: color-mix(in srgb, var(--tomato) 86%, var(--ink)); }
 .card .acts button.primary { background: var(--tomato); color: var(--on-primary); }
 .card .foot { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
 .card .foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

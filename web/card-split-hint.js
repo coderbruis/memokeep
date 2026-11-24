@@ -18,9 +18,13 @@
     const field = $('#cardForm section[data-card-field="answer"]');
     if (!field) return null;
     tools = document.createElement('div'); tools.id = 'cardItemTools'; tools.className = 'ce-item-tools';
-    tools.innerHTML = `<button type="button" class="ce-item-btn is-mark" data-item-mark title="设为判断项（⌘L）"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg><span>设为判断项</span></button><button type="button" class="ce-item-btn" data-item-unmark>取消判断项</button><span class="ce-item-key"><kbd>⌘L</kbd> 切换</span><span class="ce-item-count" id="cardItemCount"></span>`;
+    // 判断项工具放进「答案」标题行：左边是数量，右边是「判断项 ⌘L」「取消」，不再单独占一行。
+    tools.innerHTML = `<span class="ce-item-count" id="cardItemCount"></span><button type="button" class="ce-item-btn is-mark" data-item-mark title="选中答案里的几行，设为判断项（⌘L 切换）"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg><span>设为判断项</span><kbd>⌘L</kbd></button><button type="button" class="ce-item-btn" data-item-unmark title="取消选中行的判断项" hidden>取消</button>`;
     host = document.createElement('div'); host.id = 'cardSplitHint'; host.className = 'ce-split-hint';
-    field.after(tools, host);
+    const head = field.querySelector('.ce-field-head');
+    const image = head?.querySelector('.ce-image-insert');
+    if (image) image.before(tools); else if (head) head.append(tools); else field.before(tools);
+    field.after(host);
     gutter = document.createElement('div'); gutter.className = 'ce-item-gutter'; gutter.setAttribute('aria-hidden', 'true');
     field.append(gutter);
     // 点按钮时不让编辑框失去选区。
@@ -101,9 +105,8 @@
     const editor = answerEditor(), module = recall();
     if (!gutter || !editor || !module) return;
     const show = editableKind();
-    editor.classList.toggle('has-item-gutter', show);
-    gutter.hidden = !show;
-    if (!show) { gutter.textContent = ''; return; }
+    // 没有判断项时不留左边的标记位，答案文字贴着编辑框左边。
+    if (!show) { editor.classList.remove('has-item-gutter'); gutter.hidden = true; gutter.textContent = ''; return; }
     const lines = ($('#answer')?.value || '').split('\n');
     const marks = [], base = gutter.parentElement.getBoundingClientRect();
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
@@ -119,7 +122,13 @@
         if (node.data[offset] === '\n') { line++; atLineStart = true; }
       }
     }
+    gutter.hidden = !marks.length;
     gutter.innerHTML = marks.map(top => `<span style="top:${top.toFixed(1)}px">判断</span>`).join('');
+    if (editor.classList.contains('has-item-gutter') !== Boolean(marks.length)) {
+      // 加减左边距会让文字换行位置变化，切换后重新量一次。
+      editor.classList.toggle('has-item-gutter', Boolean(marks.length));
+      paintGutter();
+    }
   }
 
   function templates(question) {
@@ -138,7 +147,7 @@
     const askDefinition = card.cardType === 'qa' && card.answer.trim() && /是什么|是啥|什么是|定义/.test(card.question);
     const itemCount = module.checkItems(card.answer).length, suggested = module.suggestedItemLines(card.answer);
     const showTools = editableKind();
-    if (tools) { tools.hidden = !showTools; tools.querySelector('#cardItemCount').innerHTML = `判断项 <b>${itemCount}</b> 个`; }
+    if (tools) { tools.hidden = !showTools; tools.querySelector('#cardItemCount').innerHTML = itemCount ? `<b>${itemCount}</b> 个判断项` : ''; tools.querySelector('[data-item-unmark]').hidden = !itemCount; }
     let html = '';
     // 判断项提示：没有（多行卡）/ 只有 1 个 / 2 个以上。
     if (showTools && !previewOpen) {

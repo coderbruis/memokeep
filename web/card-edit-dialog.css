@@ -216,3 +216,24 @@ html #cardDialog #cardSettings { margin: 4px 0 0; padding: 16px 0 0; border: 0; 
   #cardDialog .ce-footer { padding: 12px 16px; flex-wrap: wrap; }
   #cardDialog #cardNotebookSelect { min-width: 0; flex: 1; }
 }
+
+/* 布局整理：标题行更轻，问题与答案之间间距收紧，来源和更多设置合成底部一块。 */
+#cardDialog .ce-header { padding: 20px 20px 8px 24px; }
+#cardDialog .ce-header .ce-tabs button { min-height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); font-size: 12.5px; }
+#cardDialog .ce-header .ce-tabs button:hover { background: var(--hover); }
+#cardDialog .ce-close { width: 30px; height: 30px; border-radius: 7px; font-size: 20px; color: var(--muted); }
+#cardDialog .ce-close:hover { background: var(--hover); color: var(--ink); }
+#cardDialog .ce-field + .ce-field { margin-top: 14px; }
+#cardDialog .ce-field-head { min-height: 30px; margin-bottom: 6px; gap: 6px; }
+#cardDialog .ce-field-head label { font-size: 13px; font-weight: 600; }
+#cardDialog .ce-field-head .ce-image-insert { padding: 0 6px; height: 28px; border-radius: 6px; color: var(--muted); opacity: 1; }
+#cardDialog .ce-field-head .ce-image-insert:hover { background: var(--hover); color: var(--ink); }
+#cardDialog .ce-rich-editor { padding: 10px 14px; }
+#cardDialog .ce-split-hint:not([hidden]) { margin-top: 10px; }
+#cardDialog .ce-source-context { margin-top: 16px; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--sidebar); }
+#cardDialog .ce-source-head { min-height: 30px; }
+#cardDialog .ce-source-head strong { color: var(--ink); }
+#cardDialog #cardSourceExpand { min-height: 28px; padding: 0 8px; border-radius: 6px; }
+#cardDialog #cardSourceExpand:hover { background: var(--hover); }
+#cardDialog #cardSourceExcerpt { margin: 4px 8px 8px 0; padding: 10px 12px; background: var(--canvas); }
+#cardDialog #cardSettingsToggle { margin-top: 8px; min-height: 30px; padding: 0 2px; }

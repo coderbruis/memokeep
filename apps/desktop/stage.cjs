@@ -26,6 +26,11 @@ async function stageDesktopBridge(destination, { smokeTest = false } = {}) {
     staged = staged.replace('</body>', '<script src="tauri-smoke.js"></script>\n</body>');
   }
   fs.writeFileSync(index, staged);
+  // The pinned focus timer window uses the same host bridge.
+  const floatIndex = path.join(web, 'pomodoro-float.html');
+  const floatHtml = fs.readFileSync(floatIndex, 'utf8');
+  if (!floatHtml.includes('</head>')) throw new Error('无法加载番茄钟悬浮窗桥接');
+  fs.writeFileSync(floatIndex, floatHtml.replace('</head>', '<script src="tauri-desktop.js"></script>\n</head>'));
 }
 
 if (require.main === module) {

@@ -9,8 +9,16 @@
   const tip = document.createElement('div');
   tip.className = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true;
   document.body.append(tip);
-  let pointer = null;
+  let pointer = null, hoverButton = null, nativePointerAt = 0, headroom = 0;
+  // 悬停样式也自己加（.hover）：悬浮窗不在前台时 :hover 不会生效，见下面的轮询。
+  function paintHover() {
+    const target = pointer && !drag ? document.elementFromPoint(pointer.x, pointer.y)?.closest('button') || null : null;
+    if (hoverButton !== target) hoverButton?.classList.remove('hover');
+    hoverButton = target;
+    target?.classList.add('hover');
+  }
   function updateTip() {
+    paintHover();
     const hovered = pointer && !drag ? document.elementFromPoint(pointer.x, pointer.y)?.closest('.ib[aria-label]') : null;
     const focused = document.activeElement?.matches?.('.ib[aria-label]:focus-visible') ? document.activeElement : null;
     const button = hovered || focused;
@@ -18,7 +26,11 @@
     tip.textContent = button.getAttribute('aria-label');
     tip.hidden = false;
     const box = button.getBoundingClientRect(), width = tip.offsetWidth, height = tip.offsetHeight, room = document.documentElement.clientWidth;
-    if (root.querySelector('.pill')) {
+    if (headroom && box.top - height - 6 >= 0) {
+      // 计时条上方留有透明空间：提示放在图标正上方。
+      tip.style.left = `${Math.min(room - width - 4, Math.max(4, box.left + (box.width - width) / 2))}px`;
+      tip.style.top = `${box.top - height - 6}px`;
+    } else if (root.querySelector('.pill')) {
       // 胶囊只有一行高：提示放在按钮左边，盖住计划名那一段。
       tip.style.left = `${Math.max(4, box.left - width - 6)}px`;
       tip.style.top = `${box.top + (box.height - height) / 2}px`;
@@ -35,10 +47,30 @@
     const name = root.querySelector('.swatches .name');
     if (name && state) name.textContent = colorName(hoverColor || state.settings.floatColor);
   }
-  window.addEventListener('pointermove', event => { pointer = { x: event.clientX, y: event.clientY }; updateTip(); updateColorName(); });
+  window.addEventListener('pointermove', event => { nativePointerAt = Date.now(); pointer = { x: event.clientX, y: event.clientY }; updateTip(); updateColorName(); });
   document.documentElement.addEventListener('pointerleave', () => { pointer = null; updateTip(); updateColorName(); });
   window.addEventListener('blur', () => { pointer = null; updateTip(); updateColorName(); });
   document.addEventListener('focusin', updateTip);
+  // 悬浮窗从不成为活动窗口；别的应用在前台时，WebKit 不把鼠标移动交给页面，悬停和提示都出不来。
+  // 所以每 100ms 向主进程要一次光标位置（不在悬浮窗里时为空）。刚收到过真实鼠标事件时以它为准。
+  if (api.getFloatPointer) {
+    let polling = false;
+    setInterval(async () => {
+      if (polling || drag || document.hidden) return;
+      polling = true;
+      try {
+        // headroom：计时条上方可用来放提示的透明空间（贴着屏幕顶部时为 0）。
+        const result = await api.getFloatPointer();
+        const at = result?.pointer, lift = Number(result?.headroom) || 0;
+        const next = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: at.x, y: at.y } : null;
+        const moved = next?.x !== pointer?.x || next?.y !== pointer?.y;
+        if (lift === headroom && (!moved || Date.now() - nativePointerAt < 300)) return;
+        headroom = lift;
+        if (Date.now() - nativePointerAt >= 300) pointer = next;
+        updateTip(); updateColorName();
+      } catch { /* 取不到位置时保持现状 */ } finally { polling = false; }
+    }, 100);
+  }
   document.addEventListener('focusout', () => setTimeout(updateTip, 0));
 
   async function refreshData() {
@@ -71,7 +103,7 @@
     document.documentElement.dataset.color = settings.floatColor;
     const palette = `<button class="ib${picking ? ' on' : ''}" data-cmd="colors" aria-label="${picking ? '返回计时' : '背景颜色'}" aria-pressed="${picking}">${icon('palette')}</button>`;
     const swatches = `<div class="swatches" role="radiogroup" aria-label="背景颜色">${P.FLOAT_COLORS.map(color => `<button class="sw" role="radio" data-color="${color.id}" aria-checked="${color.id === settings.floatColor}" aria-label="${color.name}" style="--c:${color.swatch}"></button>`).join('')}<span class="name">${colorName(hoverColor || settings.floatColor)}</span></div>`;
-    root.className = `float${idle && !picking ? ' idle' : ''}${state.phase === 'break' ? ' break' : ''}`;
+    root.className = `float${card ? ' card-size' : ''}${idle && !picking ? ' idle' : ''}${state.phase === 'break' ? ' break' : ''}${drag?.moved ? ' dragging' : ''}`;
     if (!card && picking) {
       root.innerHTML = `<div class="shell pill picking">${icon('grip').replace('class="i"', 'class="i grip"')}${swatches}${palette}</div>`;
       updateTip();

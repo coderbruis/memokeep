@@ -620,6 +620,29 @@ test('card sorting is stable, non-mutating and resets pagination while retaining
   assert.equal(h.evaluate("application.cards.runtime.selectedCardIds.has('due')"), true);
 });
 
+test('card search uses a fresh source index per render and skips it for empty queries', () => {
+  const h = setup();
+  h.evaluate(`let sourceIndexesBuilt = 0;
+    const originalSourceLookup = applicationShell.actions.createSourceLabelLookup;
+    applicationShell.actions.createSourceLabelLookup = () => { sourceIndexesBuilt++; return originalSourceLookup(); };
+    renderCards();`);
+  assert.equal(h.evaluate('sourceIndexesBuilt'), 0);
+  h.$('#cardSearch').value = '来源 <笔记>';
+  h.context.renderCards();
+  assert.deepEqual(h.visible(), ['due']);
+  assert.equal(h.evaluate('sourceIndexesBuilt'), 1);
+  h.evaluate("data.documents[data.documents.findIndex(doc => doc.id === 'doc1')] = {...data.documents.find(doc => doc.id === 'doc1'),title:'重命名来源'}");
+  h.context.renderCards();
+  assert.deepEqual(h.visible(), []);
+  h.$('#cardSearch').value = '重命名来源'; h.context.renderCards();
+  assert.deepEqual(h.visible(), ['due']);
+  h.evaluate("data.items[data.items.findIndex(item => item.id === 'item1')] = {id:'item1',documentId:'doc2'}");
+  h.context.renderCards();
+  assert.deepEqual(h.visible(), []);
+  h.$('#cardSearch').value = '效率工具'; h.context.renderCards();
+  assert.deepEqual(h.visible().sort(), ['due', 'paused']);
+});
+
 test('restoring a legacy notebook also restores an explicitly owned child-folder card path', async () => {
   const h = setup();
   h.evaluate("data.cardFolders.push({id:'child',name:'Child',parentId:'work'});data.cards.find(card=>card.id==='due').cardFolderId='child'");

@@ -8,7 +8,7 @@ custom-protocol = ["tauri/custom-protocol"]
 smoke-test = ["tauri-plugin-memokeep-workspace/smoke-test"]
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-memokeep-workspace = { path = "../../../crates/memokeep-tauri" }
 
 [build-dependencies]

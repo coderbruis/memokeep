@@ -72,10 +72,15 @@
 
     function reconcileInlineTagRows(rows, content) {
       const lines = content.split('\n');
-      const used = new Set();
+      const used = new Set(), matches = new Map();
+      rows.forEach((row, index) => {
+        const raw = row.raw;
+        if (!matches.has(raw)) matches.set(raw, { indices: [], next: 0 });
+        matches.get(raw).indices.push(index);
+      });
       const next = lines.map(raw => {
-        const index = rows.findIndex((row, i) => !used.has(i) && row.raw === raw);
-        if (index < 0) return null;
+        const match = matches.get(raw), index = match?.indices[match.next++];
+        if (index === undefined) return null;
         used.add(index); return { ...rows[index], tags: [...rows[index].tags] };
       });
       const remaining = rows.filter((_, i) => !used.has(i));
@@ -88,10 +93,19 @@
     }
 
     function initialInlineTagRows(note, data = state.persistence.data) {
-      return String(note?.content || '').split('\n').map((raw, index) => {
+      const lines = String(note?.content || '').split('\n'), itemsByLine = new Map(), cardsByItem = new Map();
+      for (const item of data.items) {
+        if (item.documentId !== note?.id || item.itemType !== 'inline-card') continue;
+        const line = item.sourceLocation?.line;
+        if (Number.isInteger(line) && line > 0 && line <= lines.length && !itemsByLine.has(line)) itemsByLine.set(line, item);
+      }
+      if (itemsByLine.size) for (const card of data.cards) {
+        if (!Number.isNaN(card.knowledgeItemId) && !cardsByItem.has(card.knowledgeItemId)) cardsByItem.set(card.knowledgeItemId, card);
+      }
+      return lines.map((raw, index) => {
         const parsed = env.application.domain.parseInlineCardLine(raw);
-        const item = data.items.find(item => item.documentId === note?.id && item.itemType === 'inline-card' && item.sourceLocation?.line === index + 1);
-        const card = item && data.cards.find(card => card.knowledgeItemId === item.id);
+        const item = itemsByLine.get(index + 1);
+        const card = item && cardsByItem.get(item.id);
         const saved = note?.metadata?.inlineTagRows?.[index];
         return { raw, itemId: item?.id || saved?.itemId || config.uid(), tags: [...(card?.tags || saved?.tags || (parsed ? [] : []))] };
       });
@@ -219,7 +233,8 @@
       env.newNoteFileDestination = destination || { kind: 'knowledge', libraryId: state.editor.activeNoteEditorLibraryId || state.knowledge.selectedLibraryId, tagId: env.selectedNoteTagId };
       env.newNoteFileAnchor = anchor || env.document.activeElement;
       config.$('#newNoteNameForm').reset();
-      config.$('#newNoteLibrary').innerHTML = env.MemoKeepDirectoryTree.entries(state.persistence.data.knowledgeBases).map(({ item }) => `<option value="${actions.escapeHtml(item.id)}">${actions.escapeHtml(env.MemoKeepDirectoryTree.label(state.persistence.data.knowledgeBases, item.id))}</option>`).join('');
+      const directory = env.MemoKeepDirectoryTree.index(state.persistence.data.knowledgeBases);
+      config.$('#newNoteLibrary').innerHTML = env.MemoKeepDirectoryTree.entries(state.persistence.data.knowledgeBases).map(({ item }) => `<option value="${actions.escapeHtml(item.id)}">${actions.escapeHtml(directory.label(item.id))}</option>`).join('');
       config.$('#newNoteLibrary').value = env.application.state.knowledge.libraryById(env.newNoteFileDestination.libraryId)?.id || state.persistence.data.knowledgeBases[0].id;
       env.setNewNoteFileType('md'); env.syncNewNoteFileDestination();
       config.$('#newNoteNameDialog').showModal(); env.positionNewNoteFileDialog();

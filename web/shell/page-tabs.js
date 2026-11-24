@@ -161,6 +161,31 @@
       });
     }
 
+    // Right-click actions on the mixed tab strip: page and note tabs close together, matching note tab behavior.
+    async function closeWorkspaceTabGroup(action, key) {
+      if (tabActionPending() || !['current', 'others', 'all'].includes(action) || !getWorkspaceTabOrder().includes(key)) return false;
+      const split = key.indexOf(':'), kind = key.slice(0, split), id = key.slice(split + 1);
+      if (action === 'current') {
+        if (kind === 'page') return closePageTab(id);
+        await env.closeNoteTabGroup('current', id);
+        return !env.openNoteTabs.some(tab => tab.id === id);
+      }
+      const keepNote = action === 'others' && kind === 'note' ? id : null;
+      const keepPage = action === 'others' && kind === 'page' ? id : null;
+      if (env.openNoteTabs.some(tab => tab.id !== keepNote)) {
+        await env.closeNoteTabGroup(keepNote ? 'others' : 'all', keepNote || env.openNoteTabs[0].id);
+        // An unsaved-note prompt was cancelled: keep the page tabs as they are.
+        if (env.openNoteTabs.some(tab => tab.id !== keepNote)) return false;
+      }
+      const current = pageTabInfo(currentView())?.id;
+      state.shell.pageTabs = state.shell.pageTabs.filter(tab => tab.id === keepPage || tab.id === current);
+      if (current && current !== keepPage && state.shell.pageTabs.some(tab => tab.id === current) && !await closePageTab(current)) { refreshTabs(); return false; }
+      if (keepPage && pageTabInfo(currentView())?.id !== keepPage) await openPageTab(keepPage);
+      else if (keepNote && (currentView() !== 'libraries' || state.editor.editingMarkdownDocumentId !== keepNote)) await env.activateNoteTab(keepNote);
+      refreshTabs();
+      return true;
+    }
+
     function bindPageTabs() {
       if (bound) return; bound = true;
       env.document.addEventListener('click', event => {
@@ -212,7 +237,8 @@
       env.document.addEventListener('dragend', clear);
     }
     return { pageTabInfo, rememberPageTab, restorePageTabs, renderPageTabs, syncPageTabChrome, workspacePageTabItems,
-      getWorkspaceTabOrder, restoreWorkspaceTabOrder, orderWorkspaceTabs, reorderWorkspaceTabs, moveWorkspaceTab, openPageTab, closePageTab };
+      getWorkspaceTabOrder, restoreWorkspaceTabOrder, orderWorkspaceTabs, reorderWorkspaceTabs, moveWorkspaceTab, openPageTab, closePageTab,
+      closeWorkspaceTabGroup, workspaceTabActionPending: tabActionPending };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createPageTabFeatures });
 })(globalThis);

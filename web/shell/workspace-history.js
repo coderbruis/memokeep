@@ -1,7 +1,7 @@
 (function expose(root) {
   function createWorkspaceHistory({ state, config, actions, env }) {
     const workspaceKey = 'memokeep-open-note-tabs-v1';
-    let restoring = false, restored = false, restorationPending = false, historyDialog = null, historyResolve = null, historyClosing = null, historyRevision = 0;
+    let restoring = false, restored = false, restorationPending = false, historyDialog = null, historyResolve = null, historyClosing = null, historyRevision = 0, savedWorkspace = null;
     const docs = data => [...data.documents, ...(data.cardDocuments || [])];
     const signature = value => JSON.stringify([value.title || '', value.content || '', value.editorMode || 'card', value.noteContent || '', Boolean(value.noteContentInitialized)]);
     function rememberOpenNotes({ captureScroll = false } = {}) {
@@ -13,7 +13,12 @@
       const current = config.$('.shell > .view:not(.hidden)')?.id;
       const pageTabs = state.shell?.pageTabs || [], validKeys = new Set([...tabs.map(tab => `note:${tab.id}`), ...pageTabs.map(tab => `page:${tab.id}`)]);
       const tabOrder = (actions.getWorkspaceTabOrder?.() || [...validKeys]).filter(key => validKeys.has(key));
-      try { env.localStorage.setItem(workspaceKey, JSON.stringify({ version: 1, tabs, pageTabs, tabOrder, activeId: tabs.some(tab => tab.id === state.editor.editingMarkdownDocumentId) ? state.editor.editingMarkdownDocumentId : null, view: current?.replace(/View$/, '') || 'home' })); }
+      try {
+        const serialized = JSON.stringify({ version: 1, tabs, pageTabs, tabOrder, activeId: tabs.some(tab => tab.id === state.editor.editingMarkdownDocumentId) ? state.editor.editingMarkdownDocumentId : null, view: current?.replace(/View$/, '') || 'home' });
+        if (savedWorkspace === serialized && env.localStorage.getItem(workspaceKey) === serialized) return;
+        env.localStorage.setItem(workspaceKey, serialized);
+        savedWorkspace = serialized;
+      }
       catch { /* Preferences must never block document operations. */ }
     }
     async function restoreOpenNotes() {

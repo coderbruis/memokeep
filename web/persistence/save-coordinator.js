@@ -91,8 +91,13 @@
       return structuredClone(after);
     }
     function slices(source, patch) {
-      return Object.fromEntries(patch.fields.map(field => [field.key, field.kind === 'entities'
-        ? (source[field.key] || []).filter(row => field.changes.some(change => change.id === row.id)) : source[field.key]]));
+      return Object.fromEntries(patch.fields.map(field => {
+        if (field.kind !== 'entities') return [field.key, source[field.key]];
+        if (!field.changes.length) return [field.key, []];
+        if (field.changes.length === 1) return [field.key, (source[field.key] || []).filter(row => row.id === field.changes[0].id)];
+        const ids = new Set(field.changes.map(change => change.id));
+        return [field.key, (source[field.key] || []).filter(row => ids.has(row.id))];
+      }));
     }
     function installSlices(source, values, patch) {
       const next = { ...source };
@@ -120,8 +125,15 @@
       // Only changed records cross the asynchronous boundary; later typing cannot mutate this request.
       const started = structuredClone(slices(before, delta));
       for (const field of delta.fields) {
-        if (field.kind === 'entities') for (const row of field.changes) row.before = (state.baseline[field.key] || []).find(value => value.id === row.id);
-        else field.before = state.baseline[field.key];
+        if (field.kind === 'entities') {
+          const rows = state.baseline[field.key] || [];
+          if (field.changes.length === 1) field.changes[0].before = rows.find(row => row.id === field.changes[0].id);
+          else if (field.changes.length) {
+            const previous = new Map();
+            for (const row of rows) if (!previous.has(row.id)) previous.set(row.id, row);
+            for (const row of field.changes) row.before = previous.get(row.id);
+          }
+        } else field.before = state.baseline[field.key];
       }
       const request = structuredClone(delta), baseline = state.baseline;
       const response = await storage.writeChanges(request, state.token, typeof context === 'function' ? context() : context);

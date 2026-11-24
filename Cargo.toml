@@ -3,7 +3,8 @@ members = ["crates/memokeep-storage", "crates/memokeep-desktop-services", "crate
 resolver = "2"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# deny 而不是 forbid：只有 memokeep-tauri 的 notify.rs 用 #[allow] 开一处（创建系统通知回调对象），其余代码仍禁止 unsafe。
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

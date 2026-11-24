@@ -6,7 +6,7 @@
     const e = value => actions.escapeHtml(String(value ?? '')).replace(/"/g, '&quot;');
     const icon = (id, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#icon-${id}"></use></svg>`;
     const listeners = new Set();
-    let timer = null, current = null, lastEvent = null, panelSettings = false, tickHandle = null;
+    let timer = null, current = null, lastEvent = null, panelSettings = false, tickHandle = null, panelData = null, panelDirty = true;
 
     /* ---------- 计时来源 ---------- */
     function localTimer() {
@@ -72,9 +72,11 @@
     const activePlans = () => plans().filter(plan => !Plans.planEnded(plan, today()) && plan.startDate <= today());
     const planName = id => plans().find(plan => plan.id === id)?.name || '';
     const left = () => current ? (current.running && current.endsAt ? Math.max(0, current.endsAt - Date.now()) : current.leftMs) : 0;
+    const phaseLabel = () => current.phase === 'focus' ? (current.running ? '专注中' : '已暂停') : current.phase === 'break' ? (current.running ? (current.long ? '长休息中' : '休息中') : '休息 · 未开始') : '准备开始';
 
     /* ---------- 侧栏入口 ---------- */
     function renderPomodoroPill() {
+      panelDirty = true;
       const pill = config.$('#pomodoroPill');
       if (!pill || !current) return;
       const idle = current.phase === 'idle', progress = current.totalMs ? 1 - left() / current.totalMs : 0, c = 2 * Math.PI * 7;
@@ -98,8 +100,11 @@
     function renderPanel() {
       const panel = config.$('#pomodoroPanel');
       if (!panel || !current || !panel.matches(':popover-open')) return;
+      const data = state.persistence.data;
+      panelData = { day: today(), plans: data.plans, sessions: data.focusSessions, planCount: data.plans?.length, sessionCount: data.focusSessions?.length };
+      panelDirty = false;
       const s = current.settings, idle = current.phase === 'idle', progress = current.totalMs ? 1 - left() / current.totalMs : 0, c = 2 * Math.PI * 95;
-      const label = current.phase === 'focus' ? (current.running ? '专注中' : '已暂停') : current.phase === 'break' ? (current.running ? (current.long ? '长休息中' : '休息中') : '休息 · 未开始') : '准备开始';
+      const label = phaseLabel();
       const buttons = idle ? `<button type="button" class="pomodoro-button primary" data-pomodoro="start">${icon('play')}开始专注</button>`
         : current.phase === 'focus' ? `<button type="button" class="pomodoro-button" data-pomodoro="${current.running ? 'pause' : 'resume'}">${icon(current.running ? 'pause' : 'play')}${current.running ? '暂停' : '继续'}</button><button type="button" class="pomodoro-button" data-pomodoro="stop">${icon('square')}结束</button>`
         : `<button type="button" class="pomodoro-button" data-pomodoro="${current.running ? 'pause' : 'resume'}">${icon(current.running ? 'pause' : 'play')}${current.running ? '暂停' : '开始休息'}</button><button type="button" class="pomodoro-button" data-pomodoro="skip">${icon('skip-forward')}跳过休息</button>`;
@@ -123,6 +128,27 @@
           <p class="pomodoro-note">修改从下一个番茄开始生效。</p></div>` : ''}`;
     }
     function render() { renderPomodoroPill(); renderPanel(); actions.renderPomodoroInPlans?.(); if (!config.$('#homeView')?.classList.contains('hidden')) actions.renderTodayFocus?.(); }
+
+    function renderClock() {
+      const remaining = left(), clock = P.clock(remaining), fraction = current.totalMs ? remaining / current.totalMs : 1;
+      const pill = config.$('#pomodoroPill');
+      if (pill) {
+        const ring = pill.querySelector('.pomodoro-pill-ring circle:last-child'), time = pill.querySelector('b');
+        ring?.setAttribute('stroke-dashoffset', String(2 * Math.PI * 7 * fraction));
+        if (time && time.textContent !== clock) time.textContent = clock;
+        const label = current.phase === 'break' ? '休息中' : planName(current.planId) || '专注中';
+        const labelNode = pill.querySelector('.pomodoro-pill-label');
+        if (labelNode && labelNode.textContent !== label) labelNode.textContent = label;
+        pill.setAttribute('aria-label', `番茄钟：${current.phase === 'break' ? '休息' : '专注'}剩余 ${clock}`);
+        pill.title = `${label} · ${clock}`;
+      }
+      const panel = config.$('#pomodoroPanel');
+      if (!panel?.matches(':popover-open')) return;
+      const dial = panel.querySelector('.pomodoro-dial'), time = dial?.querySelector('b');
+      dial?.querySelector('.fg')?.setAttribute('stroke-dashoffset', String(2 * Math.PI * 95 * fraction));
+      dial?.setAttribute('aria-label', `${phaseLabel()}，剩余 ${clock}`);
+      if (time && time.textContent !== clock) time.textContent = clock;
+    }
 
     function openPomodoro(options = {}) {
       const panel = config.$('#pomodoroPanel'); if (!panel) return;
@@ -178,7 +204,13 @@
       });
       timerSource.onOpenPanel?.(() => openPomodoro());
       void timerSource.get().then(next => { if (next) { current = next; render(); } });
-      tickHandle = env.window.setInterval(() => { if (current?.running) { renderPomodoroPill(); renderPanel(); } }, 1000);
+      tickHandle = env.window.setInterval(() => {
+        if (!current?.running) return;
+        const data = state.persistence.data;
+        if (panelDirty || panelData?.day !== today() || panelData.plans !== data.plans || panelData.sessions !== data.focusSessions
+          || panelData.planCount !== data.plans?.length || panelData.sessionCount !== data.focusSessions?.length) renderPanel();
+        renderClock();
+      }, 1000);
     }
 
     return { openPomodoro, pomodoroState: () => current, pomodoroCommand: command, deleteFocusSession, renderPomodoroPill, bindPomodoro };

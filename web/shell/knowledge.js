@@ -310,6 +310,7 @@
             <button data-tree-action="rename" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>
             <button role="menuitem" data-tree-action="move" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>移动到…</span></button>
             <button role="menuitem" data-tree-action="export" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><span>导出笔记</span></button>
+            ${actions.editionDocumentMenuItems?.(id) || ''}
             <div class="tree-menu-separator" role="separator"></div>
             <button class="danger" data-tree-action="delete" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-trash"></use></svg><span>删除笔记</span></button>
           `;
@@ -534,7 +535,6 @@
       env.selectedNoteTagId = null;
       state.knowledge.selectedLibraryId = libraryId;
       actions.showView('libraries');
-      actions.renderLibraries();
       actions.renderSidebarKnowledgeTree();
       env.application.views.cardEditor.fillLibrarySelects();
     }

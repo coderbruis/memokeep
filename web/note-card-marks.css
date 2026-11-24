@@ -33,6 +33,9 @@ html[data-appearance="dark"] .note-card-pop-item .st.due { color: #f2c46b; } htm
 .note-card-pop-item .acts button, .note-card-pop-foot button { height: 28px; min-height: 0; margin: 0; padding: 0 10px; border: 0; border-radius: 7px; background: var(--hover); box-shadow: none; color: var(--ink); font-size: 12.5px; font-weight: 500; transform: none; }
 .note-card-pop-item .acts button:hover, .note-card-pop-foot button:hover { background: color-mix(in srgb, var(--ink) 9%, var(--hover)); }
 .note-card-pop-item .acts button.ghost { background: none; color: var(--muted); }
+.note-card-pop-item .acts button.delete { display: inline-grid; place-items: center; width: 28px; margin-left: auto; padding: 0; background: none; color: var(--muted); }
+.note-card-pop-item .acts button.delete:hover { background: color-mix(in srgb, #e5484d 12%, transparent); color: #d93036; }
+.note-card-pop-item .acts button.delete svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .note-card-pop-foot { margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line); }
 .note-card-pop-foot button { background: none; color: var(--ncm); font-weight: 600; padding: 0 4px; }
 
@@ -41,9 +44,10 @@ html[data-appearance="dark"] .note-card-pop-item .st.due { color: #f2c46b; } htm
 .note-outline-cards svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* 划词浮层：已制过 N 张 + 确认 */
-.note-selection-card-warn { display: inline-flex; align-items: center; gap: 4px; height: 22px; margin: 0 2px 0 0; padding: 0 8px; border-radius: 11px; background: rgb(242 196 107 / 22%); color: #f2c46b; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.note-selection-card-warn { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; margin: 0 2px 0 4px; padding: 0 8px; border-radius: 6px; background: #fff4dc; color: #9a5a00; font-size: 12px; font-weight: 600; white-space: nowrap; }
+html[data-appearance="dark"] .note-selection-card-warn { background: rgb(242 196 107 / 16%); color: #f2c46b; }
 .note-selection-card-warn[hidden] { display: none; }
-.note-selection-card-warn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.note-selection-card-warn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .note-selection-duplicate { position: fixed; inset: auto; width: min(360px, calc(100vw - 24px)); margin: 0; padding: 14px; border: 0; border-radius: 12px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(20 24 32 / 18%); color: var(--ink); }
 .note-selection-duplicate h4 { margin: 0 0 4px; font-size: 14px; }
 .note-selection-duplicate p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
