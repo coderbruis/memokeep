@@ -229,10 +229,9 @@ function openNoteTagDialog(id = null, onCreated = null, initialName = '') {
   applicationShell.config.$('#noteTagSubmit').textContent = id ? '保存' : '创建';
   applicationShell.config.$('#noteTagName').value = noteTagById(id)?.name || initialName;
   const form = applicationShell.config.$('#noteTagForm');
-  let parent = form.querySelector('#noteTagParent');
-  if (!parent) { const label = document.createElement('label'); label.className = 'note-tag-parent-field'; label.innerHTML = '上级标签<select id="noteTagParent" aria-label="上级标签"></select>'; form.querySelector('#noteTagError').before(label); parent = label.querySelector('select'); }
+  const parent = form.querySelector('#noteTagParent');
   const excluded = id ? noteTagDescendantIds(id) : new Set();
-  parent.innerHTML = '<option value="">无上级标签</option>' + applicationShell.state.persistence.data.noteTags.filter(tag => !excluded.has(tag.id)).map(tag => `<option value="${noteDirectoryAttribute(tag.id)}">${applicationShell.actions.escapeHtml(noteTagPath(tag.id))}</option>`).join('');
+  parent.innerHTML = '<option value="">无</option>' + applicationShell.state.persistence.data.noteTags.filter(tag => !excluded.has(tag.id)).map(tag => `<option value="${noteDirectoryAttribute(tag.id)}">${applicationShell.actions.escapeHtml(noteTagPath(tag.id))}</option>`).join('');
   parent.value = noteTagById(id)?.parentId || ''; parent.removeAttribute('aria-invalid');
   applicationShell.config.$('#noteTagError').textContent = '';
   applicationShell.config.$('#noteTagName').removeAttribute('aria-invalid');

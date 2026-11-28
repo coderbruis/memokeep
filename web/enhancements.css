@@ -37,7 +37,7 @@ button, a, input, select, textarea, dialog {
 }
 
 /* Long notes reflow once when the sidebar changes, rather than on every animation frame. */
-.shell:has(> #librariesView.has-note-tabs:not(.hidden)) {
+.shell[data-libraries~="has-note-tabs"] {
   transition: none;
 }
 
@@ -1364,7 +1364,10 @@ button, a, input, select, textarea, dialog {
 .note-outline-link { flex: 1; min-width: 0; height: 31px; padding: 0 3px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-outline-item button:focus-visible { outline: 2px solid #86b8f1; outline-offset: -2px; }
 .note-outline-item:hover { background: #f0f4f8; color: #303841; }
-.note-outline-item.active { background: #eaf3fd; color: #2f7fcf; font-weight: 620; }
+/* 当前章节（跟随滚动，design/prototype/outline-follow-20261126.html A 版）：浅底蓝字 + 左侧细条；上级标题字色加深。 */
+.note-outline-item { transition: background-color .18s ease, color .18s ease; }
+.note-outline-item.trail { color: #3e454d; }
+.note-outline-item.active { background: #f3f8fe; color: #2f7fcf; font-weight: 600; }
 .note-outline-item.active::before {
   content: '';
   position: absolute;
@@ -1374,6 +1377,7 @@ button, a, input, select, textarea, dialog {
   width: 2px;
   border-radius: 1px;
   background: #55a0ec;
+  opacity: .75;
 }
 .note-outline-empty {
   margin: 6px 8px;
@@ -1930,11 +1934,14 @@ button, a, input, select, textarea, dialog {
 /* 引用块：不要底色，只留一根调淡的细竖条；连续几行连成一根。 */
 #noteRichEditor .ql-editor blockquote { position: relative; margin: 10px 0; border-left: 0; padding: 1px 0 1px 16px; background: none; color: color-mix(in srgb, var(--ink) 72%, var(--canvas)); }
 #noteRichEditor .ql-editor blockquote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--blue) 42%, var(--line)); }
-#noteRichEditor .ql-editor blockquote + blockquote { margin-top: -10px; }
-#noteRichEditor .ql-editor blockquote + blockquote::before { border-top-left-radius: 0; border-top-right-radius: 0; }
-#noteRichEditor .ql-editor blockquote:has(+ blockquote)::before { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* 连续的引用：前后是不是引用由 note-gist.js 标在 data-quote 上（prev 前面是引用，next 后面是引用，solo 单独一行）。
+   不用 blockquote + blockquote、:has(+ blockquote) 这类兄弟选择器：长笔记里每次回车都会让后面所有段落重算样式。
+   :is(blockquote) 只为补足原来兄弟选择器的优先级，:where() 不计优先级，覆盖关系和以前一样。 */
+#noteRichEditor .ql-editor blockquote:is(blockquote):where([data-quote~="prev"]) { margin-top: -10px; }
+#noteRichEditor .ql-editor blockquote:is(blockquote):where([data-quote~="prev"])::before { border-top-left-radius: 0; border-top-right-radius: 0; }
+#noteRichEditor .ql-editor blockquote:is(blockquote):where([data-quote~="next"])::before { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 /* 单独一行的空引用显示占位字；阅读模式下不显示。 */
-#librariesView:not(.note-reading) #noteRichEditor .ql-editor blockquote:has(> br:only-child):not(blockquote + blockquote):not(:has(+ blockquote))::after { content: "引用"; position: absolute; left: 16px; top: 1px; color: var(--muted); pointer-events: none; }
+#librariesView:not(.note-reading) #noteRichEditor .ql-editor blockquote:has(> br:only-child):is(blockquote):is(blockquote):is(blockquote):where([data-quote~="solo"])::after { content: "引用"; position: absolute; left: 16px; top: 1px; color: var(--muted); pointer-events: none; }
 #noteRichEditor .ql-editor .ql-code-block-container { margin: 14px 0; border-radius: 8px; padding: 12px 52px 12px 14px; background: #252a31; color: #f3f5f7; }
 .note-code-copy-layer {
   position: absolute;
@@ -3655,10 +3662,10 @@ a.note-link-card img.note-link-cover { flex:0 0 80px; width:80px!important; heig
       #f4f9ff 104px,
       #eaf3fc 100%);
   }
-  .shell.sidebar-collapsed:has(#librariesView.has-note-tabs:not(.hidden)) > header {
+  .shell.sidebar-collapsed[data-libraries~="has-note-tabs"] > header {
     --compact-title-surface: #f5f6f8;
   }
-  .shell.sidebar-collapsed:has(#librariesView.note-eye-mode:not(.hidden)) > header {
+  .shell.sidebar-collapsed[data-libraries~="note-eye-mode"] > header {
     --compact-title-surface: #eeeadd;
   }
   .shell.sidebar-collapsed > header::after {

@@ -142,6 +142,7 @@
           cardNotebookOptions: (...args) => env.cardNotebookOptions(...args),
           sanitizeRichNoteContent: (...args) => actions.sanitizeRichNoteContent(...args),
           renderMarkdown: (...args) => actions.renderMarkdown(...args),
+          hydrateNoteImages: (...args) => actions.hydrateNoteImages(...args),
           cardDestination: (...args) => env.cardDestination(...args),
           cardFolderId: (...args) => env.cardFolderId(...args),
           uid: (...args) => config.uid(...args),
@@ -204,7 +205,7 @@
         ui: { $: config.$, document: env.document, desktop: config.desktop, homePlan: () => actions.homeLearningPlan?.(), syncPoints: () => actions.syncKnowledgePoints?.(), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) }, scheduler: env.MemoScheduler,
           presentation: { mount: (...args) => env.ReviewPresentation.mount(...args), renderContent: (...args) => env.ReviewPresentation.renderContent(...args), renderAnswer: (...args) => env.ReviewPresentation.renderAnswer(...args) },
           outcome: { mount: (...args) => env.ReviewOutcome.mount(...args) },
-          now: config.now, documentById: actions.documentById, sourceLabel: actions.sourceLabel, sanitizeRichNoteContent: actions.sanitizeRichNoteContent, renderMarkdown: actions.renderMarkdown,
+          now: config.now, documentById: actions.documentById, sourceLabel: actions.sourceLabel, sanitizeRichNoteContent: actions.sanitizeRichNoteContent, renderMarkdown: actions.renderMarkdown, hydrateNoteImages: (...args) => actions.hydrateNoteImages(...args),
           renderAll: () => actions.renderAll(), showView: actions.showView, renderCards: () => env.application.views.cards.render(), showToast: (...args) => actions.showToast(...args), openNote: id => actions.openWorkspaceNote?.(id),
           // 复习时去原笔记编辑 / 在复习上面编辑卡片。
           openPointNote: card => actions.openPointNote?.(card), locateCardSource: card => env.window.MemoKeepLocateCardSource?.(card), editCard: card => env.application.views.cardEditor.openCardDialog(card) }

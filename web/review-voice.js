@@ -21,7 +21,7 @@
     let display = { head: '', current: '', stable: 0, fixes: [] }, fixes = [], learnPairs = null, learnSaved = '';
     let dictionaryCache = { mine: undefined, disabled: undefined, packs: undefined, entries: null };
     // 先作答：composing = 题目面正在写答案；noRecall = 点了「想不起来」；grading = 逐条判断的状态。
-    let currentCard = null, practice = false, composing = false, noRecall = false, grading = null;
+    let currentCard = null, practice = false, quick = false, composing = false, noRecall = false, grading = null;
     const recall = () => root.MemoKeepPointRecall || null;
     // 回放：语音作答时同时在应用里录一份音，只放在内存里（换卡、关掉复习就丢掉，不写磁盘）。
     let recorder = null, recordStream = null, recordChunks = [], recordToken = 0, audioUrl = '', player = null;
@@ -133,8 +133,10 @@
     function onCard(card, options = {}) {
       reset();
       currentCard = card || null; practice = Boolean(options.practice);
+      // quick：睡前回顾这类快速过一遍的场景，不进先作答。
+      quick = Boolean(options.quick);
       question = $('#reviewQuestion')?.textContent || card?.question || '';
-      if (answerFirst() && hasTextAnswer()) compose();
+      if (answerFirst() && !quick && hasTextAnswer()) compose();
       refreshButton();
     }
 
@@ -257,7 +259,7 @@
       clearTimers();
       state = 'idle'; text = '';
       panel()?.classList.add('hidden');
-      if (answerFirst() && !isRevealed() && hasTextAnswer()) compose();
+      if (answerFirst() && !quick && !isRevealed() && hasTextAnswer()) compose();
       refreshButton();
       return true;
     }

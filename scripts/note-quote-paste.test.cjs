@@ -8,7 +8,7 @@ const domino = require('@mixmark-io/domino');
 const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 // Real Quill in Domino with the note paste bindings.
-function fixture(contents) {
+function fixture(contents, notify = () => {}) {
   const window = domino.createWindow('<!doctype html><html><body><div id="editor"></div></body></html>', 'http://localhost/');
   const proto = window.Element.prototype;
   proto.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400 });
@@ -28,14 +28,14 @@ function fixture(contents) {
   vm.runInContext(source('web/vendor/quill/quill.js'), context);
   vm.runInContext(source('web/note-plain-paste.js'), context);
   const quill = new window.Quill('#editor', { modules: { toolbar: false }, theme: null });
-  context.bindNotePlainPaste(quill, () => {});
+  context.bindNotePlainPaste(quill, notify);
   quill.setContents(contents, 'api');
   // Domino has no focus, so record where the paste puts the caret.
   const caret = [];
   const setSelection = quill.setSelection.bind(quill);
   quill.setSelection = (...args) => { caret.push(typeof args[0] === 'number' ? args[0] : args[0]?.index); return setSelection(...args); };
   const ops = () => JSON.parse(JSON.stringify(quill.getContents().ops));
-  return { quill, ops, caret: () => caret.at(-1) };
+  return { window, quill, ops, caret: () => caret.at(-1) };
 }
 
 const quote = { attributes: { blockquote: true }, insert: '\n' };
@@ -78,4 +78,23 @@ test('pastes outside quotes keep Quill behaviour', () => {
   const html = fixture([{ insert: '\n' }]);
   html.quill.clipboard.dangerouslyPasteHTML(0, '<blockquote>引用</blockquote>', 'user');
   assert.deepEqual(html.ops(), [{ insert: '引用' }, quote, { insert: '\n' }]);
+});
+
+// WKWebView (the desktop app) rejects navigator.clipboard.readText() from a keyboard shortcut, which made
+// Cmd+Shift+V always fail with 「无法读取剪贴板」. The desktop host reads the plain text instead.
+test('Cmd+Shift+V pastes plain text read by the desktop host', async () => {
+  const errors = [];
+  const f = fixture([{ insert: '正文\n' }], message => errors.push(message));
+  let hostReads = 0;
+  f.window.memoKeepDesktop = { readClipboardText: async () => { hostReads++; return '第一行\r\n第二行'; } };
+  f.quill.hasFocus = () => true;
+  f.quill.getSelection = () => ({ index: 2, length: 0 });
+  const event = f.window.document.createEvent('Event');
+  event.initEvent('keydown', true, true);
+  Object.assign(event, { key: 'v', code: 'KeyV', metaKey: true, shiftKey: true, ctrlKey: false, altKey: false, isComposing: false, repeat: false });
+  f.quill.root.dispatchEvent(event);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(hostReads, 1);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(f.ops(), [{ insert: '正文第一行\n第二行\n' }]);
 });

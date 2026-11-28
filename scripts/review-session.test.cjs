@@ -49,3 +49,14 @@ test('reopening after waiting starts with the announced earliest card instead of
   Session.checkpoint(data, 'all', resumed.queue, resumed.results, 'd', 8000, ['a', 'd'], now + 180000);
   assert.equal(Session.open(data, 'all', [data.cards[0], data.cards[3]], ['a', 'd'], now + 180001).currentId, 'd');
 });
+
+test('review order: new cards first, then the earliest due; already arranged queues only move new cards forward', () => {
+  const card = (id, reviewCount, dueAt) => ({ id, status: 'active', reviewCount, dueAt });
+  const cards = [card('late', 3, now - 1000), card('newLate', 0, now - 10), card('early', 2, now - 5000), card('newEarly', 0, now - 20)];
+  assert.deepEqual(Session.priority(cards).map(item => item.id), ['newEarly', 'newLate', 'early', 'late']);
+  assert.deepEqual(Session.pending({ cards }, null, now).map(item => item.id), ['newEarly', 'newLate', 'early', 'late']);
+  const opened = Session.open({ cards }, 'all', cards, cards.map(item => item.id), now);
+  assert.equal(opened.currentId, 'newEarly', 'The first card shown is the earliest new card');
+  // A hard-first or interleaved arrangement keeps its order among reviewed cards.
+  assert.deepEqual(Session.newFirst([cards[0], cards[2], cards[1], cards[3]]).map(item => item.id), ['newLate', 'newEarly', 'late', 'early']);
+});

@@ -311,9 +311,21 @@ function bindFileDropPreview() {
       setBusy(false);
     }
   };
+  // 弹窗可以临时接管拖入的文件（如插件的「导入 Markdown」）：接管期间不显示全局预览遮罩、不打开文件预览，
+  // 文件交给 receiver.accept([{ name, text }])，拖动状态交给 receiver.drag(active)。
+  // macOS 桌面版只认系统队列送来的文件（DOM 的 drop 只用来等待），送达后直接确认出队，不会再变成预览。
+  let dropReceiver = null;
+  applicationShell.actions.setFileDropReceiver = receiver => {
+    dropReceiver = receiver || null;
+    return () => { if (dropReceiver === receiver) dropReceiver = null; };
+  };
+  const showDrag = active => {
+    if (dropReceiver) { overlay.hidden = true; dropReceiver.drag?.(active); return; }
+    overlay.hidden = !active;
+  };
   const isFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
-  const clearDrag = () => { depth = 0; overlay.hidden = true; };
-  window.memoKeepDesktop?.onNativeFileDrag?.(active => { overlay.hidden = !active; if (!active) depth = 0; });
+  const clearDrag = () => { depth = 0; overlay.hidden = true; dropReceiver?.drag?.(false); };
+  window.memoKeepDesktop?.onNativeFileDrag?.(active => { showDrag(active); if (!active) depth = 0; });
   window.memoKeepDesktop?.onNativeFileError?.(message => {
     clearNativeDropWait();
     clearDrag();
@@ -324,6 +336,18 @@ function bindFileDropPreview() {
     receivedNativeFiles(files);
     const fresh = files.filter(file => file.id && !nativeIds.has(file.id));
     if (!fresh.length) return true;
+    if (dropReceiver) {
+      const receiver = dropReceiver;
+      for (const file of fresh) nativeIds.add(file.id);
+      try { receiver.accept(fresh.map(file => ({ name: file.name, text: async () => file.content }))); }
+      finally {
+        for (const file of fresh) {
+          await window.memoKeepDesktop?.acknowledgeOpenedNoteFile?.(file.id);
+          if (file.token) await window.memoKeepDesktop?.releaseOpenedNoteFile?.(file.token);
+        }
+      }
+      return true;
+    }
     if (!applicationShell.state.persistence.applicationDataReady || busy || document.querySelector('dialog[open]')) return false;
     if (!await application.editor.session.leaveActiveNoteEditor()) return false;
     for (const file of fresh) {
@@ -340,7 +364,7 @@ function bindFileDropPreview() {
   document.addEventListener('dragenter', event => {
     if (!isFiles(event)) return;
     event.preventDefault(); depth++;
-    overlay.hidden = false;
+    showDrag(true);
   }, true);
   document.addEventListener('dragover', event => {
     if (!isFiles(event)) return;
@@ -361,6 +385,11 @@ function bindFileDropPreview() {
     const supported = files.filter(file => /\.(md|markdown|txt)$/i.test(file.name));
     if (!supported.length) return;
     event.stopImmediatePropagation();
+    if (dropReceiver) {
+      if (window.memoKeepDesktop?.nativeDocumentDrop === true) waitForNativeFiles(supported);
+      else dropReceiver.accept(supported);
+      return;
+    }
     if (!applicationShell.state.persistence.applicationDataReady || busy) { applicationShell.actions.showToast('正在处理，请稍后再拖入文件', true); return; }
     if (document.querySelector('dialog[open]')) {
       applicationShell.actions.showToast('请先关闭当前弹窗，再拖入文档', true); return;

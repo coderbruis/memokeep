@@ -562,6 +562,8 @@
         formats: ['bold', 'italic', 'underline', 'strike', 'list', 'blockquote', 'link', 'image'],
         modules: { toolbar: '#memoContentToolbar' }
       });
+      // 关掉系统的拼写检查、自动纠正和自动大写：macOS 会在编辑区弹出「Aasd ×」这类改写气泡，还会把句首字母改成大写。
+      for (const [name, value] of [['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off']]) state.memos.memoContentEditor.root.setAttribute(name, value);
       state.memos.memoContentEditor.on('selection-change', range => {
         if (!range) return;
         const visible = range.length > 0 || config.$('#memoContentToolbar').dataset.explicit === 'true';

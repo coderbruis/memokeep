@@ -88,10 +88,10 @@ html :is(#noteTabsBar, #workspaceOpenTabs) :is([data-workspace-tab-key], [data-w
   html .shell[data-page-tab-active] > .window-toolbar .workspace-titlebar { display: none; }
   #workspaceOpenTabs.has-page-tabs { margin-bottom: -1px; }
   .shell[data-page-tab-active] #workspaceOpenTabs.has-page-tabs { margin-left: var(--window-controls-width); }
-  html:not(.note-window) .shell[data-page-tab-active]:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #workspaceOpenTabs.has-page-tabs { margin-left: max(var(--window-controls-width), calc(var(--workspace-sidebar-width) - var(--note-tab-corner))); }
+  html:not(.note-window) .shell[data-page-tab-active]:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #workspaceOpenTabs.has-page-tabs { margin-left: max(var(--window-controls-width), calc(var(--workspace-sidebar-width) - var(--note-tab-corner))); }
   .shell[data-page-tab-active="settings"] .workspace-page-tab.is-active { --page-tab-surface: var(--workspace-surface); }
   #noteTabsBar .workspace-page-tab.is-active { margin-bottom: -1px; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #workspaceOpenTabs.has-page-tabs .workspace-page-tab.is-active:first-child::before { content: none; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #workspaceOpenTabs.has-page-tabs .workspace-page-tab.is-active:first-child::before { content: none; }
 }
 @media (max-width: 680px) { .workspace-page-tab { display: none; } }
 @media (hover: none) { .workspace-page-tab .workspace-page-tab-close { opacity: 1; } }

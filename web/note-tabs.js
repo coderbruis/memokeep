@@ -68,9 +68,13 @@ async function closeNoteTab(id, batch = false) {
   return true;
 }
 
-async function closeNoteTabGroup(action, targetId) {
-  if (noteTabActionPending || noteTabBatchPending || applicationShell.state.persistence.dataSavePending || !openNoteTabs.some(tab => tab.id === targetId)) return;
-  const ids = openNoteTabs.filter(tab => action === 'all' || (action === 'current' ? tab.id === targetId : tab.id !== targetId))
+// action：current / others / all / left（目标左边的）/ right（目标右边的）；only：直接指定要关的笔记（主窗口混合标签栏用）。
+async function closeNoteTabGroup(action, targetId, only = null) {
+  if (noteTabActionPending || noteTabBatchPending || applicationShell.state.persistence.dataSavePending || (!only && !openNoteTabs.some(tab => tab.id === targetId))) return;
+  const index = openNoteTabs.findIndex(tab => tab.id === targetId), activeBefore = applicationShell.state.editor.editingMarkdownDocumentId;
+  const picked = (tab, position) => only ? only.includes(tab.id) : action === 'all' || (action === 'current' ? tab.id === targetId
+    : action === 'left' ? position < index : action === 'right' ? position > index : tab.id !== targetId);
+  const ids = openNoteTabs.filter(picked)
     .map(tab => tab.id).sort((left, right) => Number(left === applicationShell.state.editor.editingMarkdownDocumentId) - Number(right === applicationShell.state.editor.editingMarkdownDocumentId));
   noteTabBatchPending = true;
   try {
@@ -79,7 +83,8 @@ async function closeNoteTabGroup(action, targetId) {
       await captureActiveNoteDraft?.();
       if (!await closeNoteTab(id, true)) return;
     }
-    if (action === 'others') await activateNoteTab(targetId);
+    // 正在看的标签被关掉了：切到右键点的那个。
+    if (!only && (action === 'others' || (['left', 'right'].includes(action) && ids.includes(activeBefore)))) await activateNoteTab(targetId);
   } finally { noteTabBatchPending = false; application.views.tabs.renderNoteTabs(); }
 }
 

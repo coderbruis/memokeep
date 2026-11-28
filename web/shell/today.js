@@ -142,6 +142,14 @@
       config.$$('[data-study-minutes]').forEach(button => button.setAttribute('aria-checked', String(Number(button.dataset.studyMinutes) === learning.minutes)));
       config.$('#startReviewBtn').disabled = false;
       config.$('#homeReviewPanel').classList.toggle('is-empty', !learning.ready.length);
+      // 睡前回顾：今天复习过的卡快速过一遍（domain/review-rhythm.js），不改排期。
+      const bedtime = config.$('#todayBedtimeBtn');
+      if (bedtime) {
+        const ids = m.loaded && globalThis.MemoKeepReviewRhythm ? MemoKeepReviewRhythm.bedtimeIds(data(), config.now()) : [];
+        bedtime.hidden = !ids.length;
+        bedtime.querySelector('span').textContent = `睡前回顾 · ${ids.length} 张`;
+        bedtime.title = '今天复习过的卡片快速回想一遍，不改复习排期；没想起的明天先复习';
+      }
     }
 
     function renderPlans(m) {
@@ -252,6 +260,9 @@
       config.$('#todayGreeting').textContent = greeting();
       const m = model(summary);
       renderSummary(m); renderStart(m); renderDone(m); renderReview(m); renderPlans(m); renderFocus(m);
+      // 版本扩展（如 Pro 的冲刺计划）在今天页左列放一块内容；没有内容时隐藏。
+      const edition = config.$('#todayEdition');
+      if (edition) { edition.innerHTML = m.loaded ? actions.renderEditionToday?.() || '' : ''; edition.hidden = !edition.innerHTML.trim(); }
       // 笔记里新写或改过的要点，同步进复习队列后再画一次。
       if (m.loaded) actions.syncKnowledgePoints?.().then(changed => { if (changed) renderToday(); });
       if (m.loaded) { renderWeek(); renderRecent(); }
@@ -292,6 +303,9 @@
         else if ('todayFocusStart' in ds) {
           const timer = actions.pomodoroState?.();
           actions.openPomodoro?.(timer && timer.phase !== 'idle' ? {} : { planId: config.$('#todayFocus').dataset.plan || null, start: true });
+        } else if ('todayBedtime' in ds) {
+          const ids = globalThis.MemoKeepReviewRhythm ? MemoKeepReviewRhythm.bedtimeIds(data(), config.now()) : [];
+          if (ids.length) env.application.views.review?.startPractice(ids, { mode: 'bedtime' });
         } else if (ds.todayStart === 'dismiss') { try { env.localStorage.setItem(START_KEY, 'true'); } catch { /* 只影响这张引导 */ } renderToday(); }
         else if (ds.todayStart === 'note') config.$('#homeNewNoteBtn').click();
         else if (ds.todayStart === 'cards') actions.showView('libraries');

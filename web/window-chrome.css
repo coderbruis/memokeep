@@ -2,7 +2,7 @@
 .window-toolbar { display: none; }
 
 @media (min-width: 681px) {
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) {
     --window-toolbar-height: 48px;
     --window-controls-width: 152px;
     --workspace-content-radius: 8px;
@@ -11,7 +11,7 @@
     background: var(--sidebar);
   }
 
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden)))::before {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"])::before {
     display: none;
   }
 
@@ -27,7 +27,7 @@
     --sidebar-toggle-collapsed-rail: var(--line);
   }
 
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > .window-toolbar {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar {
     display: flex;
     position: relative;
     align-items: center;
@@ -106,7 +106,7 @@
   .sidebar-collapse-button:hover .sidebar-collapse-tooltip,
   .sidebar-collapse-button:focus-visible .sidebar-collapse-tooltip { visibility: visible; }
 
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > header {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header {
     grid-row: 2;
     height: 100%;
     min-height: 0;
@@ -115,7 +115,7 @@
     border-right: 0;
   }
   html:not(.note-window) .shell.sidebar-collapsed > header::after { content: none; }
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > .view {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view {
     grid-row: 2;
     min-height: 0;
     border: 1px solid var(--line);
@@ -124,15 +124,15 @@
     border-radius: var(--workspace-content-radius) 0 0 0;
   }
   /* Notes use the native title row for tabs rather than a separate blank band. */
-  html:not(.note-window) .shell:has(#librariesView.has-note-tabs:not(.hidden)):not(:has(.card-editor-immersive:not(.hidden))) > .window-toolbar {
+  html:not(.note-window) .shell[data-libraries~="has-note-tabs"]:not([data-libraries~="card-editor-immersive"]) > .window-toolbar {
     width: var(--window-controls-width);
     border: 0;
   }
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > #librariesView.has-note-tabs {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > #librariesView.has-note-tabs {
     grid-row: 2;
     scroll-padding-top: 56px;
   }
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) #librariesView.has-note-tabs .note-tabs-bar {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) #librariesView.has-note-tabs .note-tabs-bar {
     --note-tabs-height: var(--window-toolbar-height);
     position: fixed;
     inset: 0 0 auto var(--window-controls-width);
@@ -142,12 +142,12 @@
     box-shadow: none;
   }
   /* 列表往下多伸 1px，让当前标签盖住编辑区顶上那条线。 */
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar .note-tab-list {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-list {
     min-width: 116px;
     margin-bottom: -1px;
     padding-top: 10px;
   }
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) #librariesView.has-note-tabs :is(#noteRichToolbar, .clean-note-editor[data-editor-mode="card"] > .note-editor-toolbar, .note-text-editor > .note-editor-toolbar) {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) #librariesView.has-note-tabs :is(#noteRichToolbar, .clean-note-editor[data-editor-mode="card"] > .note-editor-toolbar, .note-text-editor > .note-editor-toolbar) {
     top: 0;
     background: var(--canvas);
     border-top-left-radius: calc(var(--workspace-content-radius) - 1px);

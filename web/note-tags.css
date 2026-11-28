@@ -28,27 +28,33 @@
 .note-tag-picker-options input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
 #noteTagPickerCreate { width: 100%; padding: 9px; border: 0; border-radius: 6px; background: var(--hover); color: var(--blue); text-align: left; overflow-wrap: anywhere; }
 /* Keep this compact form independent of the app's shared dialog styling. */
-#noteTagDialog { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--ink); box-shadow: 0 12px 40px rgb(23 40 62 / 12%), 0 2px 8px rgb(23 40 62 / 4%); }
+#noteTagDialog { width: 400px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--ink); box-shadow: 0 12px 40px rgb(23 40 62 / 12%), 0 2px 8px rgb(23 40 62 / 4%); }
 #noteTagDialog::backdrop { background: rgb(23 32 44 / 16%); backdrop-filter: blur(1px); }
-#noteTagForm { display: grid; gap: 24px; width: 100%; padding: 24px; }
+#noteTagForm { display: grid; gap: 20px; width: 100%; padding: 20px 20px 18px; }
 #noteTagDialog .dialog-head { gap: 16px; min-height: 28px; padding: 0; border: 0; background: transparent; }
-#noteTagDialogTitle { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.02em; }
-#noteTagDialog .note-tag-close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-right: -4px; padding: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+#noteTagDialogTitle { margin: 0; color: var(--ink); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0; background: none; -webkit-text-fill-color: currentColor; }
+#noteTagDialog .note-tag-close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-right: -6px; padding: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
 #noteTagDialog .note-tag-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 #noteTagDialog .note-tag-close:hover { background: var(--hover); color: var(--ink); }
-#noteTagDialog .note-tag-field { min-width: 0; }
-#noteTagDialog label { display: block; margin: 0 0 8px; color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 500; }
-#noteTagName { display: block; width: 100%; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 400; caret-color: var(--blue); }
+#noteTagDialog .note-tag-fields { display: grid; gap: 14px; min-width: 0; }
+#noteTagDialog .note-tag-field { display: grid; gap: 6px; min-width: 0; }
+#noteTagDialog label { display: block; margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 500; }
+#noteTagName, #noteTagParent { display: block; width: 100%; min-width: 0; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; font-weight: 400; outline: none; box-shadow: none; transition: border-color .15s, box-shadow .15s; }
+#noteTagName { caret-color: var(--blue); }
 #noteTagName::placeholder { color: var(--muted); opacity: .8; }
-#noteTagName:focus { border-color: var(--blue); box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 12%, transparent); }
-#noteTagName[aria-invalid="true"] { border-color: #cc4949; box-shadow: 0 0 0 2px rgb(204 73 73 / 10%); }
-#noteTagDialog .note-tag-error { margin: 8px 0 0; color: #cc4949; font-size: 12px; line-height: 18px; }
+#noteTagDialog .note-tag-select { position: relative; }
+#noteTagParent { padding-right: 32px; appearance: none; -webkit-appearance: none; cursor: pointer; }
+#noteTagDialog .note-tag-select svg { position: absolute; top: 50%; right: 10px; width: 14px; height: 14px; transform: translateY(-50%); fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+:is(#noteTagName, #noteTagParent):hover { border-color: color-mix(in srgb, var(--ink) 22%, var(--canvas)); }
+:is(#noteTagName, #noteTagParent):focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); }
+:is(#noteTagName, #noteTagParent)[aria-invalid="true"] { border-color: #cc4949; box-shadow: 0 0 0 3px rgb(204 73 73 / 10%); }
+#noteTagDialog .note-tag-error { margin: -4px 0 0; color: #cc4949; font-size: 12px; line-height: 18px; }
 #noteTagDialog .note-tag-error:empty { display: none; }
 #noteTagDialog .dialog-actions { justify-content: flex-end; gap: 8px; margin: 0; padding: 0; border: 0; background: transparent; }
-#noteTagDialog .dialog-actions button { display: inline-flex; justify-content: center; align-items: center; min-width: 68px; height: 36px; padding: 0 16px; border-radius: 8px; font-size: 14px; line-height: 20px; font-weight: 500; box-shadow: none; }
-#noteTagDialog .secondary { border: 1px solid var(--line); background: transparent; color: var(--ink); }
-#noteTagDialog .secondary:hover { background: var(--hover); }
-#noteTagSubmit { border: 1px solid transparent; background: var(--blue); color: #fff; }
+#noteTagDialog .dialog-actions button { display: inline-flex; justify-content: center; align-items: center; min-width: 64px; height: 32px; padding: 0 14px; border-radius: 8px; font-size: 13px; line-height: 20px; font-weight: 500; box-shadow: none; }
+#noteTagDialog .secondary { border: 0; background: var(--hover); color: var(--ink); }
+#noteTagDialog .secondary:hover { background: color-mix(in srgb, var(--ink) 10%, var(--canvas)); }
+#noteTagSubmit { border: 0; background: var(--blue); color: #fff; font-weight: 600; }
 #noteTagSubmit:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 90%, #000); }
 #noteTagSubmit:disabled { opacity: .55; cursor: wait; }
 #noteTagDialog button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

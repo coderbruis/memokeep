@@ -67,3 +67,14 @@ test('sortTopics: by due, by low retention, by recent review', () => {
   assert.deepEqual(topics.sortTopics(list, 'retention').map(item => item.name), ['c', 'a', 'b']);
   assert.deepEqual(topics.sortTopics(list, 'recent').map(item => item.name), ['a', 'c', 'b']);
 });
+
+test('topic display names from settings rename knowledge-base topics without touching the base', () => {
+  const d = data();
+  d.settings = { cardTopicNames: { 'library:kafka': '消息队列', unfiled: '零散', 'library:ai': '   ' } };
+  const view = topics.build(d, { now: NOW });
+  assert.equal(view.topicById('library:kafka').name, '消息队列');
+  assert.equal(view.topicById('unfiled').name, '零散');
+  assert.equal(view.topicById('library:ai').name, 'Agent', 'Blank names fall back to the source name');
+  assert.equal(d.knowledgeBases.find(base => base.id === 'kafka').name, 'kafka', 'The knowledge base keeps its own name');
+  assert.equal(topics.topicOf(d.cards.find(item => item.id === 'k1'), d).groupName, '后端', 'Groups are not renamed');
+});

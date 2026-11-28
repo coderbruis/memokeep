@@ -7,7 +7,7 @@ function bindNoteHeadingFold(quill, column, onLayout = () => {}) {
   layer.className = 'note-heading-fold-layer';
   const style = document.createElement('style');
   column.append(layer, style);
-  let sections = [], frame = null;
+  let sections = [], frame = null, bound = false;
   const levelOf = node => /^H[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
   const position = () => {
     frame = null;
@@ -41,7 +41,9 @@ function bindNoteHeadingFold(quill, column, onLayout = () => {}) {
     for (const { heading, start, end } of sections) {
       if (collapsed.has(heading)) for (let i = start + 1; i < end; i++) hidden.add(i + 1);
     }
-    style.textContent = [...hidden].map(index => `#noteRichEditor > .ql-editor > :nth-child(${index}) { display: none !important; }`).join('\n');
+    const text = [...hidden].map(index => `#noteRichEditor > .ql-editor > :nth-child(${index}) { display: none !important; }`).join('\n');
+    // 没变就不重写：重写样式表会让整页样式重算。
+    if (style.textContent !== text) style.textContent = text;
     const retained = new Set();
     let previousButton = null;
     for (const { heading, start, end } of sections) {
@@ -83,6 +85,9 @@ function bindNoteHeadingFold(quill, column, onLayout = () => {}) {
       previousButton = button;
     }
     for (const [heading, button] of buttons) if (!retained.has(heading)) { button.remove(); buttons.delete(heading); }
+    // 打开笔记时只建按钮，位置留到下一帧再量：这时整篇刚插入，同步量位置要把整页先排一遍，
+    // 而绘制前本来就要排一次。代码块按钮由编辑器初始化统一安排（editor/features/rich-text.js）。
+    if (!bound) { schedule(); return; }
     position();
     onLayout();
   };
@@ -149,6 +154,7 @@ function bindNoteHeadingFold(quill, column, onLayout = () => {}) {
   observer.observe(root);
   window.addEventListener('resize', schedule);
   refresh();
+  bound = true;
   return () => {
     quill.off('editor-change', onChange);
     root.removeEventListener('mouseover', onHover);

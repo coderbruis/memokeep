@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pet",
+  "description": "The desktop companion reads the workspace, drives the timer, moves itself and asks the main window to open a page.",
+  "platforms": [
+    "macOS"
+  ],
+  "windows": [
+    "pet"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "memokeep-workspace:allow-read",
+    "memokeep-workspace:allow-read-fields",
+    "memokeep-workspace:allow-record-status",
+    "memokeep-workspace:allow-pomodoro-get",
+    "memokeep-workspace:allow-pomodoro-command",
+    "memokeep-workspace:allow-pet-visible",
+    "memokeep-workspace:allow-pet-position",
+    "memokeep-workspace:allow-pet-move",
+    "memokeep-workspace:allow-pet-menu",
+    "memokeep-workspace:allow-pet-open"
+  ]
+}

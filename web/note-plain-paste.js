@@ -40,6 +40,12 @@ function keepNotePasteInQuote(quill) {
   };
 }
 
+// 桌面版（WKWebView）不让网页在快捷键里调用 navigator.clipboard.readText()（会被直接拒绝），由宿主读取。
+function readNoteClipboardText() {
+  const desktop = window.memoKeepDesktop?.readClipboardText;
+  return desktop ? desktop() : navigator.clipboard.readText();
+}
+
 function bindNotePlainPaste(quill, notify) {
   keepNotePasteInQuote(quill);
   const isMac = (window.memoKeepDesktop?.platform || navigator.platform || '').toLowerCase().match(/darwin|mac/);
@@ -53,7 +59,7 @@ function bindNotePlainPaste(quill, notify) {
     const range = quill.getSelection();
     if (!range) return;
     try {
-      const text = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n');
+      const text = String(await readNoteClipboardText()).replace(/\r\n?/g, '\n');
       const current = quill.getSelection();
       // Clipboard reads can finish after switching notes or moving the caret.
       if (!text || !quill.root.isConnected || !quill.isEnabled() || !quill.hasFocus()

@@ -501,3 +501,11 @@ html[data-theme] #cardsView .card-advanced-panel .card-tag-filter { width: 100%;
 html[data-theme] #cardsView .card-advanced-panel .card-tag-filter > summary { width: 100%; height: 36px; justify-content: flex-start; }
 html[data-theme] #cardsView .card-advanced-panel .card-tag-filter .tag-chevron { margin-left: auto; }
 html[data-theme] #cardsView .card-advanced-panel .card-tag-panel { right: auto; left: 0; width: 100%; }
+
+/* 标题就地改名（卡片目录 / 主题）：标题旁的铅笔进入编辑，编辑时显示输入框样式。 */
+#cardsView .section-title h1.is-renaming { display: block; overflow: visible; -webkit-line-clamp: unset; margin-left: -6px; padding: 0 6px; border-radius: 8px; background: var(--canvas); box-shadow: 0 0 0 1.5px var(--blue); outline: none; white-space: nowrap; cursor: text; }
+#cardsView .card-title-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#cardsView .card-title-rename { display: grid; place-items: center; flex: none; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); cursor: pointer; transition: background-color .14s, color .14s; }
+#cardsView .card-title-rename[hidden] { display: none; }
+#cardsView .card-title-rename:hover { background: var(--hover); color: var(--ink); }
+#cardsView .card-title-rename svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

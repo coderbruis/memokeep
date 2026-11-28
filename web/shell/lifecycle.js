@@ -3,7 +3,7 @@
     function normalize(input = {}) {
       const migratedCards = Array.isArray(input.cards) ? input.cards.map(card => ({
         ...(Object.prototype.hasOwnProperty.call(card,'cardFolderId') ? {cardFolderId:card.cardFolderId || null} : {}),
-        ...Object.fromEntries(['cardType','imageOcclusion','reverseOf','splitFrom','source','favorite','pointKey','pointDocumentId','pointOrphan','pointOptIn','pointHeading','sourceAnchor','sourceAnchorDismissed','pointRecall','splitHintDismissed','extensions','keyPoints','criteria','formatExtensions','clozeText','blankIndex','clozeGroupId'].filter(key => Object.hasOwn(card, key)).map(key => [key, env.structuredClone(card[key])])),
+        ...Object.fromEntries(['cardType','imageOcclusion','reverseOf','splitFrom','source','favorite','pointKey','pointDocumentId','pointOrphan','pointOptIn','pointHeading','sourceAnchor','sourceAnchorDismissed','pointRecall','recallNote','hardMark','splitHintDismissed','extensions','keyPoints','criteria','formatExtensions','clozeText','blankIndex','clozeGroupId'].filter(key => Object.hasOwn(card, key)).map(key => [key, env.structuredClone(card[key])])),
         id: card.id || config.uid(), knowledgeBaseId: card.knowledgeBaseId || null, knowledgeItemId: card.knowledgeItemId || null, cardNotebookId: card.cardNotebookId || null,
         question: card.question || '', answer: card.answer || '', direction: card.direction || 'forward', tags: card.tags || [],
         status: card.status || 'active', dueAt: Number(card.dueAt || config.now()), lastReviewedAt: card.lastReviewedAt || null,
@@ -110,6 +110,8 @@
         actions.deferWorkspacePersistence?.();
         state.persistence.applicationDataReady = true;
         await actions.initializeEdition?.();
+        // 桌面伙伴（小久）：设置开着就显示独立的悬浮窗，失败不影响主窗口。
+        if (!config.isNoteWindow && state.persistence.data.settings?.petEnabled !== false) void config.desktop?.showPet?.()?.catch?.(error => console.warn('桌面伙伴没有显示', error));
         if (!config.isNoteWindow) await actions.restoreOpenNotes?.();
         // 启动前、运行中用「打开方式」送来的文件。
         if (!config.isNoteWindow && config.desktop?.takeOpenedNoteFiles) {

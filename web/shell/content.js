@@ -289,7 +289,31 @@
       }).join('\n').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       codeBlocks.forEach((block, index) => { html = html.replace(`@@CODE${index}@@`, block); }); return html;
     }
-    return { memoContentText, sanitizeMemoContent, sanitizeRichNoteContent, looksLikeMarkdown, markdownInlineHtml, splitMarkdownTableRow, markdownToRichHtml, renderMarkdown };
+    // 只读预览里的笔记图片：memokeep-image:// 在 WebView 里打不开，要经桌面桥读成 dataUrl，否则只剩一块空白。
+    // 读出来的图片可以点开放大，和复习卡片里的图片一样。
+    function hydrateNoteImages(container) {
+      const read = config.desktop?.readNoteImage;
+      const zoomable = image => {
+        const enlarge = env.ReviewPresentation?.enlarge;
+        if (!enlarge) return;
+        image.tabIndex = 0; image.setAttribute('role', 'button'); image.title = '点击放大';
+        image.onclick = () => enlarge(image);
+        image.onkeydown = event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); enlarge(image); } };
+      };
+      for (const image of container?.querySelectorAll?.('img') || []) {
+        const local = image.dataset.memokeepImageId || /^memokeep-image:\/\//i.test(image.getAttribute('src') || '');
+        if (!local) { if (image.getAttribute('src')) zoomable(image); continue; }
+        const id = String(image.dataset.memokeepImageId || image.getAttribute('src').slice('memokeep-image://'.length)).toLowerCase();
+        image.removeAttribute('src');
+        if (!read || !id) { image.alt = '图片不可用'; continue; }
+        read(id).then(result => {
+          if (result?.dataUrl) { image.src = result.dataUrl; zoomable(image); }
+          else image.alt = '图片不可用';
+        }).catch(() => { image.alt = '图片读取失败'; });
+      }
+    }
+
+    return { memoContentText, sanitizeMemoContent, sanitizeRichNoteContent, hydrateNoteImages, looksLikeMarkdown, markdownInlineHtml, splitMarkdownTableRow, markdownToRichHtml, renderMarkdown };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createContent });
 })(globalThis);

@@ -174,6 +174,7 @@
       if (leaving?.catch) void leaving.catch(error => actions.showToast(error.message, true));
       config.$$('.view').forEach(view => view.classList.add('hidden'));
       config.$(`#${name}View`)?.classList.remove('hidden');
+      syncShellViewState();
       if (name === 'trash') actions.renderTrash();
       if (name === 'home') actions.renderHome();
       if (name === 'libraries') actions.renderLibraries();
@@ -584,7 +585,33 @@
       badge('#sidebarCandidateCount', (data.cardCandidates || []).filter(row => row.status === 'pending').length);
     }
 
+    // 当前页面和笔记页的状态写到 .shell 上：data-view（显示中的页面）、data-libraries（笔记页的编辑状态），
+    // 样式按属性匹配。以前用 .shell:has(> #librariesView.xxx:not(.hidden))：编辑区里每插入一个节点，
+    // 浏览器都要重新判断 .shell 上的 :has()，打开长笔记时整页（侧栏、标签栏……上万个元素）跟着重算样式。
+    const LIBRARIES_FLAGS = ['editing-note', 'editing-card-note', 'card-editor-immersive', 'has-note-tabs', 'note-eye-mode'];
+    let shellViewObserver = null;
+    function syncShellViewState() {
+      const shell = config.$('.shell');
+      if (!shell) return;
+      const views = Array.from(shell.children || []).filter(node => node.classList?.contains('view'));
+      const view = views.filter(node => !node.classList.contains('hidden')).map(node => node.id.replace(/View$/, '')).join(' ');
+      if (shell.dataset.view !== view) shell.dataset.view = view;
+      const libraries = views.find(node => node.id === 'librariesView');
+      const flags = libraries && !libraries.classList.contains('hidden') ? LIBRARIES_FLAGS.filter(flag => libraries.classList.contains(flag)).join(' ') : '';
+      if (shell.dataset.libraries !== flags) shell.dataset.libraries = flags;
+      // 只看各页面自己的 class，不看页面里面：编辑区里的改动不进这个回调。插件后加的页面在下次同步时补上。
+      if (shellViewObserver) for (const node of views) shellViewObserver.observe(node, { attributes: true, attributeFilter: ['class'] });
+    }
+    function bindShellViewState() {
+      const shell = config.$('.shell');
+      if (!shell || shellViewObserver || !env.MutationObserver) { syncShellViewState(); return; }
+      shellViewObserver = new env.MutationObserver(syncShellViewState);
+      shellViewObserver.observe(shell, { childList: true });
+      syncShellViewState();
+    }
+
     function bindNavigationEvents() {
+      bindShellViewState();
       actions.bindPlugins?.();
       actions.bindEdition?.();
       actions.bindProductNavigation();
@@ -748,6 +775,22 @@
         if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
         actions.showView(view);
         if (view === 'memos') actions.renderMemos();
+      });
+      // 桌面伙伴：自己隐藏时关掉设置；点小久或它的右键菜单时打开对应页面。
+      if (!config.isNoteWindow) config.desktop?.onPetEvent?.(async event => {
+        if (event?.type === 'hidden') {
+          if (state.persistence.data.settings.petEnabled === false) return;
+          state.persistence.data.settings.petEnabled = false;
+          const toggle = config.$('#petEnabled'); if (toggle) toggle.checked = false;
+          await env.application.persistence.save();
+          return;
+        }
+        if (event?.type !== 'open' || !['review', 'growth', 'memos', 'cards'].includes(event.target)) return;
+        if (!state.persistence.applicationDataReady) { await state.persistence.backgroundLoadPending; if (!state.persistence.applicationDataReady) return; }
+        if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+        if (event.target === 'review') { await env.application.operations.review.startReview(false, actions.homeLearningPlan?.().ids || null); return; }
+        actions.showView(event.target);
+        if (event.target === 'memos') actions.renderMemos();
       });
       config.desktop?.onRequestClose?.(async quitting => {
         if (closePending) return;

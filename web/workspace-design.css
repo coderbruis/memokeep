@@ -123,20 +123,20 @@ html #reviewDialog { border-radius: 12px; }
 /* Page location uses the existing title row; editors keep that row for tabs. */
 .workspace-titlebar { display: none; }
 .workspace-title-page { display: none; }
-.shell:has(> #homeView:not(.hidden)) [data-workspace-page="home"],
-.shell:has(> #librariesView:not(.hidden)) [data-workspace-page="libraries"],
-.shell:has(> #cardsView:not(.hidden)) [data-workspace-page="cards"],
-.shell:has(> #memosView:not(.hidden)) [data-workspace-page="memos"],
-.shell:has(> #favoritesView:not(.hidden)) [data-workspace-page="favorites"],
-.shell:has(> #plansView:not(.hidden)) [data-workspace-page="plans"],
-.shell:has(> #learningView:not(.hidden)) [data-workspace-page="learning"],
-.shell:has(> #growthView:not(.hidden)) [data-workspace-page="growth"],
-.shell:has(> #statisticsView:not(.hidden)) [data-workspace-page="statistics"],
-.shell:has(> #pluginsView:not(.hidden)) [data-workspace-page="plugins"],
-.shell:has(> #freeReviewView:not(.hidden)) [data-workspace-page="freeReview"],
-.shell:has(> #settingsView:not(.hidden)) [data-workspace-page="settings"],
-.shell:has(> #trashView:not(.hidden)) [data-workspace-page="trash"],
-.shell:has(> #filePreviewView:not(.hidden)) [data-workspace-page="filePreview"] { display: flex; }
+.shell[data-view~="home"] [data-workspace-page="home"],
+.shell[data-view~="libraries"] [data-workspace-page="libraries"],
+.shell[data-view~="cards"] [data-workspace-page="cards"],
+.shell[data-view~="memos"] [data-workspace-page="memos"],
+.shell[data-view~="favorites"] [data-workspace-page="favorites"],
+.shell[data-view~="plans"] [data-workspace-page="plans"],
+.shell[data-view~="learning"] [data-workspace-page="learning"],
+.shell[data-view~="growth"] [data-workspace-page="growth"],
+.shell[data-view~="statistics"] [data-workspace-page="statistics"],
+.shell[data-view~="plugins"] [data-workspace-page="plugins"],
+.shell[data-view~="freeReview"] [data-workspace-page="freeReview"],
+.shell[data-view~="settings"] [data-workspace-page="settings"],
+.shell[data-view~="trash"] [data-workspace-page="trash"],
+.shell[data-view~="filePreview"] [data-workspace-page="filePreview"] { display: flex; }
 .workspace-pinned-action > svg { flex: 0 0 18px; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .sidebar-collapsed .workspace-pinned-action { justify-content: center; padding-inline: 0; }
 .sidebar-collapsed .workspace-pinned-action > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -226,10 +226,10 @@ html #cardsView .card-management-table .card-row-tags button { background: var(-
 html #cardsView .card-management-table .card-row-tags button:hover { background: var(--selected); color: var(--blue); }
 
 @media (min-width: 901px) {
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
 }
 @media (min-width: 681px) {
-  html[data-theme]:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > .window-toolbar { background: var(--workspace-nav); }
+  html[data-theme]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar { background: var(--workspace-nav); }
   html .shell > .window-toolbar::before { content: none; }
   html .shell > .window-toolbar .sidebar-collapse-button { z-index: 1; width: var(--workspace-icon-button-size); height: var(--workspace-icon-button-size); margin: 0; border-radius: 6px; }
   html .shell > .window-toolbar .sidebar-collapse-button svg { width: var(--workspace-control-icon-size); height: var(--workspace-control-icon-size); stroke-width: 1.7; }
@@ -260,12 +260,12 @@ html #cardsView .card-management-table .card-row-tags button:hover { background:
   .workspace-titlebar::after { right: calc(-1 * var(--note-tab-corner)); background: radial-gradient(circle at 100% 0, transparent calc(var(--note-tab-corner) - 1.25px), var(--line) calc(var(--note-tab-corner) - .75px), var(--line) calc(var(--note-tab-corner) - .25px), var(--note-tab-surface) calc(var(--note-tab-corner) + .25px)); }
   .workspace-titlebar .workspace-title-page { align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .workspace-titlebar .workspace-title-page > svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) .workspace-titlebar { margin-left: max(calc(var(--window-controls-width) + var(--note-tab-corner)), var(--workspace-sidebar-width)); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) .workspace-titlebar::before { content: none; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar { margin-left: max(calc(var(--window-controls-width) + var(--note-tab-corner)), var(--workspace-sidebar-width)); }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar::before { content: none; }
   /* 设置页最左边是浅底的分类栏，页面标签跟它同色才连得上。 */
-  .shell:has(> #settingsView:not(.hidden)) .workspace-titlebar { --note-tab-surface: var(--workspace-surface); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
-  .shell:has(> #librariesView.has-note-tabs:not(.hidden)) .workspace-titlebar { display: none; }
+  .shell[data-view~="settings"] .workspace-titlebar { --note-tab-surface: var(--workspace-surface); }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
+  .shell[data-libraries~="has-note-tabs"] .workspace-titlebar { display: none; }
   html .shell.sidebar-collapsed .sidebar-topbar .brand { width: 36px; height: 36px; flex-basis: 36px; padding: 0; margin: 0 auto 12px; }
   html .shell.sidebar-collapsed .brand-compact.workspace-brand-mark { display: grid; width: 36px; height: 36px; margin: 0; border-radius: 6px; box-shadow: none; }
   html .shell.sidebar-collapsed .brand-compact svg { width: 18px; height: 18px; }

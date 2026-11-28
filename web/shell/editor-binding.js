@@ -180,6 +180,9 @@
       session.outlinePanel.onpointerleave = features.scheduleOutlineClose;
       session.outlineHoverTarget.onblur = features.scheduleOutlineClose;
       session.noteScrollViewport?.addEventListener('scroll', features.scheduleOutlineHoverTargetPosition, { passive: true });
+      session.outlineScrollFrame = null;
+      session.outlineJumpIndex = null;
+      session.noteScrollViewport?.addEventListener('scroll', features.scheduleOutlineFromScroll, { passive: true });
       env.window.addEventListener('resize', features.scheduleOutlineHoverTargetPosition);
       session.outlinePositionResizeObserver = new env.ResizeObserver(features.scheduleOutlineHoverTargetPosition);
       session.outlinePositionResizeObserver.observe(session.richWorkspace);
@@ -196,8 +199,7 @@
         const index = blot ? session.richEditor.getIndex(blot) : 0;
         session.richEditor.setSelection(index, 0, 'silent');
         session.richEditor.root.focus({ preventScroll: true });
-        heading.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        features.updateActiveOutlineItem();
+        features.jumpToOutlineHeading(Number(button.dataset.outlineIndex));
       };
       session.alignmentLabels = {
         '': '左对齐',
@@ -310,6 +312,9 @@
         session.toolbarResizeObserver?.disconnect();
         session.toolbarResizeObserver = null;
         session.noteScrollViewport?.removeEventListener('scroll', features.scheduleOutlineHoverTargetPosition);
+        session.noteScrollViewport?.removeEventListener('scroll', features.scheduleOutlineFromScroll);
+        if (session.outlineScrollFrame != null) env.window.cancelAnimationFrame(session.outlineScrollFrame);
+        env.clearTimeout(session.outlineJumpTimer);
         env.window.removeEventListener('resize', features.scheduleOutlineHoverTargetPosition);
         env.window.removeEventListener('resize', features.renderCodeCopyButtons);
         session.latestSnapshot = null;

@@ -127,3 +127,5 @@
 .card-image-lightbox::backdrop { background: #0009; }
 .card-image-lightbox img { display: block; max-width: 100%; max-height: 82dvh; object-fit: contain; margin: 12px auto 0; }
 .card-image-lightbox button { float: right; }
+.review-source-content img[role=button], .card-detail-source-content img[role=button] { cursor: zoom-in; }
+.review-source-content img[role=button]:focus-visible, .card-detail-source-content img[role=button]:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }

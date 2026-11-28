@@ -16,6 +16,17 @@
       return { text: days === 1 ? '明天' : `${days} 天后`, sub: shortDate(due), late: false };
     }
     const icon = name => `<svg aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
+    // 复习记录列（design/prototype/review-count-20261126.html，B 版）：次数 + 最近 8 次评分色块 + 忘过几次；悬停 / 聚焦看每次明细。
+    const historyIndex = root.MemoKeepReviewHistory?.createIndex();
+    const historyOf = card => historyIndex ? historyIndex.of(state.read().reviewRecords || [], card.id) : { count: 0, lapses: 0, entries: [] };
+    function renderHistoryCell(card) {
+      const history = historyOf(card), label = root.MemoKeepReviewHistory?.RATING_LABEL || {};
+      if (!history.count) return '<td class="card-history-cell"><span class="card-history-none">未复习</span></td>';
+      const recent = history.entries.slice(-8), shown = history.entries.slice(-6).reverse();
+      const summaryText = `共复习 ${history.count} 次${history.lapses ? `，忘记 ${history.lapses} 次` : ''}`;
+      const tip = `<span class="card-history-tip" role="tooltip"><b>${summaryText}</b>${shown.map(entry => `<span><span>${shortDate(entry.reviewedAt)}</span><em class="${entry.rating}">${label[entry.rating]}</em></span>`).join('')}${history.count > shown.length ? `<small>… 更早 ${history.count - shown.length} 次</small>` : ''}</span>`;
+      return `<td class="card-history-cell"><span class="card-history" tabindex="0" aria-label="${summaryText}"><strong>${history.count}<small> 次</small></strong><span class="card-history-trail" aria-hidden="true">${history.count > recent.length ? '<i class="more">…</i>' : ''}${recent.map(entry => `<i class="${entry.rating}"></i>`).join('')}</span>${history.lapses ? `<span class="card-history-lapse" aria-hidden="true">忘 ${history.lapses}</span>` : ''}${tip}</span></td>`;
+    }
     function renderCardTableRow(card) {
       const stage = cardStage(card);
       const isSelected = runtime.selectedCardIds.has(card.id);
@@ -35,6 +46,7 @@
             ${source || tags.length ? `<div class="card-row-meta">${source ? `<span class="card-row-source">${icon('file-text')}${escapeHtml(source)}</span>` : ''}${tags.map(tag => `<button type="button" class="card-row-tag" data-card-tag="${escapeHtml(tag)}" title="只看标签「${escapeHtml(tag)}」">#${escapeHtml(tag)}</button>`).join('')}${weakPoints ? `<button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button>` : ''}</div>` : weakPoints ? `<div class="card-row-meta"><button type="button" class="card-row-weak" data-card-points="${escapeHtml(card.id)}" title="查看每条要点的记录">常漏 ${weakPoints} 条</button></div>` : ''}
           </td>
           <td class="card-status-cell"><span class="card-stage-badge ${stage}">${STAGE_LABEL[stage] || cardStageMeta[stage].label}</span></td>
+          ${renderHistoryCell(card)}
           <td class="card-due-cell${due.late ? ' attention' : ''}"><span>${escapeHtml(due.text)}</span>${due.sub ? `<small>${escapeHtml(due.sub)}</small>` : ''}</td>
           <td class="card-row-actions">
             ${stage === 'paused' ? '' : `<button type="button" class="card-row-review" data-review-card="${escapeHtml(card.id)}" aria-label="复习这一张：${question}" title="复习这一张">${icon('play')}</button>`}
@@ -82,7 +94,7 @@
       }).join('');
 
       const matchingCards = selectCardList({ cards: scopedCards, query, stage: runtime.activeCardFilter,
-        libraryId: runtime.activeCardLibraryFilter, kind: runtime.activeCardKind, extra, sort: $('#cardSort').value, stageOf: cardStage,
+        libraryId: runtime.activeCardLibraryFilter, kind: runtime.activeCardKind, extra, sort: $('#cardSort').value, stageOf: cardStage, historyOf,
         sourceLabel: query && helpers.createSourceLabelLookup ? helpers.createSourceLabelLookup() : sourceLabel, matchesTags: matchesCardTags });
       const pageCards = paginateCards(matchingCards, query);
       const visibleCardIds = pageCards.map(card => card.id);
@@ -111,12 +123,12 @@
       const emptyTitle = hasFilters ? '未找到卡片' : '暂无卡片';
       const emptyAction = hasFilters ? 'reset' : 'card';
       const emptyLabel = hasFilters ? '清除筛选' : '新建卡片';
-      const emptyState = `<tr class="card-table-empty"><td colspan="5"><div class="card-empty-state"><svg aria-hidden="true"><use href="#icon-${hasFilters ? 'search' : 'layers'}"></use></svg><h2>${emptyTitle}</h2><button type="button" data-card-empty-action="${emptyAction}">${emptyLabel}</button>${hasFilters ? '' : '<button type="button" class="card-import-action" data-card-empty-action="import">导入卡片</button>'}</div></td></tr>`;
+      const emptyState = `<tr class="card-table-empty"><td colspan="6"><div class="card-empty-state"><svg aria-hidden="true"><use href="#icon-${hasFilters ? 'search' : 'layers'}"></use></svg><h2>${emptyTitle}</h2><button type="button" data-card-empty-action="${emptyAction}">${emptyLabel}</button>${hasFilters ? '' : '<button type="button" class="card-import-action" data-card-empty-action="import">导入卡片</button>'}</div></td></tr>`;
       $('#allCards').classList.toggle('is-selecting', runtime.selectedCardIds.size > 0);
       $('#allCards').innerHTML = `
         <div class="card-table-scroll">
           <table class="card-management-table" aria-label="记忆卡片列表">
-            <thead ${!scopedCards.length ? 'hidden' : ''}><tr><th scope="col" class="card-select-cell"><input id="selectAllCards" type="checkbox" aria-label="选择当前显示的全部卡片" ${matchingCards.length ? '' : 'disabled'}></th><th scope="col">卡片</th><th scope="col">状态</th><th scope="col">下次复习</th><th scope="col" aria-label="操作"></th></tr></thead>
+            <thead ${!scopedCards.length ? 'hidden' : ''}><tr><th scope="col" class="card-select-cell"><input id="selectAllCards" type="checkbox" aria-label="选择当前显示的全部卡片" ${matchingCards.length ? '' : 'disabled'}></th><th scope="col">卡片</th><th scope="col">状态</th><th scope="col" class="card-history-head">复习记录</th><th scope="col">下次复习</th><th scope="col" aria-label="操作"></th></tr></thead>
             <tbody>${tableBody || emptyState}</tbody>
           </table>
         </div>`;

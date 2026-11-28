@@ -177,3 +177,9 @@ html #homeView #homePlanEstimate { font-size: 12.5px; }
 html #homeView .today-plan.upcoming .today-plan-meta { color: var(--blue); font-weight: 600; }
 html #homeView .today-plan-note { margin: 0; padding: 0 16px 13px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 html #homeView .today-sw.point { background: var(--gist-line, #e4d9b8); }
+
+/* 睡前回顾入口（domain/review-rhythm.js）与版本扩展区 */
+html #homeView .today-bedtime { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; margin-right: 6px; }
+html #homeView .today-bedtime[hidden] { display: none; }
+html #homeView .today-bedtime svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html #homeView .today-edition[hidden] { display: none; }

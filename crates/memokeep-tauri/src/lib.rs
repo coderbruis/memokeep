@@ -11,6 +11,8 @@ use thiserror::Error;
 #[cfg(target_os = "macos")]
 mod background;
 #[cfg(target_os = "macos")]
+mod clipboard;
+#[cfg(target_os = "macos")]
 mod files;
 #[cfg(target_os = "macos")]
 mod float;
@@ -18,6 +20,8 @@ mod float;
 mod link_preview;
 #[cfg(target_os = "macos")]
 mod notify;
+#[cfg(target_os = "macos")]
+mod pet;
 #[cfg(target_os = "macos")]
 mod speech;
 #[cfg(target_os = "macos")]
@@ -104,6 +108,8 @@ pub struct DesktopBackupExtensions(pub Vec<Arc<dyn backup::BackupExtension>>);
 
 /// The pinned focus timer window. It may read the workspace and drive the timer only.
 pub(crate) const POMODORO_FLOAT: &str = "pomodoro-float";
+/// The desktop companion window (小久). Like the timer, it may read the workspace and drive the timer only.
+pub(crate) const PET: &str = "pet";
 
 struct Database {
     path: Arc<PathBuf>,
@@ -121,9 +127,9 @@ impl Database {
         Ok(())
     }
 
-    /// Read and timer commands also accept the pinned focus timer window.
+    /// Read and timer commands also accept the pinned focus timer and the desktop companion.
     fn access_timer(&self, label: &str) -> Result<(), CommandError> {
-        if label == POMODORO_FLOAT && self.scopes.contains(&"desktop") {
+        if (label == POMODORO_FLOAT || label == PET) && self.scopes.contains(&"desktop") {
             return Ok(());
         }
         self.access(label, "desktop")
@@ -309,7 +315,7 @@ async fn read_fields<R: Runtime>(
     database: State<'_, Database>,
     fields: Vec<String>,
 ) -> Result<Snapshot, CommandError> {
-    database.access(window.label(), "desktop")?;
+    database.access_timer(window.label())?;
     // The blocking worker owns the path reference until SQLite closes.
     let path = Arc::clone(&database.path);
     Ok(tauri::async_runtime::spawn_blocking(move || {
@@ -801,6 +807,8 @@ fn build_plugin<R: Runtime>(
             publishing_status,
             choose_publish_directory,
             #[cfg(target_os = "macos")]
+            clipboard::read_clipboard_text,
+            #[cfg(target_os = "macos")]
             link_preview::read_link_preview,
             #[cfg(target_os = "macos")]
             link_preview::read_link_preview_image,
@@ -814,6 +822,16 @@ fn build_plugin<R: Runtime>(
             float::pomodoro_float_move,
             #[cfg(target_os = "macos")]
             float::pomodoro_float_pointer,
+            #[cfg(target_os = "macos")]
+            pet::pet_visible,
+            #[cfg(target_os = "macos")]
+            pet::pet_position,
+            #[cfg(target_os = "macos")]
+            pet::pet_move,
+            #[cfg(target_os = "macos")]
+            pet::pet_menu,
+            #[cfg(target_os = "macos")]
+            pet::pet_open,
             #[cfg(target_os = "macos")]
             background::desktop_notify,
             #[cfg(target_os = "macos")]
@@ -844,6 +862,20 @@ fn build_plugin<R: Runtime>(
         .on_event(|_app, _event| {
             #[cfg(target_os = "macos")]
             files::on_event(_app, _event);
+            // Clicking the Dock icon must bring back a minimized or hidden main window.
+            // tao answers applicationShouldHandleReopen with `has_visible_windows`, so AppKit
+            // does nothing when every window is minimized, and a visible floating timer
+            // also counts as a visible window — restore the main window ourselves.
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+                if let Some(main) = _app.get_webview_window("main") {
+                    if main.is_minimized().unwrap_or(false) || !main.is_visible().unwrap_or(true) {
+                        let _ = main.unminimize();
+                        let _ = main.show();
+                        let _ = main.set_focus();
+                    }
+                }
+            }
             // A timer pinned in an earlier session reappears once the event loop runs;
             // creating a window during plugin setup would block startup.
             #[cfg(target_os = "macos")]

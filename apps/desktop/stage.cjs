@@ -31,6 +31,11 @@ async function stageDesktopBridge(destination, { smokeTest = false } = {}) {
   const floatHtml = fs.readFileSync(floatIndex, 'utf8');
   if (!floatHtml.includes('</head>')) throw new Error('无法加载番茄钟悬浮窗桥接');
   fs.writeFileSync(floatIndex, floatHtml.replace('</head>', '<script src="tauri-desktop.js"></script>\n</head>'));
+  // So does the desktop companion (小久).
+  const petIndex = path.join(web, 'pet.html');
+  const petHtml = fs.readFileSync(petIndex, 'utf8');
+  if (!petHtml.includes('</head>')) throw new Error('无法加载桌面伙伴桥接');
+  fs.writeFileSync(petIndex, petHtml.replace('</head>', '<script src="tauri-desktop.js"></script>\n</head>'));
 }
 
 if (require.main === module) {

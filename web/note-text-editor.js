@@ -130,7 +130,7 @@ function bindPlainTextNoteEditor(doc) {
     event.preventDefault();
     const start = editor.selectionStart, end = editor.selectionEnd;
     try {
-      const text = await navigator.clipboard.readText();
+      const text = String(await readNoteClipboardText());
       if (current() && !editor.readOnly && document.activeElement === editor && editor.selectionStart === start && editor.selectionEnd === end) document.execCommand('insertText', false, text);
     } catch { applicationShell.actions.showToast('无法读取剪贴板，请重新复制后再试', true); }
   });

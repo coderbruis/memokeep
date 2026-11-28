@@ -158,6 +158,93 @@ function cardNotebookOptions() {
   }).join('') + '</optgroup>';
 }
 
+// 就地改名：卡片目录，以及「按主题」里的主题（design: 主题卡片标题旁的铅笔、主题详情 / 目录页标题旁的铅笔）。
+// 主题来自卡片目录时直接改目录名；来自知识库或「未分类」时只改看板上的显示名（settings.cardTopicNames），
+// 不动知识库本身，免得笔记那边的名字跟着变。
+function cardTopicRenameTarget(topicId) {
+  const data = applicationShell.state.persistence.data;
+  const topic = window.MemoKeepCardTopics && MemoKeepCardTopics.build(data, { now: applicationShell.config.now() }).topicById(topicId);
+  if (!topic) return null;
+  const folderId = /^folder:(.+)$/.exec(topicId)?.[1];
+  const folder = folderId && data.cardFolders.find(item => item.id === folderId);
+  if (folder) return { type: 'folder', folder, name: folder.name };
+  return { type: 'topic', id: topicId, name: topic.name };
+}
+function cardTitleRenameTarget() {
+  const scope = application.cards.runtime.cardScope;
+  if (scope.type === 'folder') {
+    const folder = applicationShell.state.persistence.data.cardFolders.find(item => item.id === scope.id);
+    return folder ? { type: 'folder', folder, name: folder.name } : null;
+  }
+  if (scope.type === 'topic' && !scope.point) return cardTopicRenameTarget(scope.id);
+  return null;
+}
+function syncCardTitleRename() {
+  const title = applicationShell.config.$('#cardWorkspaceTitle');
+  if (title.isContentEditable) return;
+  const target = cardTitleRenameTarget();
+  const button = applicationShell.config.$('#cardTitleRenameBtn');
+  if (button) { button.hidden = !target; if (target) button.title = button.ariaLabel = target.type === 'topic' ? '修改主题名称' : '修改目录名称'; }
+}
+async function commitCardRename(target, value) {
+  const data = applicationShell.state.persistence.data;
+  const name = value.replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!name || name === target.name) return false;
+  if (target.type === 'topic') {
+    data.settings = data.settings || {};
+    const names = { ...(data.settings.cardTopicNames || {}) };
+    names[target.id] = name;
+    data.settings.cardTopicNames = names;
+  } else {
+    const parentId = target.folder.parentId || null;
+    if (data.cardFolders.some(other => other.id !== target.folder.id && other.name === name && (other.parentId || null) === parentId)) { applicationShell.actions.showToast('同一目录下名称已存在', true); return false; }
+    Object.assign(target.folder, { name, updatedAt: new Date().toISOString() });
+  }
+  await application.persistence.save();
+  return true;
+}
+// element 变成可编辑，回车 / 失焦保存，Esc 取消；保存后整页重绘。
+function startInlineCardRename(element, target, onStart = () => {}) {
+  if (!element || !target || element.isContentEditable) return;
+  element.textContent = target.name;
+  element.contentEditable = 'plaintext-only';
+  if (element.contentEditable !== 'plaintext-only') element.contentEditable = 'true';
+  element.classList.add('is-renaming');
+  element.removeAttribute('title');
+  onStart();
+  element.focus();
+  const range = document.createRange(); range.selectNodeContents(element);
+  const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+  let done = false;
+  const swallow = event => event.stopPropagation();
+  const finish = async save => {
+    if (done) return; done = true;
+    element.removeEventListener('keydown', onKey); element.removeEventListener('blur', onBlur); element.removeEventListener('click', swallow);
+    const value = element.textContent;
+    element.removeAttribute('contenteditable'); element.classList.remove('is-renaming');
+    if (document.activeElement === element) element.blur();
+    try { if (save) await commitCardRename(target, value); }
+    catch (error) { applicationShell.actions.showToast(error?.message || '改名失败', true); }
+    renderCardWorkspace(true);
+    application.views.cards.render();
+  };
+  const onKey = event => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  };
+  const onBlur = () => finish(true);
+  element.addEventListener('keydown', onKey); element.addEventListener('blur', onBlur); element.addEventListener('click', swallow);
+}
+function startCardTitleRename() {
+  const title = applicationShell.config.$('#cardWorkspaceTitle');
+  startInlineCardRename(title, cardTitleRenameTarget(), () => { const button = applicationShell.config.$('#cardTitleRenameBtn'); if (button) button.hidden = true; });
+}
+function startCardTopicRename(topicId, element) {
+  startInlineCardRename(element, cardTopicRenameTarget(topicId));
+}
+
 function renderCardWorkspace(sidebarOnly = false) {
   updateSidebarDirectoryToggle();
   const notebooks = activeCardNotebooks();
@@ -396,6 +483,8 @@ function openSidebarContextMenu(event, showMenu) {
 
 function bindCardWorkspace() {
   bindSidebarQuickTools();
+  const renameButton = applicationShell.config.$('#cardTitleRenameBtn');
+  if (renameButton) renameButton.addEventListener('click', () => startCardTitleRename());
   // 侧栏「记忆卡片」右侧悬停出现的「+」：新建卡片目录（design/prototype/sidebar-trailing-icons-20261111.md 方案 B）。
   const newFolder = applicationShell.config.$('#newCardFolderBtn');
   if (newFolder) newFolder.onclick = async () => { if (await application.editor.session.leaveActiveNoteEditor()) openCardOrganization('folder', '', null); };

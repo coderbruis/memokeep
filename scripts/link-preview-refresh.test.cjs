@@ -16,7 +16,7 @@ class Delta {
   length() { return this.ops.reduce((sum, op) => sum + (typeof op.insert === 'string' ? op.insert.length : op.insert ? 1 : 0), 0); }
 }
 
-function fixture(reader) {
+function fixture(reader, items = []) {
   const window = domino.createWindow('<!doctype html><html><body><div id="editor"></div></body></html>');
   window.Element.prototype.append ||= function (...nodes) { nodes.forEach(node => this.appendChild(node)); };
   if (!Object.getOwnPropertyDescriptor(window.Element.prototype, 'dataset')) {
@@ -25,7 +25,8 @@ function fixture(reader) {
       return new Proxy({}, { get: (_, key) => element.getAttribute('data-' + key.replace(/[A-Z]/g, value => '-' + value.toLowerCase())) });
     } });
   }
-  window.Element.prototype.showPopover = function () {};
+  let shown = 0;
+  window.Element.prototype.showPopover = function () { shown++; };
   window.Element.prototype.hidePopover = function () {};
   window.Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 400 });
   const root = window.document.querySelector('#editor');
@@ -48,9 +49,9 @@ function fixture(reader) {
   vm.runInContext(code, context);
   context.bindNoteLinkPaste(quill);
   const event = new window.Event('paste', { bubbles: true, cancelable: true });
-  event.clipboardData = { items: [], getData: type => type === 'text/plain' ? 'https://example.com/' : '' };
+  event.clipboardData = { items, getData: type => type === 'text/plain' ? 'https://example.com/' : '' };
   root.dispatchEvent(event);
-  return { window, menu: window.document.querySelector('.note-link-menu'), updates };
+  return { window, menu: window.document.querySelector('.note-link-menu'), updates, get shown() { return shown; } };
 }
 
 test('link menu requests a fresh read only for its explicit refresh action and reports failure', async () => {
@@ -90,4 +91,17 @@ test('refresh also reads metadata while keeping the plain link display selected'
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 1);
   assert.equal(updates.at(-1).find(op => op.insert?.noteLinkCard).insert.noteLinkCard.title, 'Fresh title');
+});
+
+// The desktop app (WebKit) puts a URL shortcut file next to a URL copied from a browser; that is still a
+// link paste. Only pasted image files are left to the image handler.
+test('a URL copied with a shortcut file item still offers link, title and card', () => {
+  const h = fixture(async () => ({}), [{ kind: 'string', type: 'text/plain' }, { kind: 'file', type: '' }, { kind: 'file', type: 'application/octet-stream' }]);
+  assert.equal(h.updates.length, 1);
+  assert.equal(h.shown > 0, true);
+});
+
+test('a pasted image file is left to the image paste handler', () => {
+  const h = fixture(async () => ({}), [{ kind: 'string', type: 'text/plain' }, { kind: 'file', type: 'image/png' }]);
+  assert.deepEqual([h.updates.length, h.shown], [0, 0]);
 });

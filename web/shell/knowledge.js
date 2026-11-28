@@ -191,7 +191,9 @@
         actions.bindInlineMarkdownEditor(document);
         return;
       }
-      const docs = state.persistence.data.documents.filter(doc => doc.knowledgeBaseId === library.id);
+      // 目录页列出这个目录和所有子目录里的笔记；只放子目录、自己没有笔记的上级目录也能看到内容。
+      const subtree = env.MemoKeepDirectoryTree.subtreeIds(state.persistence.data.knowledgeBases, library.id);
+      const docs = state.persistence.data.documents.filter(doc => subtree.has(doc.knowledgeBaseId));
       const items = state.persistence.data.items.filter(item => item.knowledgeBaseId === library.id);
       const isStructured = library.type === 'vocabulary' || library.type === 'sentences';
       const structuredItems = isStructured && items.length

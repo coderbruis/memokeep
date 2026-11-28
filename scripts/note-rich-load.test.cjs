@@ -212,3 +212,95 @@ test('editor rebuild waits for assets, cancels stale sessions, and creates Quill
     else { await assert.rejects(initializing, /fixture constructor reached/); assert.equal(options[0].readOnly, true); }
   }
 });
+
+test('read-only source previews hydrate local images so the section after the image is visible', async () => {
+  const calls = [], h = fixture(async id => { calls.push(id); return { dataUrl: png }; });
+  const enlarged = []; h.env.ReviewPresentation = { enlarge: image => enlarged.push(image.getAttribute('src')) };
+  const content = h.context.MemoKeepShell.createContent({ state: h.state, config: h.config, actions: h.actions, env: h.env });
+  const container = h.window.document.createElement('article');
+  container.innerHTML = content.sanitizeRichNoteContent(note(imageId) + `<p><img src="memokeep-image://${imageId.replace(/1$/, '2')}"></p>`);
+  assert.match(container.querySelector('img').getAttribute('src'), /^memokeep-image:\/\//);
+  content.hydrateNoteImages(container);
+  await tick();
+  assert.deepEqual(calls, [imageId, imageId.replace(/1$/, '2')]);
+  for (const image of container.querySelectorAll('img')) assert.equal(image.getAttribute('src'), png);
+  const first = container.querySelector('img');
+  assert.equal(first.getAttribute('role'), 'button', 'loaded preview images can be opened');
+  first.onclick(); first.onkeydown({ key: 'Enter', preventDefault() {} });
+  assert.deepEqual(enlarged, [png, png]);
+  assert.match(container.textContent, /图片之后/);
+
+  const missing = fixture(async () => null);
+  const offline = missing.context.MemoKeepShell.createContent({ state: missing.state, config: missing.config, actions: missing.actions, env: missing.env });
+  const host = missing.window.document.createElement('article');
+  host.innerHTML = offline.sanitizeRichNoteContent(note(imageId));
+  offline.hydrateNoteImages(host); await tick();
+  assert.equal(host.querySelector('img').getAttribute('src'), null, 'an unreadable image does not keep an unloadable protocol URL');
+  assert.equal(host.querySelector('img').getAttribute('alt'), '图片不可用');
+  assert.equal(host.querySelector('img').getAttribute('role'), null, 'a missing image is not offered for enlarging');
+});
+
+test('loading a note does not read the browser selection; reads resume once the editor is ready', async () => {
+  const h = fixture(async () => null);
+  let selectionReads = 0;
+  const original = h.window.document.getSelection;
+  h.window.document.getSelection = () => { selectionReads++; return original(); };
+  // Each browser selection read forces a layout of the whole page; while the editor is loading
+  // (inert, unfocused) the selection cannot be inside it, so Quill gets "no selection" directly.
+  h.features.guardSelectionReads(h.quill, () => h.session.richEditorLoading);
+  await h.load('<h2>标题</h2><p>第一段</p><blockquote>引用</blockquote><p>第二段</p>');
+  h.session.richEditorLoading = true; h.quill.update('user'); h.session.richEditorLoading = false;
+  assert.equal(selectionReads, 0);
+  assert.match(h.quill.root.textContent, /第二段/);
+  h.quill.selection.getRange();
+  assert.ok(selectionReads > 0, 'normal editing still reads the real selection');
+});
+
+// Recorded in the desktop app (WebKit): committing a Chinese IME word in an empty quote line deletes the
+// composed pinyin, drops the now-empty <blockquote>, and inserts the word under the editor root with the
+// old line's background inlined. Quill then records a new plain paragraph plus the old line without its
+// format. The guard restores the word into the original line in the same undo step.
+const plainOps = ops => JSON.parse(JSON.stringify(ops));
+function imeFixture(start) {
+  const h = fixture(async () => null);
+  const Delta = h.window.Quill.import('delta');
+  h.context.queueMicrotask = queueMicrotask;
+  h.window.queueMicrotask = queueMicrotask;
+  h.window.document.createRange = () => ({ setStart() {}, setEnd() {} });
+  const host = h.window.document.createElement('div');
+  h.window.document.body.appendChild(host);
+  const Quill = h.window.Quill;
+  const quill = new Quill(host, { registry: h.context.createNoteImageRegistry(Quill, ['header', 'bold', 'blockquote', 'background', 'image']), modules: { toolbar: false }, theme: null });
+  h.session.richEditor = quill;
+  quill.setContents(start(Delta), 'silent');
+  h.features.guardEmptyLineComposition(quill);
+  const fire = (type, data) => { const event = h.window.document.createEvent('Event'); event.initEvent(type, true, true); event.data = data; quill.root.dispatchEvent(event); };
+  // Quill writes the composed result in a microtask after compositionend; the guard checks after that.
+  const compose = async (index, word, recorded) => {
+    quill.selection.getRange = () => [{ index, length: 0 }];
+    fire('compositionstart', '');
+    fire('compositionend', word);
+    quill.updateContents(recorded(new Delta()), 'user');
+    // Repaired within the same task (microtasks only): no frame can paint the broken intermediate state.
+    await new Promise(resolve => queueMicrotask(() => queueMicrotask(() => queueMicrotask(resolve))));
+  };
+  return { ...h, quill, Delta, compose };
+}
+
+test('an IME word committed into an empty quote line stays in the quote (WebKit block removal)', async () => {
+  const h = imeFixture(Delta => new Delta().insert('标题').insert('\n', { header: 3 }).insert('[!要点]').insert('\n', { blockquote: true }).insert('\n', { blockquote: true }).insert('后文\n'));
+  await h.compose(9, '才是', delta => delta.retain(9).insert('才是', { background: '#f3f5fd' }).insert('\n').retain(1, { blockquote: null }));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(new h.Delta().insert('标题').insert('\n', { header: 3 }).insert('[!要点]').insert('\n', { blockquote: true })
+    .insert('才是').insert('\n', { blockquote: true }).insert('后文\n').ops));
+});
+
+test('the IME guard leaves ordinary commits and non-empty lines untouched', async () => {
+  const h = imeFixture(Delta => new Delta().insert('引用').insert('\n', { blockquote: true }).insert('\n', { blockquote: true }).insert('后文\n'));
+  // A normal commit (Chrome, or WebKit without the block removal): the word is already in the line.
+  await h.compose(3, '才是', delta => delta.retain(3).insert('才是'));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(new h.Delta().insert('引用').insert('\n', { blockquote: true }).insert('才是').insert('\n', { blockquote: true }).insert('后文\n').ops));
+  // Composing at the end of a non-empty line is never rewritten, even if the result looks similar.
+  const before = h.quill.getContents();
+  await h.compose(2, '好', delta => delta.retain(2).insert('好').insert('\n'));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(before.compose(new h.Delta().retain(2).insert('好').insert('\n')).ops));
+});

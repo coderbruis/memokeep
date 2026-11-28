@@ -15,6 +15,8 @@
       if (template) template.innerHTML = session.richEditor.root.outerHTML;
       const content = template?.content.firstElementChild || session.richEditor.root.cloneNode(true);
       content.querySelectorAll('.ql-cursor').forEach(cursor => cursor.remove());
+      // 要点块和连续引用的显示标记（note-gist.js）只在编辑区里用，不存进笔记。
+      content.querySelectorAll('[data-gist], [data-gist-hide], [data-gist-gap], [data-quote]').forEach(node => { node.removeAttribute('data-gist'); node.removeAttribute('data-gist-hide'); node.removeAttribute('data-gist-gap'); node.removeAttribute('data-quote'); });
       env.serializeNoteLinkCards(content);
       content.querySelectorAll('.note-image-frame').forEach(frame => {
         const image = frame.querySelector('img');

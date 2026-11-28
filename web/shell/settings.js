@@ -33,6 +33,8 @@
       renderReviewSchedule();
       const fast=config.$('#fastReviewEnabled');if(fast)fast.checked=Boolean(state.persistence.data.settings.fastReview);
       const answerFirst=config.$('#answerFirstEnabled');if(answerFirst)answerFirst.checked=state.persistence.data.settings.answerFirst!==false;
+      const interleave=config.$('#reviewInterleaveEnabled');if(interleave)interleave.checked=state.persistence.data.settings.reviewInterleave===true;
+      const segment=config.$('#reviewSegmentMinutes');if(segment)segment.value=String(globalThis.MemoKeepReviewRhythm?.segmentMinutes(state.persistence.data.settings)??35);
       const autoGists=config.$('#autoAddGists');if(autoGists)autoGists.checked=Boolean(state.persistence.data.settings.autoAddGists);
       const undo=config.$('#undoBackupRestoreBtn');if(undo){undo.disabled=!state.shell.backupUndoAvailable;if(config.desktop?.backupPreviewSupported)void config.desktop.importBackup({status:true}).then(value=>{state.shell.backupUndoAvailable=value.canUndo;undo.disabled=!value.canUndo}).catch(()=>{});}
       env.window.dispatchEvent(new env.Event('memokeep-selection-card-preference-changed'));
@@ -135,6 +137,11 @@
       try{await env.application.persistence.transact(data=>{data.settings.answerFirst=Boolean(enabled)});actions.renderSettings()}
       catch{const input=config.$('#answerFirstEnabled');if(input)input.checked=previous}
     }
+    // 复习节奏（domain/review-rhythm.js）：混合章节、每段时长。
+    async function setReviewRhythm(change) {
+      try{await env.application.persistence.transact(data=>{change(data.settings)});actions.renderSettings()}
+      catch(error){actions.showToast(error.message||'没有保存成功',true);actions.renderSettings()}
+    }
     // 复习间隔（design/prototype/review-intervals-20261113.html 方案 A）：照着复习时的四个评分按钮，每个下面选一个时间；改完就保存。
     const scheduleUi=()=>({again:config.$('#reviewAgain'),hard:config.$('#reviewHard'),good:config.$('#reviewGood'),easy:config.$('#reviewEasy'),retention:config.$('#reviewRetention'),pace:config.$('#reviewPaceHint'),maximum:config.$('#reviewMaximumInterval'),reset:config.$('#reviewScheduleReset')});
     const paceHints={0.85:'复习少一些，到期时大约还记得 85%。',0.9:'到期时大约还记得 90%。',0.95:'复习多一些，到期时大约还记得 95%。'};
@@ -224,7 +231,8 @@
       config.$('#petEnabled').onchange = async event => {
         state.persistence.data.settings.petEnabled = event.target.checked;
         await env.application.persistence.save();
-        if (config.desktop) event.target.checked ? config.desktop.showPet() : config.desktop.hidePet();
+        try { await (event.target.checked ? config.desktop?.showPet?.() : config.desktop?.hidePet?.()); }
+        catch (error) { actions.showToast(`桌面伙伴没有${event.target.checked ? '显示' : '隐藏'}：${error?.message || error}`, true); }
       };
 
       config.$('#notificationsEnabled').onchange = async event => {
@@ -255,6 +263,8 @@
       bindReviewSchedule();
       config.$('#fastReviewEnabled') && (config.$('#fastReviewEnabled').onchange=event=>actions.setFastReview(event.target.checked));
       config.$('#answerFirstEnabled') && (config.$('#answerFirstEnabled').onchange=event=>setAnswerFirst(event.target.checked));
+      config.$('#reviewInterleaveEnabled') && (config.$('#reviewInterleaveEnabled').onchange=event=>setReviewRhythm(settings=>{settings.reviewInterleave=Boolean(event.target.checked)}));
+      config.$('#reviewSegmentMinutes') && (config.$('#reviewSegmentMinutes').onchange=event=>setReviewRhythm(settings=>{settings.reviewSegmentMinutes=Number(event.target.value)}));
       config.$('#autoAddGists') && (config.$('#autoAddGists').onchange=event=>actions.setAutoAddGists?.(event.target.checked));
       config.$('#settingsStudyPlanBtn') && (config.$('#settingsStudyPlanBtn').onclick=actions.openStudyPlanSettings);
       config.$('#exportBackupBtn').onclick = actions.exportBackup;

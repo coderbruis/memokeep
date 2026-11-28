@@ -102,7 +102,9 @@ function bindNoteLinkPaste(quill) {
   }, {signal});
   quill.root.addEventListener('paste', event => {
     const raw = event.clipboardData?.getData('text/plain')?.trim();
-    if (!/^https?:\/\/\S+$/i.test(raw || '') || [...(event.clipboardData?.items || [])].some(item=>item.kind==='file')) return;
+    // 只有粘贴的是图片文件时才交给图片粘贴。桌面版（WebKit）从浏览器复制网址时，剪贴板里还会带一个
+    // 网址快捷方式之类的文件项，不能因此当成文件，否则不弹「链接 / 标题 / 卡片」选择。
+    if (!/^https?:\/\/\S+$/i.test(raw || '') || [...(event.clipboardData?.items || [])].some(item=>item.kind==='file' && /^image\//i.test(item.type || ''))) return;
     const url = safeNoteLink(raw), range = quill.getSelection(true);
     if (!url || !range || !quill.isEnabled()) return;
     const formats = quill.getFormat(range), last = quill.getLine(range.index+range.length)[0];

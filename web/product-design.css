@@ -403,7 +403,7 @@ html #cardDialog #cardTagDraft { background: transparent; }
 html .toast { max-width: min(520px, calc(100vw - 32px)); padding: 12px 18px; border-radius: 9px; line-height: 1.6; font-size: 13px; }
 
 @media (min-width: 901px) {
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) { grid-template-columns: 220px minmax(0, 1fr); }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: 220px minmax(0, 1fr); }
 }
 @media (min-width: 681px) {
   html:not(.note-window) .shell > header { padding-inline: 10px; }
@@ -445,8 +445,8 @@ html .toast { max-width: min(520px, calc(100vw - 32px)); padding: 12px 18px; bor
   html #trashView .trash-page-actions { flex-wrap: wrap; }
 }
 @media (max-width: 680px) {
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
-  html:not(.note-window) .shell:not(:has(.card-editor-immersive:not(.hidden))) > header { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) 40px auto; height: auto; min-height: 0; padding: 10px 12px 5px; border-right: 0; border-bottom: 1px solid var(--line); position: relative; gap: 8px; }
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) 40px auto; height: auto; min-height: 0; padding: 10px 12px 5px; border-right: 0; border-bottom: 1px solid var(--line); position: relative; gap: 8px; }
   html:not(.note-window) .shell > header .sidebar-topbar { min-width: 0; grid-column: 1; grid-row: 1; padding: 0; }
   html:not(.note-window) .shell > header .brand { padding: 3px 7px; font-size: 19px; min-height: 34px; }
   html:not(.note-window) .shell > header > nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: row; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; gap: 5px; width: 100%; min-width: 0; margin: 0; padding: 0 0 4px; scrollbar-width: thin; }

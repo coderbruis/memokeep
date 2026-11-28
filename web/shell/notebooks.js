@@ -263,6 +263,16 @@
       } finally { submit.disabled = false; submit.textContent = '创建'; }
     }
 
+    // 等浏览器画完下一帧；窗口在后台时 requestAnimationFrame 不触发，最多等 100ms。
+    function nextPaint() {
+      return new Promise(resolve => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        env.requestAnimationFrame(() => env.setTimeout(finish, 0));
+        env.setTimeout(finish, 100);
+      });
+    }
+
     async function openNoteTarget(request) {
       let { document, initialTitle, cardNotebookId } = request;
       if (state.editor.editingMarkdownDocumentId === (document?.id || 'new') && state.editor.editingCardNotebookId === cardNotebookId && config.$('#inlineMarkdownNoteForm')) {
@@ -271,6 +281,14 @@
       }
       const previousTab = env.openNoteTabs.find(tab => tab.id === state.editor.editingMarkdownDocumentId);
       if (previousTab) previousTab.scrollTop = config.$('#librariesView').scrollTop;
+      // 从一篇笔记切到另一篇：先让点中的标签亮起来、画一帧，再做下面的重活（拆旧编辑器、整篇载入新笔记，
+      // 长笔记要一两百毫秒）。点下去马上有反应，旧笔记留在屏幕上直到新笔记就绪。这一帧里旧笔记的输入
+      // 由下面「切换前先保存」照常处理；这期间又点了别的标签，就让给后来的那次。
+      if (previousTab && env.requestAnimationFrame && config.$('#inlineMarkdownNoteForm') && !config.$('#librariesView').classList.contains('hidden')) {
+        env.application.views.tabs.previewActiveTab?.(document?.id || 'new');
+        await nextPaint();
+        if (pendingNoteOpen) return false;
+      }
       if (state.editor.activeNoteEditorHasChanges?.() && !await env.application.editor.session.saveNoteBeforeTabChange()) return 'blocked';
       if (pendingNoteOpen) return false;
       if (document) {

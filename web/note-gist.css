@@ -14,6 +14,9 @@ html[data-gist-style="paper"][data-appearance="dark"] { --gist-bg: #26231a; --gi
 html[data-gist-style="plain"] { --gist-bg: var(--hover, #f1f3f7); --gist-line: var(--hover, #f1f3f7); --gist-ink: var(--muted, #626b79); --gist-radius: 8px; --gist-rule: 0px; }
 
 .note-gist-layer { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; z-index: 4; pointer-events: none; }
+/* 空要点的灰字提示：浮层，盖在要点的空行上（不画在编辑区里，见 note-gist.js placeHints）。 */
+.note-gist-placeholder { position: absolute; white-space: nowrap; color: color-mix(in srgb, var(--muted) 70%, transparent); pointer-events: none; user-select: none; }
+.note-gist-placeholder[hidden] { display: none; }
 .note-gist-button { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; white-space: nowrap; cursor: pointer; pointer-events: auto; }
 .note-gist-button[hidden] { display: none; }
 .note-gist-button svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -127,6 +130,9 @@ html[data-appearance="dark"] .note-gist-review-pop button.quiet:hover { color: #
 /* 预览复习卡片：和复习界面的知识点卡片同样的结构，只看不评分。 */
 .note-gist-preview { width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 96px); padding: 0; border: 0; border-radius: 16px; background: var(--canvas); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent), 0 24px 60px rgb(20 24 32 / 22%); overflow: auto; }
 .note-gist-preview::backdrop { background: rgb(17 21 28 / 42%); }
+/* 非模态打开（note-gist.js）：自己居中、自己画遮罩。 */
+.note-gist-preview[open] { position: fixed; inset: 0; z-index: 10001; height: fit-content; margin: auto; overflow: auto; }
+.note-gist-preview-mask { position: fixed; inset: 0; z-index: 10000; background: rgb(17 21 28 / 42%); }
 .note-gist-preview .preview-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 0 20px; }
 .note-gist-preview .kind { display: inline-flex; align-items: center; gap: 6px; color: var(--gist-ink); font-size: 13px; font-weight: 650; }
 .note-gist-preview .kind svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

@@ -83,9 +83,11 @@ petButton.addEventListener('pointermove', event => {
 
 petButton.addEventListener('pointerup', event => {
   if (!dragState || dragState.pointerId !== event.pointerId) return;
-  const wasMoved = dragState.moved;
+  const wasMoved = dragState.moved, last = { x: dragState.nextX, y: dragState.nextY };
   dragState = null;
-  if (!wasMoved) api.startReview();
+  // 松手时记住位置，下次打开还在这里。
+  if (wasMoved) void api.setPetPosition(last, true);
+  else api.startReview();
 });
 
 petButton.addEventListener('pointercancel', () => { dragState = null; });

@@ -46,3 +46,25 @@ test('a sidebar directory click uses showView as the single page-render owner', 
   assert.equal(h.state.knowledge.selectedLibraryId, 'folder');
   assert.equal(h.counts.leave, 1);
 });
+
+test('the shell mirrors the visible page and note editor state for CSS without :has()', () => {
+  const h = fixture(); h.shell.bindNavigationEvents();
+  const shell = h.document.querySelector('.shell'), libraries = h.document.querySelector('#librariesView');
+  libraries.classList.add('editing-note', 'card-editor-immersive', 'unrelated');
+  h.shell.showView('libraries');
+  assert.equal(shell.getAttribute('data-view'), 'libraries');
+  assert.equal(shell.getAttribute('data-libraries'), 'editing-note card-editor-immersive');
+  h.shell.showView('cards');
+  assert.equal(shell.getAttribute('data-view'), 'cards');
+  assert.equal(shell.getAttribute('data-libraries'), '', 'hidden note page flags do not apply');
+});
+
+test('page-level styles do not hang :has() on .shell or html', () => {
+  const web = path.join(__dirname, '../web');
+  const offenders = fs.readdirSync(web).filter(name => name.endsWith('.css'))
+    .flatMap(name => fs.readFileSync(path.join(web, name), 'utf8').split('\n').map((line, index) => [name, index + 1, line]))
+    .filter(([, , line]) => /(?:\.shell|\bhtml)[^\s,{]*:has\(/.test(line))
+    .map(([name, line]) => `${name}:${line}`);
+  // Every node inserted into a long note made the browser re-check these and restyle the whole page.
+  assert.deepEqual(offenders, []);
+});

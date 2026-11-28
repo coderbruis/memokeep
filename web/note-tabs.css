@@ -85,7 +85,7 @@ html #librariesView.has-note-tabs #noteRichToolbar.ql-toolbar.ql-snow { backgrou
 .note-window-drag-space[hidden] { display: none; }
 
 /* 顶部标题行：离开笔记后仍能看到已打开的标签，点一下回去。 */
-/* 页面自己是选中的标签（workspace-design.css 的 .workspace-titlebar），笔记标签排在它后面、都不选中：只有文字，上次编辑的那篇字色深一点并带「上次编辑」标记。
+/* 页面自己是选中的标签（workspace-design.css 的 .workspace-titlebar），笔记标签排在它后面、都不选中：只有文字，上次编辑的那篇字色深一点。
    原型 design/prototype/titlebar-open-notes-20261116.html（方案 A）。 */
 .workspace-open-tabs { --note-tab-corner: 10px; --note-tab-unsaved: #b26a00; display: flex; flex: 1 1 auto; align-items: flex-end; align-self: stretch; min-width: 0; padding-right: 12px; }
 html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b; }
@@ -103,7 +103,6 @@ html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b;
 .workspace-open-tab > button { display: flex; align-items: center; flex: 1; gap: 0; min-width: 0; height: 100%; min-height: 0; margin: 0; padding: 0 2px 0 12px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: inherit; font-size: 13px; font-weight: 400; text-align: left; transform: none; cursor: pointer; }
 .workspace-open-tab > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-open-tab > [data-open-tab] > svg { display: none; }
-.workspace-open-tab.is-recent > [data-open-tab]::after { content: '上次编辑'; flex: none; margin-left: 8px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); font-size: 11px; line-height: 17px; }
 .workspace-open-tab .note-tab-dirty { order: -1; flex: none; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--note-tab-unsaved); }
 .workspace-open-tab > .workspace-open-tab-close { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: 0 4px 0 2px; padding: 0; border-radius: 6px; color: var(--muted); opacity: 0; transition: background-color .14s, color .14s, opacity .14s; }
 .workspace-open-tab-close svg, .workspace-open-tab-add svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -118,10 +117,10 @@ html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b;
    它是当前标签时不画左下外弧，编辑区左上角补成直角；切到别的标签时编辑区恢复圆角。
    原型 design/prototype/note-tabs-first-corner-20261113.html（方案 A）。拖动侧栏时 sidebar-layout.js 在标签栏上临时覆盖 --workspace-sidebar-width。 */
 @media (min-width: 681px) {
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar { --note-tab-edge: max(40px, calc(var(--workspace-sidebar-width) - var(--window-controls-width))); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar .note-tab-navigation:not(:empty) { box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar .note-tab-navigation:not(:empty)::after { content: none; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list { padding-left: 0; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child::before { content: none; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not(:has(.card-editor-immersive:not(.hidden))) #noteTabsBar:has(.note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child)::before { content: ''; position: absolute; top: 100%; left: calc(var(--workspace-sidebar-width) - var(--window-controls-width)); width: var(--workspace-content-radius); height: var(--workspace-content-radius); background: var(--note-tab-surface); box-shadow: inset 1px 0 var(--line); pointer-events: none; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar { --note-tab-edge: max(40px, calc(var(--workspace-sidebar-width) - var(--window-controls-width))); }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) { box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty)::after { content: none; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list { padding-left: 0; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child::before { content: none; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar:has(.note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child)::before { content: ''; position: absolute; top: 100%; left: calc(var(--workspace-sidebar-width) - var(--window-controls-width)); width: var(--workspace-content-radius); height: var(--workspace-content-radius); background: var(--note-tab-surface); box-shadow: inset 1px 0 var(--line); pointer-events: none; }
 }

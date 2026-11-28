@@ -1,6 +1,6 @@
 (function expose(root) {
   function createCardDetail({ $, state, presentation, helpers, transact, document }) {
-    const { cardStage, cardStageMeta, cardLibraryLabel, cardSourceNoteLabel, documentById, escapeHtml, sanitizeRichNoteContent, renderMarkdown } = helpers;
+    const { cardStage, cardStageMeta, cardLibraryLabel, cardSourceNoteLabel, documentById, escapeHtml, sanitizeRichNoteContent, renderMarkdown, hydrateNoteImages } = helpers;
     let splitDialog;
     function qualityIssues(card) { return helpers.cardFormats?.cardQualityIssues(card) || []; }
     function openSplitDialog(card) {
@@ -131,6 +131,7 @@
         : renderMarkdown(sourceDocument.content || '');
       $('#cardDetailSourceTitle').textContent = sourceDocument.title || '未命名笔记';
       $('#cardDetailSourceContent').innerHTML = richContent || '<p class="muted">暂无正文</p>';
+      hydrateNoteImages?.($('#cardDetailSourceContent'));
       $('#cardDetailSourceDrawer').classList.remove('hidden');
       $('#cardDetailLayout').classList.add('source-open');
     }

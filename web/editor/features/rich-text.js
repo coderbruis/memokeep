@@ -251,6 +251,64 @@
       }
     };
 
+    // 让 Quill 在 quiet() 为真时直接得到「没有选区」，不去读浏览器的选区（读之前浏览器要先把整页排版）。
+    // 守卫装在 Selection 原型上，第一次新建编辑器后才拿得到这个类；之后新建期间也生效（memokeepConstructing）。
+    const guardSelectionReads = (editor, quiet) => {
+      const Selection = editor.selection?.constructor;
+      if (typeof Selection?.prototype?.getRange !== 'function') return;
+      if (!Selection.prototype.memokeepGuarded) {
+        const readRange = Selection.prototype.getRange;
+        Selection.prototype.getRange = function getRange() {
+          return Selection.memokeepConstructing || this.memokeepSkipRange?.() ? [null, null] : readRange.call(this);
+        };
+        Selection.prototype.memokeepGuarded = true;
+        env.window.Quill.memokeepSelection = Selection;
+      }
+      editor.selection.memokeepSkipRange = quiet;
+    };
+
+    // WebKit（桌面版）在空行里用输入法上屏：先删掉组字中的拼音，这一行空了就把整个块（引用、标题、列表项）删掉，
+    // 再把选好的字插到编辑区根节点下，还带上从原来那一行抄来的背景色等内联样式。Quill 记成「新建一个普通段落 +
+    // 原来那一行去掉块格式」：字跑出要点框，多一个空行，还存上了背景色。
+    // 组字开始时记下空行的位置、块格式、原有的文字格式和文档长度；结束后认出这种结果，就在同一次撤销里修回来。
+    const guardEmptyLineComposition = editor => {
+      let pending = null;
+      editor.root.addEventListener('compositionstart', () => {
+        pending = null;
+        const range = editor.selection?.getRange?.()[0];
+        if (!range || range.length) return;
+        const [line] = editor.getLine(range.index);
+        if (!line || line.length() !== 1) return;
+        pending = { index: editor.getIndex(line), total: editor.getLength(), block: line.formats(), inline: editor.getFormat(range.index, 0) };
+      });
+      editor.root.addEventListener('compositionend', event => {
+        const state = pending, text = event.data || '';
+        pending = null;
+        if (!state || !text) return;
+        // Quill 在 compositionend 的微任务里把组字结果写进文档（它的监听先注册，微任务先排队）。
+        // 紧跟在它后面、同一个任务里修好：浏览器绘制前文档已经是对的，不会先闪出错的那一帧。
+        // 用 setTimeout 的话，WebKit 会在两个任务之间先画出字跑到框外、要点框收缩的样子。
+        env.window.queueMicrotask(() => env.window.queueMicrotask(() => {
+          if (session.richEditor !== editor || !editor.isEnabled()) return;
+          if (editor.getLength() !== state.total + text.length + 1 || editor.getText(state.index, text.length + 2) !== `${text}\n\n`) return;
+          const [line] = editor.getLine(state.index);
+          const current = line?.formats() || {};
+          const blockFix = {}, inlineFix = {};
+          for (const key of Object.keys(current)) if (!(key in state.block)) blockFix[key] = null;
+          Object.assign(blockFix, state.block);
+          const inserted = editor.getFormat(state.index, text.length);
+          for (const key of Object.keys(inserted)) {
+            if (key in state.block || key in current) continue;
+            if (inserted[key] !== state.inline[key]) inlineFix[key] = state.inline[key] ?? null;
+          }
+          const Delta = env.window.Quill.import('delta');
+          // 上屏的字放回原来那一行：字后面的换行带回原来的块格式，删掉 WebKit 多出来的那个空行。
+          editor.updateContents(new Delta().retain(state.index).retain(text.length, inlineFix).retain(1, blockFix).delete(1), 'user');
+          editor.setSelection(state.index + text.length, 0, 'silent');
+        }));
+      });
+    };
+
     const initializeRichNoteEditor = async () => {
       await actions.loadNoteEditorAssets();
       if (!features.isCurrentEditor()) return;
@@ -263,13 +321,30 @@
       const noteRegistry = env.createNoteImageRegistry(env.window.Quill, richFormats);
       env.registerNoteLinkCard(noteRegistry, env.window.Quill);
       env.registerNoteCodeStyle(env.window.Quill, noteRegistry, { getDefault: () => state.persistence.data.settings.noteCodeStyle, isLoading: () => session.richEditorLoading });
-      session.richEditor = new env.window.Quill('#noteRichEditor', {
-        theme: 'snow',
-        readOnly: true,
-        placeholder: '开始撰写笔记，支持 Markdown 快捷输入…',
-        registry: noteRegistry,
-        modules: { toolbar: '#noteRichToolbar', table: true, keyboard: { bindings: { 'code exit': false, ...env.createNoteMarkdownBindings() } } }
-      });
+      // 载入和初始化期间（编辑区 inert、没有焦点）选区不可能在编辑区里，Quill 读选区的结果一定是空的。
+      // 但浏览器读选区（rangeCount、anchorNode…）前要先把整页排版：新建编辑器、插入整篇内容、要点块打标记时
+      // Quill 会读好几次，长笔记每次几十毫秒。这段时间直接回答「没有选区」，排版留到绘制时只做一次。
+      // 守卫装在 Selection 原型上（第一次新建编辑器后才拿得到这个类），新建期间也生效。
+      const QuillSelection = env.window.Quill.memokeepSelection;
+      if (QuillSelection) QuillSelection.memokeepConstructing = true;
+      try {
+        session.richEditor = new env.window.Quill('#noteRichEditor', {
+          theme: 'snow',
+          readOnly: true,
+          placeholder: '开始撰写笔记，支持 Markdown 快捷输入…',
+          registry: noteRegistry,
+          modules: { toolbar: '#noteRichToolbar', table: true, keyboard: { bindings: { 'code exit': false, ...env.createNoteMarkdownBindings() } } }
+        });
+      } finally {
+        if (QuillSelection) QuillSelection.memokeepConstructing = false;
+      }
+      // 关掉笔记时（session.disposed）要点块等会清掉段落上的标记，Quill 跟着又读一次选区：
+      // 为一篇马上要拆掉的笔记把整页排一遍，这时也直接回答「没有选区」。
+      guardEmptyLineComposition(session.richEditor);
+      guardSelectionReads(session.richEditor, () => session.disposed || ((session.richEditorLoading || session.editorInitializing)
+        && !session.richEditor.root.contains(env.window.document.activeElement)));
+      // 关掉系统的拼写检查、自动纠正和自动大写：macOS 会在编辑区弹出「Aasd ×」这类改写气泡，还会把句首字母改成大写。
+      for (const [name, value] of [['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off']]) session.richEditor.root.setAttribute(name, value);
       session.richContentObserver = new env.MutationObserver(records => { if (records.length) session.serializedRichNote = null; });
       env.bindNotePlainPaste(session.richEditor, actions.showToast);
       env.bindNoteMarkdownInputRules?.(session.richEditor);
@@ -730,19 +805,32 @@
         createCard: (text, range) => features.createCardFromNote(text, range),
         deleteCard: id => env.application.views.cardBulk?.deleteCardById(id)
       }) || null;
-      features.renderCodeCopyButtons();
+      // 代码块按钮要量位置：和要点块、标题折叠、图表按钮一样放到下一帧，整篇只在绘制前排版一次。
+      const loadedEditor = session.richEditor;
+      env.window.requestAnimationFrame(() => { if (session.richEditor === loadedEditor) features.renderCodeCopyButtons(); });
       session.codeBlocksResizeObserver = new env.ResizeObserver(features.renderCodeCopyButtons);
       session.codeBlocksResizeObserver.observe(session.richEditor.root);
       env.window.addEventListener('resize', features.renderCodeCopyButtons);
 
+      // 大纲和代码块按钮要量位置（强制排版），长笔记里每个按键都做一遍会很卡：合并到下一帧，一帧只做一次。
+      let typingFrame = null;
+      const editor = session.richEditor;
+      const renderAfterTyping = () => {
+        if (typingFrame !== null) return;
+        typingFrame = env.window.requestAnimationFrame(() => {
+          typingFrame = null;
+          if (session.richEditor !== editor) return;
+          features.renderNoteOutline();
+          features.renderCodeCopyButtons();
+        });
+      };
       session.richEditor.on('text-change', () => {
         if (session.richEditorLoading) return;
         session.serializedRichNote = null;
         session.richNoteContent = features.serializeRichNote();
-        features.renderNoteOutline();
+        renderAfterTyping();
         features.markNoteChanged();
         env.window.queueMicrotask(refreshRichSlashMenu);
-        env.window.queueMicrotask(features.renderCodeCopyButtons);
         env.window.queueMicrotask(refreshHistoryActions);
       });
       session.richEditor.on('selection-change', (range, _oldRange, source) => {
@@ -904,7 +992,7 @@
       };
       refreshHistoryActions();
     };
-    return { createCardFromNote, createCardSourceDocumentLookup, loadRichNote, insertRichNoteImages, applyEditorMode, handleModeMenuOutsideClick, initializeRichNoteEditor };
+    return { createCardFromNote, createCardSourceDocumentLookup, loadRichNote, guardSelectionReads, guardEmptyLineComposition, insertRichNoteImages, applyEditorMode, handleModeMenuOutsideClick, initializeRichNoteEditor };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createEditorRichText });
 })(globalThis);

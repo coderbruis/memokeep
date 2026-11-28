@@ -596,3 +596,41 @@ test('TXT edit round trips retain literal Mermaid fences without diagram renderi
   click('#filePreviewEdit');
   assert.equal($('#filePreviewEditor').value, changed);
 });
+
+test('a dialog drop receiver takes DOM and native drops without opening a preview, then releases', async () => {
+  // Browser: DOM files go straight to the receiver; the global overlay stays hidden.
+  {
+    const { $, domDrop, context, toasts } = setupPreview();
+    const received = [], drags = [];
+    const release = context.applicationShell.actions.setFileDropReceiver({ accept: files => received.push(...files.map(file => file.name)), drag: active => drags.push(active) });
+    $('#libraryDialog').showModal();
+    await domDrop([{ name: '讲义.md', text: async () => '# 讲义' }, { name: '图.png', text: async () => '' }]);
+    assert.deepEqual(received, ['讲义.md']);
+    assert.equal($('#filePreviewView').classList.contains('hidden'), true);
+    assert.equal($('#fileDropOverlay').hidden, true);
+    assert.equal(toasts.some(toast => /关闭当前弹窗/.test(toast.message)), false);
+    release();
+    await domDrop([{ name: '讲义.md', text: async () => '# 讲义' }]);
+    assert.match(toasts.at(-1).message, /关闭当前弹窗/, 'After release an open dialog blocks drops again');
+  }
+  // Mac desktop: the DOM drop only waits; the native delivery reaches the receiver and leaves the queue.
+  {
+    const { $, domDrop, nativeDrop, nativeDrag, context, acknowledgements, revoked, toasts } = setupPreview({ nativeDocumentDrop: true });
+    const received = [], drags = [];
+    context.applicationShell.actions.setFileDropReceiver({ accept: files => received.push(...files), drag: active => drags.push(active) });
+    $('#libraryDialog').showModal();
+    nativeDrag(true);
+    assert.equal($('#fileDropOverlay').hidden, true);
+    assert.deepEqual(drags, [true]);
+    let reads = 0;
+    await domDrop([{ name: '讲义.md', text: async () => { reads++; return 'DOM'; } }]);
+    assert.equal(await nativeDrop([{ id: 'n1', name: '讲义.md', content: '# 原生', token: 'grant', origin: 'drop' }]), true);
+    assert.equal(reads, 0);
+    assert.deepEqual(received.map(file => file.name), ['讲义.md']);
+    assert.equal(await received[0].text(), '# 原生');
+    assert.deepEqual(acknowledgements, ['n1']);
+    assert.deepEqual(revoked, ['grant']);
+    assert.equal($('#filePreviewView').classList.contains('hidden'), true);
+    assert.equal(toasts.some(toast => toast.error), false);
+  }
+});

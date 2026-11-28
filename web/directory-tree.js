@@ -40,7 +40,19 @@
     return '';
   }
   function label(items, id) { return ancestors(items, id).map(item => item.name).join(' / '); }
-  const api = { MAX_DEPTH, index, ancestors, entries, creationError, label };
+  // id 自己和它下面所有层级的目录 id；有环时不会死循环。
+  function subtreeIds(items, id) {
+    const { children } = index(items);
+    const result = new Set(), queue = [id];
+    while (queue.length) {
+      const current = queue.shift();
+      if (result.has(current)) continue;
+      result.add(current);
+      (children.get(current) || []).forEach(child => queue.push(child.id));
+    }
+    return result;
+  }
+  const api = { MAX_DEPTH, index, ancestors, entries, creationError, label, subtreeIds };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MemoKeepDirectoryTree = api;
 })(globalThis);

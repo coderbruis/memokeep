@@ -40,7 +40,7 @@
     const subs = [...weak.map(point => `<span class="w" title="常忘 ${point.weak} 张">${esc(point.name)} ${point.weak}</span>`), ...others.map(point => `<span>${esc(point.name)}</span>`), rest > 0 ? `<span>+${rest}</span>` : ''].join('');
     const isSelected = selected.has(topic.id);
     return `<article class="ct-tile${isSelected ? ' is-selected' : ''}" data-topic="${esc(topic.id)}" tabindex="0" aria-label="${esc(topic.name)}：${topic.due} 张到期，共 ${topic.total} 张">
-      <div class="ct-tile-head"><span class="ct-dot c${topic.color}" aria-hidden="true"></span><b>${esc(topic.name)}</b><span class="ct-count">${topic.total} 张</span><button type="button" class="ct-check" data-topic-select="${esc(topic.id)}" role="checkbox" aria-checked="${isSelected}" aria-label="选择 ${esc(topic.name)}"></button></div>
+      <div class="ct-tile-head"><span class="ct-dot c${topic.color}" aria-hidden="true"></span><b class="ct-name">${esc(topic.name)}</b><span class="ct-count">${topic.total} 张</span><button type="button" class="ct-rename" data-topic-rename="${esc(topic.id)}" aria-label="修改主题名称：${esc(topic.name)}" title="修改主题名称"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg></button><button type="button" class="ct-check" data-topic-select="${esc(topic.id)}" role="checkbox" aria-checked="${isSelected}" aria-label="选择 ${esc(topic.name)}"></button></div>
       <div class="ct-tile-row">${topic.due ? `<span class="ct-due">${topic.due}<small>到期</small></span>` : '<span class="ct-due none">今天都复习完了</span>'}${retentionHtml(topic)}</div>
       ${mixBar(topic)}
       <div class="ct-subs">${subs}</div>
@@ -135,6 +135,7 @@
         button.disabled = !due;
       }
     }
+    if (typeof syncCardTitleRename === 'function') syncCardTitleRename();
   }
 
   // ---------- 操作 ----------
@@ -161,6 +162,9 @@
   function onClick(event) {
     const practice = event.target.closest('[data-topic-practice]');
     if (practice) { application.views.review?.startPractice(practice.dataset.topicPractice.split(',').filter(Boolean)); return; }
+    const rename = event.target.closest('[data-topic-rename]');
+    if (rename) { event.stopPropagation(); if (ready() && typeof startCardTopicRename === 'function') startCardTopicRename(rename.dataset.topicRename, rename.closest('.ct-tile')?.querySelector('.ct-name')); return; }
+    if (event.target.closest('.ct-name.is-renaming')) return;
     const target = event.target.closest('[data-card-view], [data-topic-sort], [data-topic-select], [data-topic-review], [data-topic-review-all], [data-topic-open], [data-topic-clear], [data-topic-review-selected], [data-topic-back], [data-topic-point], .ct-tile');
     if (!target || !ready()) return;
     if (target.dataset.cardView) {

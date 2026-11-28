@@ -12,6 +12,8 @@
         // 按要点评分：每条想起 / 没想起记在卡片上（design/prototype/memory-boost-20261112.md）。
         const decided = Array.isArray(points) ? points.filter(point => point.got === true || point.got === false) : [];
         if (decided.length) globalThis.MemoKeepPointRecall?.record(card, points, reviewedAt);
+        // 难题标记（domain/review-rhythm.js）：没答好就标上，下次答好清掉；带标记的卡下一轮排在前面。
+        globalThis.MemoKeepReviewRhythm?.afterRating(card, rating, decided.filter(point => !point.got).length, reviewedAt);
         const record = { id: uid(), ...result.log, responseTimeMs: Math.max(0, reviewedAt - shownAt),
           ...(decided.length ? { points: { got: decided.filter(point => point.got).length, total: decided.length } } : {}) };
         data.reviewRecords.push(record);

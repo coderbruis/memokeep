@@ -45,6 +45,8 @@
       };
       document.addEventListener('keydown', event => {
         if (!$('#reviewDialog').open || event.defaultPrevented || event.repeat || event.isComposing || event.target.closest?.('input,textarea,select,[contenteditable=true]')) return;
+        // 图片放大窗口在最上层时，按键只给它（Esc 关放大图），不能穿透成评分或关抽屉。
+        if (document.querySelector('dialog.card-image-lightbox[open]')) return;
         if (runtime.reviewVoice?.handleKey(event)) return;
         if (event.key === 'Escape' && runtime.reviewMemoryPanel?.isOpen) {
           event.preventDefault();

@@ -1,0 +1,74 @@
+/* 复习次数统计（design/prototype/review-count-20261126.html，B 版）：记忆卡片列表的「复习记录」列 + 复习页的「已复习 N 次」。 */
+:root {
+  --rh-again: #d9484d; --rh-hard: #d08a1c; --rh-good: #3461e0; --rh-easy: #2f8f62;
+  --rh-again-soft: #fdecec; --rh-tip-bg: #1f2329; --rh-tip-ink: #e4e6ea;
+}
+html[data-appearance="dark"] {
+  --rh-again: #ff8a8d; --rh-hard: #f3b85b; --rh-good: #8fb0ff; --rh-easy: #6fd3a2;
+  --rh-again-soft: #3a2224; --rh-tip-bg: #0f1216; --rh-tip-ink: #d8dce2;
+}
+
+/* 评分色块（列表和复习页共用） */
+.card-history-trail, .rv-history-trail { display: inline-flex; align-items: center; gap: 3px; }
+.card-history-trail i, .rv-history-trail i { width: 8px; height: 8px; border-radius: 2.5px; background: var(--muted); }
+.card-history-trail i.again, .rv-history-trail i.again { background: var(--rh-again); }
+.card-history-trail i.hard, .rv-history-trail i.hard { background: var(--rh-hard); }
+.card-history-trail i.good, .rv-history-trail i.good { background: var(--rh-good); }
+.card-history-trail i.easy, .rv-history-trail i.easy { background: var(--rh-easy); }
+.card-history-trail i.more { width: auto; height: auto; background: none; color: var(--muted); font-style: normal; font-size: 10.5px; line-height: 1; }
+:is(.card-history-tip, .rv-history-pop) em.again { color: var(--rh-again); }
+:is(.card-history-tip, .rv-history-pop) em.hard { color: var(--rh-hard); }
+:is(.card-history-tip, .rv-history-pop) em.good { color: var(--rh-good); }
+:is(.card-history-tip, .rv-history-pop) em.easy { color: var(--rh-easy); }
+
+/* ---------- 记忆卡片列表 ---------- */
+:root:root #cardsView .card-management-table th:nth-child(4) { width: 188px; }
+:root:root #cardsView .card-management-table th:nth-child(5) { width: 112px; }
+:root:root #cardsView .card-management-table th:nth-child(6) { width: 112px; }
+:root:root #cardsView #allCards .card-history-cell { position: relative; color: var(--ink); font-size: 12.5px; }
+.card-history { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; border-radius: 6px; outline: none; white-space: nowrap; }
+.card-history:focus-visible { box-shadow: 0 0 0 2px var(--blue); }
+.card-history > strong { min-width: 36px; font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.card-history > strong small { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.card-history-lapse { padding: 0 5px; border-radius: 5px; background: var(--rh-again-soft); color: var(--rh-again); font-size: 11px; font-weight: 600; line-height: 18px; }
+.card-history-none { color: var(--muted); font-size: 12px; }
+.card-history-tip { position: absolute; top: calc(100% + 6px); left: -6px; z-index: 30; display: none; width: 220px; padding: 9px 11px; border-radius: 9px; background: var(--rh-tip-bg); color: var(--rh-tip-ink); box-shadow: 0 12px 28px rgb(20 25 35 / 25%); font-size: 12px; line-height: 1.5; white-space: normal; }
+html[data-appearance="dark"] .card-history-tip { box-shadow: 0 0 0 1px var(--line), 0 12px 28px rgb(0 0 0 / 45%); }
+.card-history-tip > b { display: block; margin-bottom: 4px; color: #fff; font-weight: 600; }
+.card-history-tip > span { display: flex; justify-content: space-between; padding: 1px 0; }
+.card-history-tip em { font-style: normal; font-weight: 600; filter: brightness(1.35); }
+.card-history-tip > small { display: block; margin-top: 2px; color: #8f959e; }
+.card-history:is(:hover, :focus-visible) .card-history-tip { display: block; }
+#cardsView .card-table-row:nth-last-child(-n+2):not(:nth-child(-n+2)) .card-history-tip { top: auto; bottom: calc(100% + 6px); }
+
+@media (max-width: 960px) {
+  :root:root #cardsView .card-management-table th:nth-child(4) { width: 120px; }
+  .card-history-trail { display: none; }
+}
+@media (max-width: 760px) {
+  :root:root #cardsView .card-management-table :is(th, td):nth-child(5) { display: none; }
+}
+
+/* ---------- 复习页 ---------- */
+.rv-history { position: relative; margin-left: auto; }
+.rv-history-button { display: inline-flex; align-items: center; gap: 7px; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); box-shadow: none; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.rv-history-button b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.rv-history-button:hover, .rv-history-button[aria-expanded="true"] { border-color: color-mix(in srgb, var(--blue) 35%, var(--line)); background: color-mix(in srgb, var(--blue) 5%, var(--canvas)); }
+.rv-history-button:disabled { cursor: default; }
+.rv-history-button:disabled:hover { border-color: var(--line); background: var(--canvas); }
+.rv-history-pop { display: flex; flex-direction: column; position: absolute; top: calc(100% + 8px); right: 0; z-index: 20; width: 300px; padding: 12px 14px; border-radius: 12px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line), 0 16px 34px rgb(20 25 35 / 16%); color: var(--ink); font-size: 12.5px; text-align: left; }
+.rv-history-pop[hidden] { display: none; }
+.rv-history-pop h5 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+.rv-history-pop h5 span { color: var(--muted); font-weight: 400; }
+.rv-history-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.rv-history-sum span { padding: 5px 0; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 11.5px; text-align: center; }
+.rv-history-sum span em { display: block; font-size: 15px; font-style: normal; font-weight: 700; }
+.rv-history-list { flex: 1 1 auto; min-height: 48px; max-height: 210px; overflow: auto; }
+.rv-history-pop > :not(.rv-history-list) { flex: none; }
+.rv-history-row { display: grid; grid-template-columns: 76px 1fr auto; gap: 8px; padding: 4px 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.rv-history-row > span { color: var(--muted); }
+.rv-history-row em { font-style: normal; font-weight: 600; }
+.rv-history-row small { color: var(--muted); }
+.rv-history-foot { margin-top: 6px; color: var(--muted); font-size: 11.5px; }
+/* 复习记录放在来源后面，来源文字不再是最后一个 span：自己保留省略号 */
+html #reviewDialog .rv-from > #reviewSource { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

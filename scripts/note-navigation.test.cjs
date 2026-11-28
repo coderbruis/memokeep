@@ -182,3 +182,50 @@ test('directory DOM survives body/history and selection edits but updates names 
   state.knowledge.collapsedLibraryIds.add('folder'); renderSidebarKnowledgeTree(); assert.ok(!tree.querySelector('[data-tree-document]'));
   state.knowledge.collapsedLibraryIds.delete('folder'); renderSidebarKnowledgeTree(); assert.equal(tree.querySelectorAll('[data-tree-document]').length, 2);
 });
+
+test('subtreeIds: a directory includes every nested child once, even with a malformed cycle', () => {
+  const items = [{ id: 'be', name: '后端面试' }, { id: 'kafka', name: 'kafka', parentId: 'be' }, { id: 'deep', name: '副本', parentId: 'kafka' }, { id: 'other', name: '其他' }, { id: 'x', parentId: 'y' }, { id: 'y', parentId: 'x' }];
+  assert.deepEqual([...DirectoryTree.subtreeIds(items, 'be')].sort(), ['be', 'deep', 'kafka']);
+  assert.deepEqual([...DirectoryTree.subtreeIds(items, 'kafka')].sort(), ['deep', 'kafka']);
+  assert.deepEqual([...DirectoryTree.subtreeIds(items, 'x')].sort(), ['x', 'y']);
+});
+
+// Switching between notes first lights the clicked tab and lets one frame paint, then does the heavy rebuild.
+function framed() {
+  const h = navigation(), frames = [], previews = [];
+  h.env.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
+  h.env.setTimeout = (callback, delay) => { if (delay === 0) callback(); return 1; };
+  h.env.application.views.tabs.previewActiveTab = id => previews.push(id);
+  return { ...h, previews, paint: async () => { frames.splice(0).forEach(callback => callback()); await turn(); } };
+}
+
+test('switching notes lights the destination tab and paints before reading or tearing down', async () => {
+  const h = framed();
+  const b = h.openMarkdownNoteEditor(h.note('b')); await turn();
+  assert.deepEqual(h.previews, ['b']);
+  assert.deepEqual([h.reads.length, h.events], [0, []], 'the old note stays mounted for that frame');
+  await h.paint();
+  assert.equal(await b, true);
+  assert.deepEqual(h.reads.map(row => row[1]), ['b']);
+  assert.deepEqual(h.events, ['reset', 'mount:b']);
+});
+
+test('a click during the painted frame supersedes the earlier destination without reading it', async () => {
+  const h = framed();
+  const b = h.openMarkdownNoteEditor(h.note('b')); await turn();
+  const c = h.openMarkdownNoteEditor(h.note('c'));
+  await h.paint(); await h.paint();
+  assert.deepEqual(await Promise.all([b, c]), [false, true]);
+  assert.deepEqual(h.reads.map(row => row[1]), ['c']);
+  assert.deepEqual(h.events.filter(event => event.startsWith('mount:')), ['mount:c']);
+});
+
+test('input typed into the old note during the painted frame is saved before switching', async () => {
+  const h = framed();
+  h.control.save = async () => { h.control.dirty = false; return true; };
+  const b = h.openMarkdownNoteEditor(h.note('b')); await turn();
+  h.control.dirty = true;
+  await h.paint();
+  assert.equal(await b, true);
+  assert.deepEqual(h.events, ['save', 'reset', 'mount:b']);
+});

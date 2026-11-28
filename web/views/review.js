@@ -1,6 +1,25 @@
 (function expose(root) {
+  // 知识点只显示笔记里的这一节（标题到下一个同级标题），要点块按要点样式显示。
+  function focusPointSection(container, heading) {
+    const blocks = [...container.children];
+    // 只有带文字的标题才分节：图片所在行被设成标题（<h3><img></h3>）时仍属于本节，和知识点提取一致。
+    const level = node => /^H[1-6]$/.test(node.tagName) && node.textContent.trim() ? Number(node.tagName[1]) : 0;
+    const start = blocks.findIndex(node => level(node) && node.textContent.trim() === heading);
+    if (start < 0) return;
+    let end = start + 1;
+    while (end < blocks.length && (!level(blocks[end]) || level(blocks[end]) > level(blocks[start]))) end++;
+    blocks.forEach((node, index) => { if (index < start || index >= end) node.remove(); });
+    const marker = /^\s*\[!(要点|summary)\]\s*$/i;
+    let inGist = false;
+    for (const node of [...container.children]) {
+      if (node.tagName === 'BLOCKQUOTE' && marker.test(node.textContent)) { inGist = true; node.classList.add('rv-gist-head'); node.textContent = '要点'; continue; }
+      if (inGist && node.tagName === 'BLOCKQUOTE') { node.classList.add('rv-gist-line'); continue; }
+      inGist = false;
+    }
+  }
+
   function createReviewView({ state, runtime, transactions, operations, $, document, shortcuts, scheduler, presentation, outcome,
-    now, documentById, sourceLabel, sanitizeRichNoteContent, renderMarkdown, renderAll, showView, renderCards, showToast, openNote, openPointNote, locateCardSource, editCard, syncPoints }) {
+    now, documentById, sourceLabel, sanitizeRichNoteContent, renderMarkdown, hydrateNoteImages, renderAll, showView, renderCards, showToast, openNote, openPointNote, locateCardSource, editCard, syncPoints }) {
     // 语音作答（review-voice.js）：桌面版且系统支持时才显示按钮。
     runtime.reviewVoice ||= root.MemoKeepReviewVoice && root.MemoKeepVoiceAnswer ? root.MemoKeepReviewVoice.create({ $, document, desktop: root.memoKeepDesktop,
       compare: root.MemoKeepVoiceAnswer, terms: root.MemoKeepVoiceTerms || null, shortcuts, settings: () => state.settings?.current, reveal: () => $('#revealBtn').click(),
@@ -15,12 +34,19 @@
         ? application.persistence.transact(data => { data.settings.voiceTerms = root.MemoKeepVoiceTerms.remember(data.settings.voiceTerms, pairs); })
         : Promise.reject(new Error('unavailable')),
       isRevealed: () => !$('#answerArea').classList.contains('hidden') }) : null;
+    // 复习节奏（review-rhythm-view.js）：难题标、我的经历、本段计时、段间休息、睡前回顾。
+    runtime.reviewRhythm ||= root.MemoKeepReviewRhythmView ? root.MemoKeepReviewRhythmView.create({ $, document, state, now, showToast,
+      // application 在组装完成后才可用：用到时再取。
+      transact: fn => application.persistence.transact(fn),
+      pomodoroRunning: () => { const timer = root.applicationShell?.actions?.pomodoroState?.(); return Boolean(timer && timer.phase !== 'idle'); } }) : null;
+    const reviewMode = () => runtime.practice ? (runtime.practice.mode === 'bedtime' ? 'bedtime' : 'practice') : 'review';
     function finishReviewSession(mode) {
       runtime.reviewSessionPaused = true;
       runtime.reviewAwaitingContinue = false;
       runtime.reviewMemoryPanel?.close();
       closeReviewSourceDrawer();
       runtime.reviewVoice?.reset();
+      runtime.reviewRhythm?.reset();
       $('#answerArea').classList.add('hidden'); $('#ratings').classList.add('hidden'); $('#revealBtn').classList.add('hidden');
       $('#reviewDialog').close();
       renderAll();
@@ -58,6 +84,47 @@
         sourceButton: $('#reviewOpenSource'), closeSource: closeReviewSourceDrawer
       });
       runtime.reviewMemoryPanel.update(card, documentById(state.knowledge.itemById(card.knowledgeItemId)?.documentId), state.read().reviewRecords || [], rated);
+      renderReviewHistory(card);
+    }
+
+    // 复习页右上角「已复习 N 次」（design/prototype/review-count-20261126.html，B 版）：点开看四种评分各几次和每次明细，不点不占地方。
+    const historyIndex = root.MemoKeepReviewHistory?.createIndex();
+    const dateLabel = time => { const date = new Date(time); return `${date.getMonth() + 1}月${date.getDate()}日`; };
+    function renderReviewHistory(card) {
+      const row = $('#reviewDialog .rv-from');
+      if (!row || !historyIndex) return;
+      let host = row.querySelector('.rv-history');
+      if (!host) {
+        host = document.createElement('div'); host.className = 'rv-history';
+        host.innerHTML = '<button type="button" class="rv-history-button" aria-haspopup="dialog" aria-expanded="false"></button><div class="rv-history-pop" role="dialog" aria-label="这张卡的复习记录" hidden></div>';
+        row.append(host);
+        const button = host.querySelector('button'), pop = host.querySelector('.rv-history-pop');
+        const close = () => { pop.hidden = true; button.setAttribute('aria-expanded', 'false'); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onOutside, true); };
+        const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); button.focus({ preventScroll: true }); } };
+        const onOutside = event => { if (!host.contains(event.target)) close(); };
+        button.onclick = () => {
+          if (!pop.hidden) { close(); return; }
+          pop.hidden = false; button.setAttribute('aria-expanded', 'true');
+          // 复习弹窗不高时，面板按下方剩余空间收矮，明细在面板里滚动，不被卡片区域裁掉。
+          const frame = button.closest('.review-card-stage') || button.closest('dialog');
+          const room = frame ? frame.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom - 16 : 0;
+          pop.style.maxHeight = room > 160 ? `${Math.floor(room)}px` : '';
+          document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', onOutside, true);
+        };
+        host.closeHistory = close;
+      }
+      host.closeHistory();
+      const history = historyIndex.of(state.read().reviewRecords || [], card.id), labels = root.MemoKeepReviewHistory.RATING_LABEL;
+      const button = host.querySelector('button'), pop = host.querySelector('.rv-history-pop');
+      button.disabled = !history.count;
+      if (!history.count) { button.textContent = '还没复习过'; button.removeAttribute('aria-label'); pop.textContent = ''; return; }
+      button.innerHTML = `已复习 <b>${history.count}</b> 次<span class="rv-history-trail" aria-hidden="true">${history.entries.slice(-8).map(entry => `<i class="${entry.rating}"></i>`).join('')}</span>`;
+      button.setAttribute('aria-label', `已复习 ${history.count} 次，查看复习记录`);
+      const gap = history.averageGapDays === null ? '' : ` · 平均间隔 ${history.averageGapDays < 1 ? '不到 1' : history.averageGapDays.toFixed(1)} 天`;
+      pop.innerHTML = `<h5>复习记录 <span>不含练习轮</span></h5>
+        <div class="rv-history-sum">${root.MemoKeepReviewHistory.RATINGS.map(rating => `<span><em class="${rating}">${history.counts[rating]}</em>${labels[rating]}</span>`).join('')}</div>
+        <div class="rv-history-list">${[...history.entries].reverse().map((entry, index) => `<div class="rv-history-row"><span>${dateLabel(entry.reviewedAt)}</span><em class="${entry.rating}">${labels[entry.rating]}</em><small>第 ${history.count - index} 次</small></div>`).join('')}</div>
+        <div class="rv-history-foot">首次复习 ${dateLabel(history.first.reviewedAt)}${gap}</div>`;
     }
 
     function updateProgress() {
@@ -121,7 +188,7 @@
       $('#reviewLater').hidden = Boolean(runtime.practice);
       $('#reviewDialog').classList.toggle('is-practice', Boolean(runtime.practice));
       const title = $('#reviewDialog .rv-title strong');
-      if (title) title.textContent = runtime.practice ? '再练一轮' : '今日复习';
+      if (title) title.textContent = reviewMode() === 'bedtime' ? '睡前回顾' : runtime.practice ? '再练一轮' : '今日复习';
       const card = state.read().cards.find(candidate => candidate.id === runtime.reviewQueue[runtime.reviewIndex]?.id);
       const sourceItem = state.knowledge.itemById(card.knowledgeItemId);
       const isPoint = card.cardType === 'point';
@@ -133,7 +200,7 @@
       // 知识点和卡片用同一个界面：标题代替问题，要点代替答案。
       $('#reviewDialog').classList.toggle('is-point', isPoint);
       const kind = $('#reviewDialog .rv-kind');
-      if (kind) kind.innerHTML = `<svg aria-hidden="true"><use href="#icon-${isPoint ? 'lightbulb' : 'layers'}"></use></svg>${isPoint ? '知识点' : '卡片'}${runtime.practice ? '<span class="rv-practice-badge">再练 · 不计入排期</span>' : ''}`;
+      if (kind) kind.innerHTML = `<svg aria-hidden="true"><use href="#icon-${isPoint ? 'lightbulb' : 'layers'}"></use></svg>${isPoint ? '知识点' : '卡片'}${runtime.practice ? `<span class="rv-practice-badge">${reviewMode() === 'bedtime' ? '不改排期' : '再练 · 不计入排期'}</span>` : ''}`;
       if (isPoint) {
         $('#reviewQuestion').textContent = card.question;
         const answer = $('#reviewAnswer');
@@ -179,7 +246,8 @@
       updateReviewMemoryPanel(false);
       updateReviewIntervals(card);
       refreshUndo();
-      runtime.reviewVoice?.onCard(card, { practice: Boolean(runtime.practice) });
+      runtime.reviewVoice?.onCard(card, { practice: Boolean(runtime.practice), quick: reviewMode() === 'bedtime' });
+      runtime.reviewRhythm?.onCard(card, { mode: reviewMode() });
     }
 
     function openReviewSourceDrawer() {
@@ -193,25 +261,9 @@
       $('#reviewSourceContent').innerHTML = richContent || '<p class="muted">暂无正文</p>';
       // 知识点只显示笔记里的这一节（标题到下一个同级标题），要点块按要点样式显示。
       if (runtime.reviewCurrentPoint) focusPointSection($('#reviewSourceContent'), runtime.reviewCurrentPoint);
+      hydrateNoteImages?.($('#reviewSourceContent'));
       $('#reviewSourceDrawer').classList.remove('hidden');
       $('#reviewDialogLayout').classList.add('source-open');
-    }
-
-    function focusPointSection(container, heading) {
-      const blocks = [...container.children];
-      const level = node => /^H[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
-      const start = blocks.findIndex(node => level(node) && node.textContent.trim() === heading);
-      if (start < 0) return;
-      let end = start + 1;
-      while (end < blocks.length && (!level(blocks[end]) || level(blocks[end]) > level(blocks[start]))) end++;
-      blocks.forEach((node, index) => { if (index < start || index >= end) node.remove(); });
-      const marker = /^\s*\[!(要点|summary)\]\s*$/i;
-      let inGist = false;
-      for (const node of [...container.children]) {
-        if (node.tagName === 'BLOCKQUOTE' && marker.test(node.textContent)) { inGist = true; node.classList.add('rv-gist-head'); node.textContent = '要点'; continue; }
-        if (inGist && node.tagName === 'BLOCKQUOTE') { node.classList.add('rv-gist-line'); continue; }
-        inGist = false;
-      }
     }
 
     function closeReviewSourceDrawer() {
@@ -236,7 +288,14 @@
       runtime.reviewAwaitingContinue = false;
       runtime.reviewMemoryPanel?.close();
       $('#reviewContinue').classList.add('hidden');
-      if (!operations().advanceAfterReview(runtime.reviewQueue[runtime.reviewIndex].id)) finishReviewSession();
+      const advance = () => { if (!operations().advanceAfterReview(runtime.reviewQueue[runtime.reviewIndex].id)) finishReviewSession(); };
+      // 段间休息：本段到点且还有下一张时，先休息再继续（番茄钟在跑时由番茄钟管）。
+      const hasNext = operations().findReviewIndex(1) !== null || operations().findReviewIndex(-1) !== null;
+      if (!runtime.practice && hasNext && runtime.reviewRhythm?.restDue()) {
+        runtime.reviewRhythm.showRest({ onContinue: advance, onStop: () => $('#reviewDialog .rv-close')?.click() });
+        return;
+      }
+      advance();
     }
 
     async function rateCard(rating) {
@@ -333,15 +392,17 @@
     // ---------- 再练一轮（design/prototype/memory-boost-20261112.md） ----------
     // 借用复习界面，但不改 FSRS 排期：只记录每条要点想起 / 没想起。结束后回到原来那一轮的完成页。
     const PRACTICE_STASH = ['reviewSessionKey', 'reviewQueue', 'reviewSessionResults', 'reviewScopeIds', 'reviewedCardIds', 'reviewIndex', 'reviewSessionPaused', 'reviewSessionStartedAt'];
-    function startPractice(ids, { fromOutcome = false } = {}) {
+    // mode：'bedtime' 睡前回顾（深色、两个评分按钮，没想起的标为难题，不改排程）。
+    function startPractice(ids, { fromOutcome = false, mode = null } = {}) {
       const wanted = [...new Set(ids || [])];
-      const cards = wanted.map(id => state.read().cards.find(card => card.id === id)).filter(card => card && card.status === 'active');
+      const byId = new Map(state.read().cards.map(card => [card.id, card]));
+      const cards = wanted.map(id => byId.get(id)).filter(card => card && card.status === 'active');
       if (!cards.length) { showToast('没有可以再练的卡片'); return false; }
       if ($('#reviewDialog').open || runtime.practice) return false;
       const stash = fromOutcome ? Object.fromEntries(PRACTICE_STASH.map(key => [key, runtime[key] instanceof Set ? new Set(runtime[key]) : structuredClone(runtime[key] ?? null)])) : null;
       // 再练中途关掉复习窗口：结束再练，回到原来那一轮的完成页。
       if (!runtime.practiceCloseBound) { runtime.practiceCloseBound = true; $('#reviewDialog').addEventListener('close', () => { if (runtime.practice) finishPractice(); }); }
-      runtime.practice = { stash, results: [] };
+      runtime.practice = { stash, results: [], mode };
       runtime.reviewQueue = cards; runtime.reviewIndex = 0; runtime.reviewedCardIds = new Set(); runtime.reviewSessionResults = [];
       runtime.reviewSessionPaused = false; runtime.reviewSessionStartedAt = now(); runtime.reviewAwaitingContinue = false;
       $('#reviewDialog').showModal();
@@ -352,8 +413,15 @@
       const points = runtime.reviewVoice?.pointResults?.() || null;
       const decided = (points || []).filter(point => point.got === true || point.got === false);
       runtime.reviewActionPending = true;
+      const bedtimeMiss = runtime.practice.mode === 'bedtime' && rating === 'again';
       try {
-        if (decided.length && typeof application !== 'undefined') await application.persistence.transact(data => { const target = data.cards.find(item => item.id === card.id); if (target) root.MemoKeepPointRecall?.record(target, points, now()); });
+        if ((decided.length || bedtimeMiss) && typeof application !== 'undefined') await application.persistence.transact(data => {
+          const target = data.cards.find(item => item.id === card.id);
+          if (!target) return;
+          if (decided.length) root.MemoKeepPointRecall?.record(target, points, now());
+          // 睡前没想起：标为难题，明天优先复习（不改排期）。
+          if (bedtimeMiss) root.MemoKeepReviewRhythm?.markHard(target, 'bedtime', now());
+        });
       } catch { setSaveStatus('练习记录未保存，不影响复习排期。'); }
       finally { runtime.reviewActionPending = false; }
       runtime.practice.results.push({ cardId: card.id, rating, got: decided.filter(point => point.got).length, total: decided.length });
@@ -366,13 +434,17 @@
       if (!practice) return;
       runtime.practice = null;
       runtime.reviewVoice?.reset();
+      runtime.reviewRhythm?.reset();
       runtime.reviewMemoryPanel?.close();
       $('#reviewDialog').classList.remove('is-practice');
       $('#answerArea').classList.add('hidden'); $('#ratings').classList.add('hidden');
       if ($('#reviewDialog').open) $('#reviewDialog').close();
       const got = practice.results.reduce((sum, item) => sum + item.got, 0), total = practice.results.reduce((sum, item) => sum + item.total, 0);
       const remembered = practice.results.filter(item => item.rating === 'good' || item.rating === 'easy').length;
-      if (practice.results.length) showToast(`再练完成：${practice.results.length} 张${total ? ` · 要点想起 ${got} / ${total} 条` : ` · 记住 ${remembered} 张`}`);
+      if (practice.mode === 'bedtime' && practice.results.length) {
+        const missed = practice.results.filter(item => item.rating === 'again').length;
+        showToast(`睡前回顾完成：记得 ${practice.results.length - missed} / ${practice.results.length}${missed ? `，没想起的 ${missed} 张明天先复习` : ''}`);
+      } else if (practice.results.length) showToast(`再练完成：${practice.results.length} 张${total ? ` · 要点想起 ${got} / ${total} 条` : ` · 记住 ${remembered} 张`}`);
       if (practice.stash) { Object.assign(runtime, practice.stash); finishReviewSession('summary'); }
       else renderAll();
     }
@@ -406,7 +478,7 @@
       stopOutcome: () => runtime.reviewOutcomeController?.stop(),
       closeOutcome: () => { if ($("#reviewResultDialog").open) $("#reviewResultDialog").close(); } };
   }
-  const api = { createReviewView };
+  const api = { createReviewView, focusPointSection };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(root.MemoKeepViews ||= {}, api);
 })(globalThis);

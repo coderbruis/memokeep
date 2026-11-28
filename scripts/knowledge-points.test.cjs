@@ -106,3 +106,72 @@ test('question: the card follows the question, keeps its key and progress, and r
   points.applySync(data, { createCard, isoNow: () => 't' });
   assert.deepEqual([card.question, 'pointHeading' in card], ['H', false]);
 });
+
+test('pointStatus: finds point cards through an index that follows saves and in-place changes', () => {
+  globalThis.MemoKeepKnowledgePoints = points;
+  require('../web/shell/knowledge-points.js');
+  const card = (id, pointKey, extra = {}) => ({ id, cardType: 'point', pointKey, pointOptIn: true, status: 'active', dueAt: 0, reviewCount: 2, ...extra });
+  const state = { persistence: { data: { cards: [card('c1', 'n#A'), { id: 'x', cardType: 'card' }], reviewRecords: [
+    { id: 'r1', cardId: 'c1', rating: 'hard', reviewedAt: '2026-11-01T00:00:00Z' }, { id: 'r2', cardId: 'c1', rating: 'good', reviewedAt: '2026-11-02T00:00:00Z' }, { id: 'r3', cardId: 'other', rating: 'again', reviewedAt: '2026-11-03T00:00:00Z' }] } } };
+  const features = globalThis.MemoKeepShell.createKnowledgePointFeatures({ state, config: { now: () => 1, $: () => null }, actions: { cardDueLabel: () => '', cardStage: () => '' }, env: {} });
+  assert.equal(features.pointStatus('n#A').card.id, 'c1');
+  assert.equal(features.pointStatus('n#A').lastRating, 'good');
+  assert.equal(features.pointStatus('n#B').status, 'off');
+  // 保存后换了新数组：新加入的要点能查到。
+  state.persistence.data = { ...state.persistence.data, cards: [...state.persistence.data.cards, card('c2', 'n#B')] };
+  assert.equal(features.pointStatus('n#B').card.id, 'c2');
+  // 同一个数组里原地改了要点键：不再返回旧卡片，新键能查到。
+  state.persistence.data.cards[0].pointKey = 'n#A2';
+  assert.equal(features.pointStatus('n#A').status, 'off');
+  assert.equal(features.pointStatus('n#A2').card.id, 'c1');
+  // 复习记录按卡片索引；记录数组换了以后重新读取。
+  state.persistence.data = { ...state.persistence.data, reviewRecords: [...state.persistence.data.reviewRecords, { id: 'r4', cardId: 'c1', rating: 'easy', reviewedAt: '2026-11-04T00:00:00Z' }] };
+  assert.equal(features.pointStatus('n#A2').lastRating, 'easy');
+});
+
+test('openPointNote waits for the editor and its scroll restore, then keeps the point heading in view', async () => {
+  globalThis.MemoKeepKnowledgePoints = points;
+  require('../web/shell/knowledge-points.js');
+  // 最小 DOM：滚动容器、编辑器根节点和标题，几何由 headingTop - scrollTop 计算。
+  const listeners = new Map(), frames = [], observers = [];
+  const scroller = { scrollTop: 0, clientHeight: 600, getBoundingClientRect: () => ({ top: 0 }),
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name) };
+  let headingTop = 2000, busy = 'true';
+  const editor = {};
+  const heading = { isConnected: true, offsetHeight: 30, textContent: ' 为什么要用状态图来编排 Agent？ ', closest: () => editor,
+    getBoundingClientRect: () => ({ top: headingTop - scroller.scrollTop }), animate() {} };
+  const other = { textContent: '如何防止 Agent 陷入死循环？' };
+  let mounted = false, selection = null;
+  const document = {
+    querySelector: selector => selector === '#librariesView' ? scroller : selector === '#inlineMarkdownNoteForm' ? (mounted ? { getAttribute: () => busy } : null) : selector === '#noteRichEditor' ? {} : null,
+    querySelectorAll: () => mounted ? [other, heading] : []
+  };
+  const quill = { isEnabled: () => true, getIndex: () => 40, setSelection: (...args) => { selection = args; } };
+  const window = {
+    requestAnimationFrame: fn => frames.push(fn),
+    ResizeObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } },
+    Quill: { find: node => node === heading ? { length: () => 16 } : quill }
+  };
+  const state = { editor: { editingMarkdownDocumentId: 'old' }, persistence: { data: { cards: [] } } };
+  const actions = { openWorkspaceNote: async id => { state.editor.editingMarkdownDocumentId = id; mounted = true; return true; } };
+  const features = globalThis.MemoKeepShell.createKnowledgePointFeatures({ state, config: { now: () => 1, $: () => null }, actions,
+    env: { document, window, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout } });
+  const opening = features.openPointNote({ cardType: 'point', pointDocumentId: 'note', pointHeading: '为什么要用状态图来编排 Agent？' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(frames.length, 0, 'does not position while the editor is still initializing');
+  busy = 'false';
+  await new Promise(resolve => setTimeout(resolve, 20));
+  // 编辑器自己的那一帧：把标签页的滚动位置恢复成 0。
+  scroller.scrollTop = 0; frames.shift()();
+  await new Promise(resolve => setImmediate(resolve)); frames.shift()();
+  assert.equal(await opening, true);
+  const expected = top => top - (600 - 30) / 3;
+  assert.equal(scroller.scrollTop, expected(2000), 'positioned after the restore, not overwritten by it');
+  assert.deepEqual(selection, [55, 0, 'silent'], 'caret at the end of the heading');
+  // 上方图片加载完，标题被推下去：继续对准。
+  headingTop = 2600; observers[0].fn();
+  assert.equal(scroller.scrollTop, expected(2600));
+  // 用户自己滚动后不再干预。
+  listeners.get('wheel')();
+  assert.equal(observers[0].off, true);
+});

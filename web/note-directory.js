@@ -156,20 +156,28 @@ function renderNoteDirectoryCard(doc, libraryName) {
   </article>`;
 }
 
+// 子目录里的笔记：标出它在当前目录下的位置（如「kafka / 副本」），当前目录自己的笔记不标。
+function noteDirectorySubPath(doc, library) {
+  if (!library || doc.knowledgeBaseId === library.id) return '';
+  const chain = MemoKeepDirectoryTree.ancestors(applicationShell.state.persistence.data.knowledgeBases, doc.knowledgeBaseId);
+  const start = chain.findIndex(item => item.id === library.id);
+  return chain.slice(start + 1).map(item => item.name).join(' / ');
+}
+
 function renderDocumentList(documents, library) {
   if (library?.noteTagScope) return renderTaggedNoteList(documents);
   const cards = noteDirectoryPreference.view === 'card';
-  if (cards) return `<div class="document-list note-directory-grid">${documents.map(doc => renderNoteDirectoryCard(doc)).join('')}</div>`;
+  if (cards) return `<div class="document-list note-directory-grid">${documents.map(doc => renderNoteDirectoryCard(doc, noteDirectorySubPath(doc, library))).join('')}</div>`;
   const rows = documents.map(doc => {
     const id = noteDirectoryAttribute(doc.id), title = noteDirectoryAttribute(doc.title);
     const size = applicationShell.actions.formatBytes(doc.metadata?.size ?? new TextEncoder().encode(String(doc.content || '')).length);
-    const count = noteDirectoryCardCount(doc);
+    const count = noteDirectoryCardCount(doc), subPath = noteDirectorySubPath(doc, library);
     const timestamp = noteDirectoryTimestamp(doc);
     const date = timestamp ? applicationShell.actions.formatDate(timestamp) : '未记录时间';
     const more = `<div class="document-actions"><button type="button" class="note-directory-more" data-note-directory-menu="${id}" aria-label="${title}的更多操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>`;
     return `<article class="document-row" data-document-row="${id}" data-open-document-row="${id}" role="button" tabindex="0" aria-label="打开笔记：${title}">
       <span class="doc-icon" aria-hidden="true">${noteFileIcon(doc)}</span>
-      <div class="document-summary"><div class="note-file-title-row"><h3 title="${title}">${title}</h3></div><p>${applicationShell.actions.escapeHtml(MemoKeepNoteFiles.of(doc).label)}</p>${renderDocumentNoteTags(doc)}</div>
+      <div class="document-summary"><div class="note-file-title-row"><h3 title="${title}">${title}</h3></div><p>${applicationShell.actions.escapeHtml(MemoKeepNoteFiles.of(doc).label)}${subPath ? `<span class="note-directory-sub-path" title="${noteDirectoryAttribute(subPath)}"> · ${applicationShell.actions.escapeHtml(subPath)}</span>` : ''}</p>${renderDocumentNoteTags(doc)}</div>
       <span class="note-directory-cell note-directory-size">${size}</span><span class="note-directory-cell note-directory-card-count">${noteDirectoryIcon('layers')}${count} 张</span><time class="note-directory-cell">${date}</time>${more}
     </article>`;
   }).join('');

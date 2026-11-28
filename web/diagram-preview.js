@@ -375,6 +375,7 @@ function openDiagramFullscreen(image, viewBox, trigger) {
   dialog.append(header, viewer);
   dialog.addEventListener('close', () => {
     controller.abort();
+    document.documentElement.classList.remove('diagram-fullscreen-open');
     dialog.remove();
     if (trigger.isConnected) trigger.focus({ preventScroll: true });
   }, { once: true });
@@ -384,6 +385,8 @@ function openDiagramFullscreen(image, viewBox, trigger) {
     event.stopPropagation();
   });
   document.body.append(dialog);
+  // 全屏时页面不滚动。用 class 而不是 html:has(...)：:has() 挂在 html 上，编辑区每插入一个节点都要重新判断。
+  document.documentElement.classList.add('diagram-fullscreen-open');
   dialog.showModal();
   viewer.querySelector('.diagram-viewport').focus({ preventScroll: true });
 }
@@ -556,7 +559,7 @@ function bindEditorDiagramPreview(root, column, { onEdit } = {}) {
   column.append(layer);
   const entries = new Map();
   const codeActionsLayer = column.querySelector('.note-code-copy-layer');
-  let timer, disposed = false;
+  let timer, frame = null, disposed = false;
   const position = () => {
     const parent = column.getBoundingClientRect();
     const blocks = [...root.querySelectorAll('.ql-code-block-container')];
@@ -657,6 +660,8 @@ function bindEditorDiagramPreview(root, column, { onEdit } = {}) {
     for (const [block, entry] of entries) {
       if (!retained.has(block)) { entry.actions?.style.removeProperty('--note-diagram-controls-width'); entry.host.remove(); entries.delete(block); }
     }
+    // 打开笔记时位置留到下一帧再量（整篇刚插入，同步量会多排一遍整页）。
+    if (previewInitially) { if (frame === null) frame = requestAnimationFrame(() => { frame = null; if (!disposed) position(); }); return; }
     position();
   };
   const observer = new MutationObserver(() => {
@@ -685,6 +690,7 @@ function bindEditorDiagramPreview(root, column, { onEdit } = {}) {
   return () => {
     disposed = true;
     clearTimeout(timer);
+    if (frame !== null) cancelAnimationFrame(frame);
     observer.disconnect();
     actionsObserver.disconnect();
     resize.disconnect();

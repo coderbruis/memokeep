@@ -125,7 +125,7 @@
 .diagram-minimap-frame { position: absolute; margin: 6px; border: 1.5px solid var(--blue, #3659d9); border-radius: 3px; background: color-mix(in srgb, var(--blue, #3659d9) 10%, transparent); pointer-events: none; box-sizing: border-box; }
 @media (max-width: 560px) { .diagram-minimap { display: none; } }
 
-html:has(.diagram-fullscreen-dialog[open]) { overflow: hidden; }
+html.diagram-fullscreen-open { overflow: hidden; }
 .diagram-fullscreen-dialog { position: fixed; inset: 0; box-sizing: border-box; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--canvas, #fff); color: var(--ink, #20232b); overflow: hidden; }
 .diagram-fullscreen-dialog[open] { display: flex; flex-direction: column; }
 .diagram-fullscreen-dialog::backdrop { background: var(--canvas, #fff); backdrop-filter: none; }

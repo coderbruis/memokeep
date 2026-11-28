@@ -192,6 +192,9 @@ function desktopEvent(name, callback) {
   };
 }
 
+const petCommand = (name, args) => invoke(`plugin:memokeep-workspace|pet_${name}`, args)
+  .catch(error => { throw bridgeError(error); });
+
 const pomodoroCommand = (name, args) => invoke(`plugin:memokeep-workspace|pomodoro_${name}`, args)
   .catch(error => { throw bridgeError(error); });
 
@@ -236,6 +239,8 @@ window.memoKeepDesktop = {
     return { revision: result.revision, record: result.data[collection]?.[0] || null };
   },
   searchContent,
+  // 粘贴为纯文本：WKWebView 不让网页在快捷键里直接读剪贴板，由宿主读取（只有文字）。
+  readClipboardText: () => invoke('plugin:memokeep-workspace|read_clipboard_text'),
   readLinkPreview: (url, options = {}) => invoke('plugin:memokeep-workspace|read_link_preview', { url, refresh: options.refresh === true })
     .catch(error => ({ error: error?.message || String(error) })),
   readLinkPreviewImage: url => invoke('plugin:memokeep-workspace|read_link_preview_image', { url })
@@ -273,7 +278,25 @@ window.memoKeepDesktop = {
   notify: input => invoke('plugin:memokeep-workspace|desktop_notify', {
     notification: typeof input === 'string' ? { title: 'MemoKeep', body: input } : input,
   }).catch(error => { console.warn('系统通知未发送', error); return false; }),
-  openApp: () => invoke('plugin:memokeep-workspace|open_app').catch(error => { throw bridgeError(error); }),
+  // 不带参数：把主窗口叫到前面；桌面伙伴带上页面（review / growth / memos / cards）时由主窗口打开那一页。
+  openApp: view => (view ? petCommand('open', { target: String(view) }) : invoke('plugin:memokeep-workspace|open_app')).catch(error => { throw bridgeError(error); }),
+  // 桌面伙伴（小久）：主窗口显示 / 隐藏；伙伴窗口自己读摘要、拖动、弹右键菜单。
+  showPet: () => petCommand('visible', { visible: true }),
+  hidePet: () => petCommand('visible', { visible: false }),
+  onPetEvent: callback => desktopEvent('workspace-pet', callback),
+  async readPetSummary() {
+    const data = (await readFields(['cards', 'settings'])).data || {};
+    const cards = Array.isArray(data.cards) ? data.cards : [], now = Date.now();
+    return {
+      dueCount: cards.filter(card => card.status === 'active' && card.dueAt <= now).length,
+      cardCount: cards.length,
+      growth: globalThis.MemoKeepDomain?.engagementSummary?.({ ...data, cards }, now),
+    };
+  },
+  getPetPosition: async () => (await petCommand('position')) || { x: 0, y: 0 },
+  setPetPosition: (position, save = false) => petCommand('move', { x: Number(position?.x), y: Number(position?.y), save: save === true }),
+  showPetContextMenu: () => petCommand('menu'),
+  startReview: () => petCommand('open', { target: 'review' }),
   onRequestClose(callback) {
     return getCurrentWindow().onCloseRequested(event => {
       event.preventDefault();

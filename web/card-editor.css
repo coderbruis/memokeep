@@ -1,19 +1,19 @@
 /* Shared immersive controls; card writing styles stay scoped to card mode. */
 .clean-note-editor[data-editor-mode="note"] .card-editor-only { display: none; }
 
-.shell:has(#librariesView.editing-card-note:not(.hidden)) {
+.shell[data-libraries~="editing-card-note"] {
   height: 100dvh;
   background: #fff;
   transition: none;
 }
 
-.shell:has(#librariesView.editing-note.card-editor-immersive:not(.hidden)) {
+.shell[data-libraries~="editing-note"][data-libraries~="card-editor-immersive"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 
-.shell:has(#librariesView.editing-note.card-editor-immersive:not(.hidden)) > header { display: none; }
+.shell[data-libraries~="editing-note"][data-libraries~="card-editor-immersive"] > header { display: none; }
 
 #librariesView.editing-note.card-editor-immersive { grid-column: 1; }
 
@@ -429,7 +429,7 @@
 }
 
 @media (max-width: 680px) {
-  html:not(.note-window) .shell:has(#librariesView.editing-card-note:not(.card-editor-immersive):not(.hidden)) {
+  html:not(.note-window) .shell[data-libraries~="editing-card-note"]:not([data-libraries~="card-editor-immersive"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -536,7 +536,9 @@
 #librariesView.note-eye-mode .note-outline-header { border-color:#dedbcd; }
 #librariesView.note-eye-mode .note-outline-title,
 #librariesView.note-eye-mode .note-outline-item { color:#555d4c; }
-#librariesView.note-eye-mode .note-outline-item:is(:hover,.active),
+#librariesView.note-eye-mode .note-outline-item.trail { color:#3f4734; }
+#librariesView.note-eye-mode .note-outline-item.active { background:color-mix(in srgb,#e0e6d4 60%,transparent); color:#536e41; }
+#librariesView.note-eye-mode .note-outline-item:hover,
 #librariesView.note-eye-mode .note-outline-pin:is(:hover,:focus-visible,.active) { background:#e0e6d4; color:#536e41; }
 #librariesView.note-eye-mode .note-outline-item.active::before { background:#7a9364; }
 #librariesView.note-eye-mode .note-outline-list { scrollbar-color:#c9ccba transparent; }

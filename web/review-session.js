@@ -1,13 +1,18 @@
 // Shared persisted rounds for the main and quick-review windows.
 const ReviewSession = {
   day(at = Date.now()) { return new Date(at).toLocaleDateString('en-CA'); },
+  // 复习顺序：新建的卡（还没复习过）先学，其次按到期时间，越早到期越靠前。
+  isNew(card) { return !Number(card?.reviewCount || 0); },
+  priority(cards) { return [...cards].sort((a, b) => (this.isNew(b) - this.isNew(a)) || Number(a.dueAt) - Number(b.dueAt)); },
+  // 已经按别的规则排好（难题在前、混合章节）时，只把新卡整体挪到最前，其余相对顺序不变。
+  newFirst(cards) { const list = [...cards]; return [...list.filter(card => this.isNew(card)), ...list.filter(card => !this.isNew(card))]; },
   pending(data, scopeIds, at = Date.now()) {
     const end = new Date(at); end.setHours(23, 59, 59, 999);
     const scope = new Set(scopeIds || data.cards.map(card => card.id));
-    return data.cards.filter(card => scope.has(card.id) && card.status === 'active' && Number.isFinite(Number(card.dueAt)) && Number(card.dueAt) <= end.getTime())
-      .sort((a, b) => Number(a.dueAt) - Number(b.dueAt));
+    return this.priority(data.cards.filter(card => scope.has(card.id) && card.status === 'active' && Number.isFinite(Number(card.dueAt)) && Number(card.dueAt) <= end.getTime()));
   },
-  open(data, key, candidates, scopeIds = data.cards.map(card => card.id), at = Date.now()) {
+  // options.ordered：候选卡已经排好（新卡在前、混合章节、难题在前），按这个顺序选当前卡；默认新卡在前、再按到期时间。
+  open(data, key, candidates, scopeIds = data.cards.map(card => card.id), at = Date.now(), options = {}) {
     const stored = data.reviewSessions?.[key];
     const saved = stored && (!stored.day || stored.day === this.day(at)) ? stored : null;
     const scope = new Set(scopeIds);
@@ -16,7 +21,7 @@ const ReviewSession = {
     const results = Array.isArray(saved?.results) ? saved.results : [];
     const queue = [...new Set([...(saved?.queue || []).filter(id => valid.has(id)), ...due])];
     return { queue, results, done: queue.filter(id => !due.has(id)), scopeIds,
-      currentId: due.has(saved?.currentId) ? saved.currentId : [...candidates].sort((a, b) => Number(a.dueAt) - Number(b.dueAt)).find(card => due.has(card.id))?.id,
+      currentId: due.has(saved?.currentId) ? saved.currentId : (options.ordered ? [...candidates] : this.priority(candidates)).find(card => due.has(card.id))?.id,
       elapsedMs: Math.max(0, Number(saved?.elapsedMs) || 0), resumed: Boolean(saved) };
   },
   checkpoint(data, key, queue, results, currentId, elapsedMs, scopeIds, at = Date.now()) {
@@ -35,16 +40,18 @@ const ReviewSession = {
     const allPending = this.pending(data, null, at);
     const counts = Object.fromEntries(['again', 'hard', 'good', 'easy'].map(rating => [rating, rated.filter(result => result.rating === rating).length]));
     const ratedIds = new Set(rated.map(result => result.cardId));
-    const points = [...ratedIds].filter(id => data.cards.find(card => card.id === id)?.cardType === 'point').length;
+    const byId = new Map(data.cards.map(card => [card.id, card]));
+    const pendingSet = new Set(pending);
+    const points = [...ratedIds].filter(id => byId.get(id)?.cardType === 'point').length;
     return { cards: ratedIds.size, points, ratings: rated.length, counts,
       pending, ready: pending.filter(card => Number(card.dueAt) <= at), elapsedMs,
-      todayComplete: allPending.length === 0, outsidePending: allPending.filter(card => !pending.includes(card)).length,
+      todayComplete: allPending.length === 0, outsidePending: allPending.filter(card => !pendingSet.has(card)).length,
       last: rated.at(-1), deferred: results.filter(result => result.rating === 'later').length,
       // 本轮最后一次评为「忘记 / 有点难」的项目，完成页列在「需要再看」。
       // 「记住」但漏了要点的也算（design/prototype/memory-boost-20261112.md）。
       weak: [...rated.reduce((map, result) => map.set(result.cardId, result), new Map())]
         .filter(([, result]) => result.rating === 'again' || result.rating === 'hard' || Number(result.missed) > 0)
-        .map(([cardId, result]) => { const card = data.cards.find(item => item.id === cardId); return { cardId, rating: result.rating, missed: Number(result.missed) || 0, question: card?.question || '', kind: card?.cardType === 'point' ? 'point' : 'card' }; })
+        .map(([cardId, result]) => { const card = byId.get(cardId); return { cardId, rating: result.rating, missed: Number(result.missed) || 0, question: card?.question || '', kind: card?.cardType === 'point' ? 'point' : 'card' }; })
         .filter(item => item.question),
       tomorrow: this.dueTomorrow(data, at) };
   },
@@ -54,7 +61,7 @@ const ReviewSession = {
     return data.cards.filter(card => card.status === 'active' && Number(card.dueAt) >= start.getTime() && Number(card.dueAt) <= end.getTime()).length;
   },
   snapshot(card) {
-    return Object.fromEntries(['dueAt', 'lastReviewedAt', 'reviewCount', 'lapseCount', 'strength', 'schedulerVersion', 'schedulerData', 'schedulerResetAt', 'pointRecall']
+    return Object.fromEntries(['dueAt', 'lastReviewedAt', 'reviewCount', 'lapseCount', 'strength', 'schedulerVersion', 'schedulerData', 'schedulerResetAt', 'pointRecall', 'hardMark']
       .map(key => [key, structuredClone(card[key] ?? null)]));
   },
   undoCandidate(data, key) {

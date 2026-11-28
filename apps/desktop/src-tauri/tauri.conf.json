@@ -7,7 +7,7 @@
   "app": {
     "macOSPrivateApi": true,
     "windows": [{ "label": "main", "url": "web/index.html", "title": "MemoKeep Community Preview", "width": 1240, "height": 820, "maximized": true, "dragDropEnabled": true, "decorations": true, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 16, "y": 20 } }],
-    "security": { "capabilities": ["workspace-main", "pomodoro-float"] }
+    "security": { "capabilities": ["workspace-main", "pomodoro-float", "pet"] }
   },
   "bundle": { "active": false, "icon": ["../../../web/assets/app-icon.png"] }
 }

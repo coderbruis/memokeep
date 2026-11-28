@@ -75,7 +75,7 @@ test('right-clicking a page tab in the open-tabs strip shows the same close menu
   const page = strip.querySelector('[data-workspace-tab-key="page:settings"] .workspace-page-tab-label');
   assert.equal(f.event(page, 'contextmenu', { clientX: 40, clientY: 30 }).defaultPrevented, true);
   assert.equal(f.isOpen(), true);
-  assert.deepEqual([...f.menu.querySelectorAll('[data-tab-menu-action]')].map(button => button.textContent), ['关闭其他', '关闭当前', '关闭全部']);
+  assert.deepEqual([...f.menu.querySelectorAll('[data-tab-menu-action]')].map(button => button.textContent), ['关闭其他', '关闭左侧', '关闭右侧', '关闭当前', '关闭全部']);
   assert.equal(f.menu.querySelector('[data-tab-menu-action="others"]').disabled, false);
   f.event(f.menu.querySelector('[data-tab-menu-action="others"]'), 'click'); await turn();
   assert.equal(f.isOpen(), false);
@@ -84,6 +84,22 @@ test('right-clicking a page tab in the open-tabs strip shows the same close menu
   f.event(strip.querySelector('[data-open-tab="two"]'), 'contextmenu', { clientX: 0, clientY: 0 });
   f.event(f.menu.querySelector('[data-tab-menu-action="all"]'), 'click'); await turn();
   assert.deepEqual(f.calls.at(-1), ['closeWorkspaceGroup', 'all', 'note:two'], 'note tabs in the strip get the menu as well');
+});
+
+test('close left / right are offered only when there are tabs on that side', async () => {
+  const f = viewFixture();
+  const strip = f.document.querySelector('#workspaceOpenTabs');
+  const keys = [...strip.querySelectorAll('[data-workspace-tab-key]')].map(row => row.dataset.workspaceTabKey);
+  const open = key => f.event(strip.querySelector(`[data-workspace-tab-key="${key}"] [data-open-tab], [data-workspace-tab-key="${key}"] .workspace-page-tab-label`), 'contextmenu', { clientX: 0, clientY: 0 });
+  const disabled = action => f.menu.querySelector(`[data-tab-menu-action="${action}"]`).disabled;
+  open(keys[0]);
+  assert.deepEqual([disabled('left'), disabled('right')], [true, false]);
+  f.event(f.menu.querySelector('[data-tab-menu-action="right"]'), 'click'); await turn();
+  assert.deepEqual(f.calls.at(-1), ['closeWorkspaceGroup', 'right', keys[0]]);
+  open(keys.at(-1));
+  assert.deepEqual([disabled('left'), disabled('right')], [false, true]);
+  f.event(f.menu.querySelector('[data-tab-menu-action="left"]'), 'click'); await turn();
+  assert.deepEqual(f.calls.at(-1), ['closeWorkspaceGroup', 'left', keys.at(-1)]);
 });
 
 test('the active note bar menu covers page tabs and keeps the note-only fallback', async () => {
@@ -107,9 +123,9 @@ function groupFixture({ view = 'settings', cancelNotes = false } = {}) {
   const env = {
     window, document, openNoteTabs: [{ id: 'a' }, { id: 'b' }],
     application: { views: { tabs: { renderNoteTabs() {} } }, editor: { session: { leaveActiveNoteEditor: async () => true } } },
-    async closeNoteTabGroup(action, id) {
-      calls.push(['closeNoteTabGroup', action, id]);
-      if (!cancelNotes) env.openNoteTabs = env.openNoteTabs.filter(tab => action === 'others' ? tab.id === id : action === 'current' ? tab.id !== id : false);
+    async closeNoteTabGroup(action, id, only = null) {
+      calls.push(only ? ['closeNoteTabGroup', action, id, only] : ['closeNoteTabGroup', action, id]);
+      if (!cancelNotes) env.openNoteTabs = env.openNoteTabs.filter(tab => only ? !only.includes(tab.id) : action === 'others' ? tab.id === id : action === 'current' ? tab.id !== id : false);
     },
     async activateNoteTab(id) { calls.push(['activateNoteTab', id]); show('libraries'); return true; },
   };
@@ -158,4 +174,66 @@ test('closing the current page tab only affects that page, and pending work bloc
   assert.equal(await f.api.closeWorkspaceTabGroup('all', 'page:settings'), false);
   assert.equal(await f.api.closeWorkspaceTabGroup('others', 'page:missing'), false);
   assert.deepEqual(f.pages(), ['settings']);
+});
+
+test('close right / left follow the strip order across pages and notes', async () => {
+  const right = groupFixture();
+  assert.equal(JSON.stringify(right.api.getWorkspaceTabOrder()), JSON.stringify(['page:settings', 'page:plugins', 'note:a', 'note:b']));
+  assert.equal(await right.api.closeWorkspaceTabGroup('right', 'page:settings'), true);
+  assert.deepEqual(right.env.openNoteTabs, []);
+  assert.deepEqual(right.pages(), ['settings'], 'the page being viewed and everything left of it stay');
+  assert.equal(JSON.stringify(right.calls[0]), JSON.stringify(['closeNoteTabGroup', 'right', 'a', ['a', 'b']]));
+
+  // Viewing the settings page and closing everything left of note b: the viewed page goes, so note b becomes active.
+  const left = groupFixture();
+  assert.equal(await left.api.closeWorkspaceTabGroup('left', 'note:b'), true);
+  assert.deepEqual(left.env.openNoteTabs.map(tab => tab.id), ['b']);
+  assert.deepEqual(left.pages(), []);
+  assert.deepEqual(left.calls.at(-1), ['activateNoteTab', 'b']);
+
+  const first = groupFixture();
+  assert.equal(await first.api.closeWorkspaceTabGroup('left', 'page:settings'), false, 'nothing on the left');
+  const cancelled = groupFixture({ cancelNotes: true });
+  assert.equal(await cancelled.api.closeWorkspaceTabGroup('right', 'page:plugins'), false);
+  assert.deepEqual(cancelled.pages(), ['settings', 'plugins'], 'a cancelled unsaved-note prompt keeps every tab');
+});
+
+// 知识库（目录页）也是常驻标签，可关闭、右键。它和笔记编辑器共用 librariesView：
+// 打开笔记时选中的是笔记标签，打开笔记也不会顺带生成「知识库」标签。
+test('the knowledge base directory is a page tab that yields to an open note', () => {
+  const state = { shell: {}, persistence: {}, editor: { editingMarkdownDocumentId: 'note-1' } };
+  const pageTabs = loadPageTabs()({
+    state, config: { $: selector => selector === '.shell > .view:not(.hidden)' ? { id: 'librariesView' } : null },
+    actions: { escapeHtml }, env: { window: {}, openNoteTabs: [{ id: 'note-1' }] },
+  });
+  pageTabs.rememberPageTab('libraries');
+  assert.equal(state.shell.pageTabs.length, 0, 'opening a note does not add a 知识库 tab');
+  state.editor.editingMarkdownDocumentId = null;
+  pageTabs.rememberPageTab('libraries');
+  assert.deepEqual(JSON.parse(JSON.stringify(state.shell.pageTabs)), [{ id: 'libraries', view: 'libraries' }]);
+  const markup = () => pageTabs.workspacePageTabItems()[0].markup;
+  assert.match(markup(), /workspace-page-tab is-active/);
+  assert.match(markup(), /data-close-page-tab="libraries"/);
+  assert.match(markup(), /知识库/);
+  state.editor.editingMarkdownDocumentId = 'note-1';
+  assert.doesNotMatch(markup(), /is-active/, 'while a note is open its own tab is the selected one');
+  pageTabs.restorePageTabs([{ id: 'libraries', view: 'libraries' }]);
+  assert.equal(state.shell.pageTabs.length, 1);
+});
+
+// 今天、备忘录、收藏、计划等页面都是普通标签（可关闭、右键），名称和图标取标题栏登记的那一项；文件预览不留标签。
+test('every registered page becomes an ordinary tab, except the transient file preview', () => {
+  const document = require('@mixmark-io/domino').createDocument(`<main class="shell">
+    <div class="workspace-titlebar">${[['home', 'sun', '今天'], ['memos', 'list-checks', '备忘录'], ['favorites', 'star', '收藏'], ['plans', 'calendar-days', '计划'], ['filePreview', 'file-text', '文件预览']]
+      .map(([page, icon, label]) => `<span data-workspace-page="${page}"><svg><use href="#icon-${icon}"></use></svg>${label}</span>`).join('')}</div>
+    ${['home', 'memos', 'favorites', 'plans', 'filePreview'].map(page => `<section id="${page}View" class="view"></section>`).join('')}</main>`);
+  const state = { shell: {}, persistence: {}, editor: {} };
+  const pageTabs = loadPageTabs()({ state, config: { $: selector => document.querySelector(selector) }, actions: { escapeHtml }, env: { window: {}, openNoteTabs: [] } });
+  assert.deepEqual(['home', 'memos', 'favorites', 'plans'].map(page => { const info = pageTabs.pageTabInfo(page); return [info.label, info.icon]; }),
+    [['今天', 'sun'], ['备忘录', 'list-checks'], ['收藏', 'star'], ['计划', 'calendar-days']]);
+  assert.equal(pageTabs.pageTabInfo('filePreview'), null);
+  assert.equal(pageTabs.pageTabInfo('missing'), null);
+  for (const page of ['home', 'memos', 'plans', 'filePreview']) pageTabs.rememberPageTab(page);
+  assert.deepEqual(Array.from(state.shell.pageTabs, tab => tab.id), ['home', 'memos', 'plans']);
+  assert.match(pageTabs.workspacePageTabItems().map(item => item.markup).join(''), /data-close-page-tab="memos"/);
 });

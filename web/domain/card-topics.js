@@ -36,11 +36,17 @@
   }
 
   // 卡片所在的主题和技术点：{ groupId, groupName, topicId, topicName, pointId, pointName }。
+  // 用户在看板上给主题改的显示名（settings.cardTopicNames，键是主题 id），只影响看板，不改知识库本身。
+  function topicName(data, id, fallback) {
+    const name = data?.settings?.cardTopicNames?.[id];
+    return typeof name === 'string' && name.trim() ? name.trim() : fallback;
+  }
   function topicOf(card, data, index = indexOf(data)) {
     const { path, point } = locate(card, index);
-    if (!path.length) return { groupId: 'other', groupName: OTHER, topicId: 'unfiled', topicName: '未分类', pointId: point.id, pointName: point.name };
-    if (path.length === 1) return { groupId: 'other', groupName: OTHER, topicId: `${path[0].kind}:${path[0].id}`, topicName: path[0].name, pointId: point.id, pointName: point.name };
-    return { groupId: `${path[0].kind}:${path[0].id}`, groupName: path[0].name, topicId: `${path[1].kind}:${path[1].id}`, topicName: path[1].name, pointId: point.id, pointName: point.name };
+    const at = (groupId, groupName, topicId, fallback) => ({ groupId, groupName, topicId, topicName: topicName(data, topicId, fallback), pointId: point.id, pointName: point.name });
+    if (!path.length) return at('other', OTHER, 'unfiled', '未分类');
+    if (path.length === 1) return at('other', OTHER, `${path[0].kind}:${path[0].id}`, path[0].name);
+    return at(`${path[0].kind}:${path[0].id}`, path[0].name, `${path[1].kind}:${path[1].id}`, path[1].name);
   }
 
   // 最近 5 次里有 2 次以上「忘记」= 薄弱（常忘）。

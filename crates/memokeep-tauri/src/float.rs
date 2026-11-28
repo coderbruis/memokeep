@@ -35,16 +35,16 @@ static PASS_THROUGH: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) struct Point {
-    x: f64,
-    y: f64,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Area {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub(crate) struct Area {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 fn size(name: &str) -> (f64, f64) {
@@ -56,7 +56,7 @@ fn size(name: &str) -> (f64, f64) {
 }
 
 /// Work areas in logical points; macOS places every display in one point space.
-fn areas<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
+pub(crate) fn areas<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
     app.available_monitors()
         .unwrap_or_default()
         .iter()
@@ -74,7 +74,7 @@ fn areas<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
 }
 
 /// Keeps the whole window inside the work area nearest to its centre; it is not snapped to edges.
-fn clamp(point: Point, width: f64, height: f64, areas: &[Area]) -> Point {
+pub(crate) fn clamp(point: Point, width: f64, height: f64, areas: &[Area]) -> Point {
     let (cx, cy) = (point.x + width / 2.0, point.y + height / 2.0);
     let distance = |area: &Area| {
         let dx = (area.x - cx).max(cx - (area.x + area.width)).max(0.0);
@@ -174,7 +174,41 @@ fn create<R: Runtime>(
             && url.path() == "/web/pomodoro-float.html"
     })
     .build()?;
+    #[cfg(target_os = "macos")]
+    above_menu_bar(app, at);
     Ok(())
+}
+
+/// macOS keeps floating-level windows below the menu bar, so the transparent
+/// tooltip room pushed the timer HEADROOM points lower than the work area top
+/// and it could never be dragged up to the menu bar. Status-bar windows are not
+/// constrained; the timer itself is still clamped to the work area, and only
+/// the empty room (which lets clicks pass through) may sit over the menu bar.
+/// Menus still open above it.
+#[cfg(target_os = "macos")]
+fn above_menu_bar<R: Runtime>(app: &AppHandle<R>, at: Point) {
+    /// NSStatusWindowLevel.
+    const STATUS_WINDOW_LEVEL: isize = 25;
+    let Some(window) = app.get_webview_window(POMODORO_FLOAT) else {
+        return;
+    };
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = target.ns_window() else {
+            return;
+        };
+        if pointer.is_null() {
+            return;
+        }
+        // SAFETY: a live NSWindow owned by the window above, used on the main thread.
+        #[allow(unsafe_code)]
+        let () = unsafe {
+            let ns_window = &*pointer.cast::<objc2::runtime::AnyObject>();
+            objc2::msg_send![ns_window, setLevel: STATUS_WINDOW_LEVEL]
+        };
+        // The window was placed while still constrained; place it again.
+        let _ = target.set_position(LogicalPosition::new(at.x, at.y - HEADROOM));
+    });
 }
 
 /// Opens, resizes or closes the timer window to match the committed timer view.

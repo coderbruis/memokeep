@@ -111,6 +111,21 @@
       renderedTabMarkup.set(list, markups);
     }
 
+    // 切换笔记时先把点中的标签标成选中、让浏览器画一帧，再拆旧编辑器、建新编辑器：点下去马上有反应，
+    // 旧笔记留在屏幕上直到新笔记就绪，不闪白。改动过的行在缓存里作废，下次正常渲染会按实际状态重画。
+    function previewActiveTab(id) {
+      const list = $('#noteTabsBar .note-tab-list'), cached = list && renderedTabMarkup.get(list);
+      if (!list) return;
+      Array.from(list.children).forEach((row, index) => {
+        if (!row.classList.contains('note-tab')) return;
+        const active = row.dataset.noteTabOrder === id;
+        if (row.classList.contains('is-active') === active) return;
+        row.classList.toggle('is-active', active);
+        row.querySelector('[role="tab"]')?.setAttribute('aria-selected', String(active));
+        if (cached) cached[index] = null;
+      });
+    }
+
     function renderNoteTabs(revealActive = false) {
       const bar = $('#noteTabsBar'); if (!bar) return;
       const lookup = tabLookup();
@@ -148,7 +163,8 @@
       const panel = $('#libraryContent');
       if (state.activeId) { panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', `noteTab-${state.activeId}`); }
       else { panel.removeAttribute('role'); panel.removeAttribute('aria-labelledby'); }
-      if (revealActive) bar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // 滚到当前标签要先排版：放到下一帧，和新笔记的首次排版合成一次，不在切换时多排一遍。
+      if (revealActive) platform.requestFrame(() => bar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
       renderOpenTabs(lookup);
       actions.rememberWorkspace?.();
     }
@@ -176,7 +192,7 @@
       const noteItems = tabs.map(tab => {
         const doc = tab.draftDocument || lookup.document(tab.id), title = doc?.title || '未命名笔记', recent = tab.id === lastActiveId;
         const disabled = state.actionPending || state.batchPending ? ' disabled' : '';
-        return { key: `note:${tab.id}`, markup: `<div class="workspace-open-tab${recent ? ' is-recent' : ''}" draggable="true" data-tauri-drag-region="false" data-workspace-tab-key="note:${escape(tab.id)}" title="拖动排序；Alt + Shift + 左右方向键调整位置"><button type="button" data-open-tab="${escape(tab.id)}" title="回到「${escape(title)}」${recent ? '（上次编辑）' : ''}"${disabled}>${tab.cardNotebookId ? '<svg aria-hidden="true"><use href="#icon-book-open-text"></use></svg>' : actions.fileIcon(doc)}<span>${escape(title)}</span>${tab.draftDocument || tab.dirty ? '<i class="note-tab-dirty" aria-label="未保存"></i>' : ''}</button><button type="button" class="workspace-open-tab-close" data-close-open-tab="${escape(tab.id)}" aria-label="关闭笔记：${escape(title)}" title="关闭标签"${disabled}><svg aria-hidden="true"><use href="#icon-x"></use></svg></button></div>` };
+        return { key: `note:${tab.id}`, markup: `<div class="workspace-open-tab${recent ? ' is-recent' : ''}" draggable="true" data-tauri-drag-region="false" data-workspace-tab-key="note:${escape(tab.id)}" title="拖动排序；Alt + Shift + 左右方向键调整位置"><button type="button" data-open-tab="${escape(tab.id)}" title="回到「${escape(title)}」"${disabled}>${tab.cardNotebookId ? '<svg aria-hidden="true"><use href="#icon-book-open-text"></use></svg>' : actions.fileIcon(doc)}<span>${escape(title)}</span>${tab.draftDocument || tab.dirty ? '<i class="note-tab-dirty" aria-label="未保存"></i>' : ''}</button><button type="button" class="workspace-open-tab-close" data-close-open-tab="${escape(tab.id)}" aria-label="关闭笔记：${escape(title)}" title="关闭标签"${disabled}><svg aria-hidden="true"><use href="#icon-x"></use></svg></button></div>` };
       });
       const items = [...pageItems, ...noteItems], ordered = actions.orderWorkspaceTabs?.(items) || items;
       if (!strip.querySelector('.workspace-open-tabs-list')) strip.innerHTML = '<div class="workspace-open-tabs-list" role="tablist" aria-label="已打开的标签" data-tauri-drag-region></div><button type="button" class="workspace-open-tab-add" data-new-open-tab aria-label="新建笔记" title="新建笔记"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button>';
@@ -305,7 +321,7 @@
       menu.setAttribute('popover', 'manual');
       menu.setAttribute('role', 'menu');
       menu.setAttribute('aria-label', '标签操作');
-      menu.innerHTML = '<button type="button" role="menuitem" data-tab-menu-action="others">关闭其他</button><button type="button" role="menuitem" data-tab-menu-action="current">关闭当前</button><button type="button" role="menuitem" data-tab-menu-action="all">关闭全部</button>';
+      menu.innerHTML = '<button type="button" role="menuitem" data-tab-menu-action="others">关闭其他</button><button type="button" role="menuitem" data-tab-menu-action="left">关闭左侧</button><button type="button" role="menuitem" data-tab-menu-action="right">关闭右侧</button><button type="button" role="menuitem" data-tab-menu-action="current">关闭当前</button><button type="button" role="menuitem" data-tab-menu-action="all">关闭全部</button>';
       platform.document.body.append(menu);
       // One menu serves both tab strips (note bar and the open-tabs strip) and targets tabs by workspace key: note:<id> or page:<id>.
       let contextTabKey = null, contextHost = null;
@@ -325,12 +341,16 @@
         if (state.actionPending || state.batchPending || state.saving || actions.workspaceTabsPending?.()) return;
         contextTabKey = row.dataset.workspaceTabKey;
         contextHost = row.closest('#noteTabsBar, #workspaceOpenTabs');
-        menu.querySelector('[data-tab-menu-action="others"]').disabled = siblingRows(row).length < 2;
+        const rows = siblingRows(row), position = rows.indexOf(row);
+        menu.querySelector('[data-tab-menu-action="others"]').disabled = rows.length < 2;
+        // 最左边的标签没有「左侧」，最右边的没有「右侧」。
+        menu.querySelector('[data-tab-menu-action="left"]').disabled = position <= 0;
+        menu.querySelector('[data-tab-menu-action="right"]').disabled = position < 0 || position >= rows.length - 1;
         menu.showPopover();
         const bounds = menu.getBoundingClientRect();
         menu.style.left = `${Math.max(8, Math.min(x, platform.window.innerWidth - bounds.width - 8))}px`;
         menu.style.top = `${Math.max(8, Math.min(y, platform.window.innerHeight - bounds.height - 8))}px`;
-        // 只有一个标签时「关闭其他」不可用，焦点落在第一个能用的。
+        // 只有一个标签时「关闭其他」「关闭左侧」「关闭右侧」不可用，焦点落在第一个能用的。
         menu.querySelector('button:not(:disabled)').focus({ preventScroll: true });
       };
       platform.document.addEventListener('contextmenu', event => {
@@ -434,7 +454,7 @@
         event.preventDefault(); list.scrollLeft += event.deltaY || event.deltaX;
       }, { passive: false });
     }
-    return { mountNoteTabControls, renderNoteTabs, renderOpenTabsStrip, bindNoteTabWindowDrag, bindNoteTabs, reorderNoteTabs };
+    return { mountNoteTabControls, renderNoteTabs, previewActiveTab, renderOpenTabsStrip, bindNoteTabWindowDrag, bindNoteTabs, reorderNoteTabs };
   }
   const api = { createNoteTabView };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

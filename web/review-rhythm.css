@@ -1,0 +1,34 @@
+/* 复习节奏（review-rhythm-view.js）：难题标、我的经历、本段计时、段间休息、睡前回顾。 */
+html #reviewDialog.rv2 .review-box { position: relative; }
+html #reviewDialog.rv2 .rv-hard { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--rv-again) 12%, var(--canvas)); color: var(--rv-again); font-size: 11.5px; font-weight: 600; }
+html #reviewDialog.rv2 .rv-hard[hidden], html #reviewDialog.rv2 .rv-segment[hidden], html #reviewDialog.rv2 .rv-recall-note[hidden], html #reviewDialog.rv2 .rv-rest[hidden] { display: none; }
+html #reviewDialog.rv2 .rv-segment { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+/* 我的经历 */
+html #reviewDialog.rv2 .rv-recall-note { margin-top: 14px; }
+html #reviewDialog.rv2 .rv-recall-note-add { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+html #reviewDialog.rv2 .rv-recall-note-add:hover { color: var(--blue); }
+html #reviewDialog.rv2 .rv-recall-note svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html #reviewDialog.rv2 .rv-recall-note:has(.rv-recall-note-head) { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #7a5af5 8%, var(--canvas)); }
+html #reviewDialog.rv2 .rv-recall-note-head { display: flex; align-items: center; gap: 6px; color: #6b4fe0; font-size: 12.5px; font-weight: 600; }
+html #reviewDialog.rv2 .rv-recall-note-head .rv-text-btn { margin-left: auto; }
+html #reviewDialog.rv2 .rv-recall-note-text { margin: 4px 0 0; color: var(--ink); font-size: 14px; font-weight: 400; line-height: 1.6; white-space: pre-wrap; }
+html #reviewDialog.rv2 .rv-recall-note textarea { width: 100%; margin-top: 6px; padding: 8px 10px; border: 1px solid color-mix(in srgb, #7a5af5 25%, var(--line)); border-radius: 8px; background: var(--canvas); color: var(--ink); font: inherit; resize: vertical; }
+html #reviewDialog.rv2 .rv-recall-note-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+html[data-appearance="dark"] #reviewDialog.rv2 .rv-recall-note-head { color: #b6a5ff; }
+
+/* 段间休息 */
+html #reviewDialog.rv2 .rv-rest { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--canvas) 96%, transparent); backdrop-filter: blur(4px); }
+html #reviewDialog.rv2 .rv-rest-box { width: min(420px, 90%); text-align: center; }
+html #reviewDialog.rv2 .rv-rest-sub, html #reviewDialog.rv2 .rv-rest-today { margin: 0; color: var(--muted); font-size: 13px; }
+html #reviewDialog.rv2 .rv-rest-clock { margin: 6px 0; color: var(--ink); font-size: 46px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+html #reviewDialog.rv2 .rv-rest-tips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 8px 0 14px; }
+html #reviewDialog.rv2 .rv-rest-tips span { padding: 5px 12px; border-radius: 16px; background: var(--hover); color: var(--muted); font-size: 12.5px; }
+html #reviewDialog.rv2 .rv-rest-actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+html #reviewDialog.rv2 .rv-rest-actions button { height: 36px; padding: 0 16px; border-radius: 8px; font-size: 13px; }
+
+/* 睡前回顾：深色、只留「没想起 / 记得」 */
+html #reviewDialog.rv2.is-bedtime { --canvas: #2b2f45; --ink: #eef0f8; --muted: #a8acc3; --line: #3f4462; --hover: #3a3f5c; color-scheme: dark; }
+html #reviewDialog.rv2.is-bedtime .review-box { background: var(--canvas); color: var(--ink); }
+html #reviewDialog.rv2.is-bedtime .rating-option[hidden] { display: none; }
+html #reviewDialog.rv2.is-bedtime .rv-rates { grid-template-columns: repeat(2, minmax(0, 1fr)); }

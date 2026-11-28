@@ -4,22 +4,43 @@
     state.shell.workspaceTabOrder = [];
     let bound = false;
     const currentView = () => config.$('.shell > .view:not(.hidden)')?.id.replace(/View$/, '');
+    // 正在显示的页面标签。知识库页在编辑笔记时算笔记标签，不算「知识库」。
+    const activePageTabId = () => {
+      const view = currentView();
+      if (view === 'libraries' && state.editor.editingMarkdownDocumentId) return null;
+      return pageTabInfo(view)?.id || null;
+    };
     const escape = value => actions.escapeHtml(String(value)).replace(/"/g, '&quot;');
 
     function pageTabInfo(name) {
       if (config.isNoteWindow || typeof name !== 'string') return null;
       const id = actions.editionNavigationSection?.(name) || name;
       if (id === 'settings') return { id, view: id, label: '设置与偏好', icon: 'settings', available: true };
+      // 记忆卡片常驻标签：切到笔记或别的标签后还留在标签栏，点一下回来（和设置一样，关掉才消失）。
+      if (id === 'cards') return { id, view: id, label: '记忆卡片', icon: 'layers', available: true };
+      // 知识库（目录页）也是常驻标签。笔记编辑器和目录共用 librariesView：打开笔记时选中的是笔记标签，见 activePageTabId。
+      if (id === 'libraries') return { id, view: id, label: '知识库', icon: 'book-open', available: true };
       const manifests = env.window.MemoKeepPlugins || [];
       if (id === 'plugins') return manifests.length ? { id, view: id, label: '插件', icon: 'puzzle', available: true } : null;
       const plugin = manifests.find(item => item.nav?.view === id);
-      if (!plugin || !config.$(`#${name}View`)) return null;
-      return { id, view: name, label: plugin.nav.label, icon: plugin.nav.icon, plugin: true,
-        available: actions.isPluginEnabled?.(plugin.feature) !== false };
+      if (plugin) {
+        if (!config.$(`#${name}View`)) return null;
+        return { id, view: name, label: plugin.nav.label, icon: plugin.nav.icon, plugin: true,
+          available: actions.isPluginEnabled?.(plugin.feature) !== false };
+      }
+      // 其余页面（今天、备忘录、收藏、计划、回收站……）都是普通标签：名称和图标取标题栏里登记的那一项，和顶部显示一致。
+      // 文件预览只是临时看一下拖进来的文件，不留标签（点回去只剩空页面）。
+      if (id === 'filePreview' || !/^[A-Za-z]+$/.test(name) || !config.$(`#${name}View`)) return null;
+      const entry = config.$(`.workspace-titlebar [data-workspace-page="${name}"]`);
+      if (!entry) return null;
+      const icon = entry.querySelector('use')?.getAttribute('href')?.replace(/^#icon-/, '') || 'file-text';
+      return { id, view: name, label: entry.textContent.trim(), icon, available: true };
     }
 
     function rememberPageTab(name) {
       const info = pageTabInfo(name); if (!info) return;
+      // 打开笔记（包括从搜索、复习里打开）也会切到 librariesView：不顺带生成「知识库」标签。
+      if (info.id === 'libraries' && state.editor.editingMarkdownDocumentId) return;
       getWorkspaceTabOrder();
       const tab = state.shell.pageTabs.find(tab => tab.id === info.id);
       if (tab) tab.view = info.view;
@@ -89,17 +110,19 @@
     }
 
     function workspacePageTabItems() {
-      const active = pageTabInfo(currentView())?.id;
+      const active = activePageTabId();
       return state.shell.pageTabs.map(tab => ({ key: `page:${tab.id}`, markup: tabMarkup(tab, active) })).filter(item => item.markup);
     }
 
     function syncPageTabChrome() {
       const top = config.$('#workspacePageTabs'), shell = config.$('.shell');
       if (!shell || config.isNoteWindow) return;
-      const view = currentView(), info = pageTabInfo(view);
-      const active = state.shell.pageTabs.some(tab => tab.id === info?.id) ? info.id : null;
-      if (active) shell.dataset.pageTabActive = active; else delete shell.dataset.pageTabActive;
-      shell.dataset.pageTabs = String(state.shell.pageTabs.length > 0);
+      const current = activePageTabId();
+      const active = state.shell.pageTabs.some(tab => tab.id === current) ? current : null;
+      // 值没变就不写：.shell 上的属性一改，整棵界面都要重算样式（笔记里每次回车都会走到这里）。
+      if (active) { if (shell.dataset.pageTabActive !== active) shell.dataset.pageTabActive = active; } else if ('pageTabActive' in shell.dataset) delete shell.dataset.pageTabActive;
+      const hasTabs = String(state.shell.pageTabs.length > 0);
+      if (shell.dataset.pageTabs !== hasTabs) shell.dataset.pageTabs = hasTabs;
       if (top) { top.hidden = true; if (top.childElementCount) top.replaceChildren(); }
       config.$('#noteTabsBar .note-page-tabs')?.remove();
       bindPageTabs();
@@ -145,7 +168,7 @@
       return runPageTabAction(async () => {
         const tabs = state.shell.pageTabs, index = tabs.findIndex(tab => tab.id === id);
         if (index < 0) return false;
-        if (pageTabInfo(currentView())?.id === id) {
+        if (activePageTabId() === id) {
           if (!await leaveCurrentPage()) return false;
           const order = getWorkspaceTabOrder(), position = order.indexOf(`page:${id}`);
           const candidates = [...order.slice(position + 1), ...order.slice(0, position).reverse()];
@@ -163,8 +186,9 @@
 
     // Right-click actions on the mixed tab strip: page and note tabs close together, matching note tab behavior.
     async function closeWorkspaceTabGroup(action, key) {
-      if (tabActionPending() || !['current', 'others', 'all'].includes(action) || !getWorkspaceTabOrder().includes(key)) return false;
+      if (tabActionPending() || !['current', 'others', 'all', 'left', 'right'].includes(action) || !getWorkspaceTabOrder().includes(key)) return false;
       const split = key.indexOf(':'), kind = key.slice(0, split), id = key.slice(split + 1);
+      if (action === 'left' || action === 'right') return closeWorkspaceTabSide(action, key, kind, id);
       if (action === 'current') {
         if (kind === 'page') return closePageTab(id);
         await env.closeNoteTabGroup('current', id);
@@ -177,11 +201,36 @@
         // An unsaved-note prompt was cancelled: keep the page tabs as they are.
         if (env.openNoteTabs.some(tab => tab.id !== keepNote)) return false;
       }
-      const current = pageTabInfo(currentView())?.id;
+      const current = activePageTabId();
       state.shell.pageTabs = state.shell.pageTabs.filter(tab => tab.id === keepPage || tab.id === current);
       if (current && current !== keepPage && state.shell.pageTabs.some(tab => tab.id === current) && !await closePageTab(current)) { refreshTabs(); return false; }
-      if (keepPage && pageTabInfo(currentView())?.id !== keepPage) await openPageTab(keepPage);
+      if (keepPage && activePageTabId() !== keepPage) await openPageTab(keepPage);
       else if (keepNote && (currentView() !== 'libraries' || state.editor.editingMarkdownDocumentId !== keepNote)) await env.activateNoteTab(keepNote);
+      refreshTabs();
+      return true;
+    }
+
+    // 关闭左侧 / 右侧：按标签栏的实际顺序，笔记和页面标签一起算。正在看的标签被关掉时切到右键点的那个。
+    async function closeWorkspaceTabSide(action, key, kind, id) {
+      const order = getWorkspaceTabOrder(), at = order.indexOf(key);
+      const victims = action === 'left' ? order.slice(0, at) : order.slice(at + 1);
+      if (!victims.length) return false;
+      const noteIds = victims.filter(item => item.startsWith('note:')).map(item => item.slice(5));
+      const pageIds = victims.filter(item => item.startsWith('page:')).map(item => item.slice(5));
+      const view = currentView(), editing = state.editor.editingMarkdownDocumentId;
+      const activeKey = view === 'libraries' && editing ? `note:${editing}` : activePageTabId() ? `page:${activePageTabId()}` : null;
+      if (noteIds.length) {
+        await env.closeNoteTabGroup(action, noteIds[0], noteIds);
+        // 有未保存笔记的提示被取消了：剩下的不再关。
+        if (env.openNoteTabs.some(tab => noteIds.includes(tab.id))) { refreshTabs(); return false; }
+      }
+      const current = activePageTabId();
+      state.shell.pageTabs = state.shell.pageTabs.filter(tab => !pageIds.includes(tab.id) || tab.id === current);
+      if (current && pageIds.includes(current) && !await closePageTab(current)) { refreshTabs(); return false; }
+      if (activeKey && victims.includes(activeKey)) {
+        if (kind === 'page') await openPageTab(id);
+        else await env.activateNoteTab(id);
+      }
       refreshTabs();
       return true;
     }

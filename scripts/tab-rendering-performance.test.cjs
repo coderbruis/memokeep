@@ -71,3 +71,19 @@ test('unchanged mixed open-tab strips retain controls, focus and horizontal scro
   assert.equal(list.scrollLeft, 245);
   assert.match(list.querySelector('[data-open-tab="draft"]').textContent, /New draft/);
 });
+
+test('a previewed active tab is lit immediately and the next render restores the real state', () => {
+  const h = createTabFixture({ notes: 3, tabs: 3 });
+  h.shell.state.editor.editingMarkdownDocumentId = 'note-0';
+  h.view.renderNoteTabs();
+  const row = id => h.document.querySelector(`[data-note-tab-order="${id}"]`);
+  const lit = () => Array.from(h.document.querySelectorAll('#noteTabsBar .note-tab.is-active'), item => item.dataset.noteTabOrder);
+  h.view.previewActiveTab('note-2');
+  assert.deepEqual(lit(), ['note-2']);
+  assert.equal(row('note-2').querySelector('[role="tab"]').getAttribute('aria-selected'), 'true');
+  assert.equal(row('note-0').querySelector('[role="tab"]').getAttribute('aria-selected'), 'false');
+  // The open was cancelled: re-rendering the unchanged state must repaint the previewed rows.
+  h.view.renderNoteTabs();
+  assert.deepEqual(lit(), ['note-0']);
+  assert.equal(row('note-2').querySelector('[role="tab"]').getAttribute('aria-selected'), 'false');
+});

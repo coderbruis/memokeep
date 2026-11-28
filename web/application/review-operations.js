@@ -13,10 +13,16 @@
         const planned = Array.isArray(planIds) ? new Set(planIds) : null;
         // options.key：单独复习某几张（比如笔记里的「现在复习」），不打断今天的整轮。
         runtime.reviewSessionKey = options.key ? String(options.key) : planned ? 'daily-plan' : scopeOnly === true && environment.cardScope.type !== 'all' ? `${environment.cardScope.type}:${environment.cardScope.id}${environment.cardScope.point ? `:${environment.cardScope.point}` : ''}` : 'all';
-        const candidates = (scopeOnly === true ? cardsInScope().filter(card => card.status === 'active' && card.dueAt <= now()) : dueCards()).filter(card => !planned || planned.has(card.id)).sort((a,b) => a.dueAt-b.dueAt);
+        const candidates = (scopeOnly === true ? cardsInScope().filter(card => card.status === 'active' && card.dueAt <= now()) : dueCards()).filter(card => !planned || planned.has(card.id));
+        const prioritized = ReviewSession.priority(candidates);
         runtime.reviewScopeIds = (scopeOnly === true ? cardsInScope() : store.data.cards).filter(card => !planned || planned.has(card.id)).map(card => card.id);
-        const session = ReviewSession.open(store.data, runtime.reviewSessionKey, candidates, runtime.reviewScopeIds);
-        runtime.reviewQueue = session.queue.map(id => store.data.cards.find(card => card.id === id) || { id });
+        // 新卡最先，其次按到期时间；已复习过的卡里难题在前，设置里开了「混合章节」时按知识库 / 笔记轮流出题（domain/review-rhythm.js）。
+        const rhythm = globalThis.MemoKeepReviewRhythm;
+        const arranged = !rhythm ? prioritized : store.data.settings?.reviewInterleave === true ? rhythm.interleave(prioritized, card => card.cardType === 'point' ? card.pointDocumentId || card.knowledgeBaseId || '' : card.knowledgeBaseId || card.cardNotebookId || '') : rhythm.hardFirst(prioritized);
+        const ordered = ReviewSession.newFirst(arranged);
+        const session = ReviewSession.open(store.data, runtime.reviewSessionKey, ordered, runtime.reviewScopeIds, now(), { ordered: true });
+        const byId = new Map(store.data.cards.map(card => [card.id, card]));
+        runtime.reviewQueue = session.queue.map(id => byId.get(id) || { id });
         runtime.reviewSessionResults = session.results;
         runtime.reviewedCardIds = new Set(session.done);
         runtime.reviewIndex = session.queue.indexOf(session.currentId);
@@ -56,9 +62,11 @@
       runtime.reviewActionPending = true;
       try {
         await readLatestReviewData();
-        const candidates = store.data.cards.filter(card => runtime.reviewScopeIds.includes(card.id) && card.status === 'active' && card.dueAt <= now());
+        const scope = new Set(runtime.reviewScopeIds);
+        const candidates = store.data.cards.filter(card => scope.has(card.id) && card.status === 'active' && card.dueAt <= now());
         const session = ReviewSession.open(store.data, runtime.reviewSessionKey, candidates, runtime.reviewScopeIds);
-        runtime.reviewQueue = session.queue.map(id => store.data.cards.find(card => card.id === id));
+        const byId = new Map(store.data.cards.map(card => [card.id, card]));
+        runtime.reviewQueue = session.queue.map(id => byId.get(id));
         runtime.reviewSessionResults = session.results; runtime.reviewedCardIds = new Set(session.done);
         const currentId = candidates.some(card => card.id === preferredId) ? preferredId : session.currentId;
         runtime.reviewIndex = session.queue.indexOf(currentId);
