@@ -112,78 +112,15 @@ npm run dist:mac      # 生成 DMG
 | **存储与服务** | Rust + SQLite：事务保存、备份恢复、Markdown 发布、链接抓取、系统文件打开 |
 | **开发与测试** | Node.js 24、Clippy、隔离的 Tauri WebView 验收 |
 
-### AI 学习助手架构
+### 整体架构
 
-AI 学习助手是 **Pro 的付费扩展**，建立在 Community 的本地数据和排程之上。下图中：
+<p align="center"><img src="docs/assets/architecture.svg" alt="MemoKeep 架构：界面层、Pro 本机服务、core 存储与桌面服务、外部服务" width="100%" /></p>
 
-- 🟩 **绿色【Community】**：本仓库开源的免费部分（MIT），Community 和 Pro 都包含；
-- 🟪 **紫色【Pro · 付费】**：Pro 私有部分，代码不在本仓库；
-- 🟧 **橙色**：外部大模型服务。
+图中绿色为 **Community**（本仓库，MIT 免费开源），紫色为 **Pro**（付费扩展，代码不在本仓库），橙色为外部服务和设备。
 
-```mermaid
-flowchart TB
-  subgraph UI["界面层 · WebView"]
-    direction LR
-    C_UI["笔记 · 卡片 · 复习 · 计划<br/>【Community】"]:::community
-    C_FSRS["FSRS 排程器<br/>到期 · 遗忘概率 · 记住率<br/>【Community】"]:::community
-    P_PANEL["AI 面板<br/>入口 · 对话 · 出处跳转 · 粘贴图片<br/>【Pro · 付费】"]:::pro
-    P_PROP["改动提案预览<br/>确认 / 放弃<br/>【Pro · 付费】"]:::pro
-  end
-
-  subgraph HOST["本机运行时 · Rust（Tauri 宿主）"]
-    direction LR
-    subgraph HARNESS["AI Harness【Pro · 付费】"]
-      P_SCH["调度器<br/>今日简报 · 笔记答疑 · 开放问题循环"]:::pro
-      P_CTX["上下文组装<br/>范围 · 检索片段 · 长度控制"]:::pro
-      P_GATE["权限关卡<br/>只读直接执行 · 写入只生成提案"]:::pro
-      P_TOOLS["工具<br/>检索笔记 · 读笔记 · 学习数据<br/>提议计划 / 卡片 / 插入笔记"]:::pro
-      P_MODEL["模型适配<br/>统一接口 · 流式输出"]:::pro
-    end
-    subgraph COMMUNITY["存储与服务【Community】"]
-      C_DB[("SQLite 正本<br/>笔记 · 卡片 · 计划")]:::community
-      C_FTS["FTS5 全文检索"]:::community
-      C_TX["事务写入<br/>备份 · 导出 · Markdown 发布"]:::community
-    end
-  end
-
-  P_OCR["本机图片文字识别<br/>macOS Vision<br/>【Pro · 付费】"]:::pro
-  LLM["大模型服务<br/>Claude 等"]:::ext
-
-  C_FSRS -- "学习数据快照" --> P_PANEL
-  P_OCR -- "图中文字" --> P_PANEL
-  P_PANEL -- "问题 · 范围 · 图片" --> P_SCH
-  P_SCH --> P_CTX
-  P_SCH --> P_GATE
-  P_GATE --> P_TOOLS
-  P_CTX -- "只读" --> C_DB
-  P_TOOLS -- "只读检索" --> C_FTS
-  P_SCH --> P_MODEL
-  P_MODEL -- "提示词与相关片段" --> LLM
-  LLM -- "流式回答" --> P_MODEL
-  P_TOOLS -- "改动提案" --> P_PROP
-  P_PROP -- "用户确认后写入" --> C_TX
-  C_UI -- "手动编辑" --> C_TX
-  C_TX --> C_DB
-
-  classDef community fill:#e8f5ec,stroke:#1f8a4c,stroke-width:1.5px,color:#14532d
-  classDef pro fill:#f1edfd,stroke:#6a4fd8,stroke-width:1.5px,color:#3b2a8a
-  classDef ext fill:#fdf4e7,stroke:#b4650b,stroke-width:1.5px,color:#6b3d07
-  style HARNESS fill:#faf8ff,stroke:#6a4fd8,stroke-width:2px,stroke-dasharray:6 4,color:#3b2a8a
-  style COMMUNITY fill:#f5fbf7,stroke:#1f8a4c,stroke-width:2px,color:#14532d
-```
-
-| 部分 | 版本 | 说明 |
-| --- | --- | --- |
-| 笔记、卡片、复习、计划界面 | Community | 基础学习功能，免费开源 |
-| FSRS 排程器 | Community | 到期、遗忘概率、记住率的唯一计算来源，AI 只读取它算好的数字 |
-| SQLite 正本、FTS5 全文检索、事务写入 | Community | 本地数据与写入路径；AI 的写入确认后也走这里 |
-| AI 面板、改动提案预览 | Pro · 付费 | 入口、对话、出处跳转、粘贴图片；改动必须用户确认 |
-| AI Harness（调度、上下文、权限、工具、模型适配） | Pro · 付费 | 本机 Rust 运行，只读数据，写入只生成提案 |
-| 本机图片文字识别 | Pro · 付费 | macOS Vision 在本机识别，图片不上传识别服务 |
-
-- **数字由代码算**：到期数量、遗忘概率、记住率由 FSRS 排程器算好后交给模型，模型只负责解释和安排，不编数字、不改排期。
-- **写入必须确认**：AI 只能读数据和生成改动提案；用户确认后，才和手动编辑走同一条事务写入，正常进入备份和导出。
-- **Community 保持独立**：Community 不含任何 AI 代码、模型依赖或 Pro 逻辑，可以独立构建和使用。
+- **Community 可以独立运行**：界面通过公共桥接直接调用 core 的存储与桌面服务，不依赖任何 Pro 代码。
+- **Pro 建立在 core 之上**：Pro 的本机服务只读 core 的数据，需要写入时与手动编辑走同一套事务，保证备份、导出和同步一致。
+- **AI 学习助手**（Pro，开发中）：到期数量、遗忘概率等数字由 FSRS 排程器计算，模型只负责解释和安排；AI 只能生成改动提案，用户确认后才写入。
 
 ## 参与贡献
 
