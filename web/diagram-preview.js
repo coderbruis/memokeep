@@ -429,21 +429,40 @@ function createDiagramViewer(image, viewBox, { allowFullscreen = true, resizeSig
   let viewportInitialized = Boolean(initialTransform);
   const percent = document.createElement('output');
   const autoHeight = () => !fullscreen && !viewer.closest('.note-diagram-inline-preview');
+  // 拖动和滚轮缩放时 pointermove/wheel 可能远高于刷新率（ProMotion 120Hz、合并事件），
+  // 每个事件都同步改 transform、读尺寸、改文字会反复强制布局；这里合并到每帧最多一次。
+  let paintFrame = 0, lastPercent = '', lastScale = NaN, interactTimer = 0;
+  const schedulePaint = () => { if (!paintFrame) paintFrame = requestAnimationFrame(() => { paintFrame = 0; paint(); }); };
+  // 悬停和交互期间把图片提升为独立合成层（全屏查看器由 CSS 常驻），平移只需合成，
+  // 不必每帧重新栅格化大尺寸 SVG（含 foreignObject 文字）。指针离开后再释放行内图表的图层。
+  const interacting = (active, delay = 0) => {
+    clearTimeout(interactTimer);
+    if (active) viewport.classList.add('is-interacting');
+    else if (delay) interactTimer = setTimeout(() => { if (!drag) viewport.classList.remove('is-interacting'); }, delay);
+    else viewport.classList.remove('is-interacting');
+  };
   const paint = () => {
-    image.style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
-    percent.textContent = `${Math.round(state.scale * 100)}%`;
+    if (paintFrame) { cancelAnimationFrame(paintFrame); paintFrame = 0; }
+    // 先读尺寸再写样式，避免写入 transform 后立即读取触发同步布局。
     const w = viewport.clientWidth, h = viewport.clientHeight;
+    image.style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
+    const label = `${Math.round(state.scale * 100)}%`;
+    if (label !== lastPercent) { lastPercent = label; percent.textContent = label; }
     const overflow = w > 0 && (width * state.scale > w + 1 || height * state.scale > h + 1);
-    minimap.hidden = !overflow;
-    fade.hidden = !(w > 0 && state.y + height * state.scale > h + 4 && state.y < h);
+    if (minimap.hidden === overflow) minimap.hidden = !overflow;
+    const fadeHidden = !(w > 0 && state.y + height * state.scale > h + 4 && state.y < h);
+    if (fade.hidden !== fadeHidden) fade.hidden = fadeHidden;
     if (overflow) {
       const ratio = thumbWidth / width;
       const left = Math.max(0, -state.x / state.scale), top = Math.max(0, -state.y / state.scale);
       const right = Math.min(width, (w - state.x) / state.scale), bottom = Math.min(height, (h - state.y) / state.scale);
-      frame.style.left = `${left * ratio}px`; frame.style.top = `${top * ratio}px`;
-      frame.style.width = `${Math.max(6, (right - left) * ratio)}px`; frame.style.height = `${Math.max(6, (bottom - top) * ratio)}px`;
+      // 用 transform 移动取景框（独立合成层）：改 left/top 会让整个小地图重绘，WebKit 每次都要重新渲染缩略图里的整张 SVG。
+      frame.style.transform = `translate(${left * ratio}px, ${top * ratio}px)`;
+      const frameWidth = `${Math.max(6, (right - left) * ratio)}px`, frameHeight = `${Math.max(6, (bottom - top) * ratio)}px`;
+      if (frame.style.width !== frameWidth) frame.style.width = frameWidth;
+      if (frame.style.height !== frameHeight) frame.style.height = frameHeight;
     }
-    onZoom?.(state.scale);
+    if (state.scale !== lastScale) { lastScale = state.scale; onZoom?.(state.scale); }
   };
   const center = () => ({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 });
   const zoom = (scale, anchor = center()) => { state = zoomDiagramTransform(state, scale, anchor); paint(); };
@@ -492,7 +511,8 @@ function createDiagramViewer(image, viewBox, { allowFullscreen = true, resizeSig
   minimap.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault(); minimap.setPointerCapture(event.pointerId); jump(event);
-    const move = next => jump(next);
+    let pending = null;
+    const move = next => { if (!pending) requestAnimationFrame(() => { const last = pending; pending = null; jump(last); }); pending = next; };
     minimap.addEventListener('pointermove', move);
     minimap.addEventListener('pointerup', () => minimap.removeEventListener('pointermove', move), { once: true });
   });
@@ -502,22 +522,28 @@ function createDiagramViewer(image, viewBox, { allowFullscreen = true, resizeSig
     event.preventDefault();
     const rect = viewport.getBoundingClientRect();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1) * (event.ctrlKey && !event.altKey ? 2.5 : 1);
-    zoom(state.scale * Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.004), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    state = zoomDiagramTransform(state, state.scale * Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.004), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    interacting(true); schedulePaint();
   }, { passive: false });
+  // 指针进入时就提前建好合成层，避免按下后的第一帧才栅格化整张图而顿一下。
+  viewport.addEventListener('pointerenter', () => interacting(true));
+  viewport.addEventListener('pointerleave', () => { if (!drag) interacting(false, 600); });
   viewport.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag) return;
     event.preventDefault(); viewport.focus({ preventScroll: true });
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    viewport.setPointerCapture(event.pointerId); viewport.classList.add('is-dragging');
+    viewport.setPointerCapture(event.pointerId); viewport.classList.add('is-dragging'); interacting(true);
   });
   viewport.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;
     state.x += event.clientX - drag.x; state.y += event.clientY - drag.y;
-    drag.x = event.clientX; drag.y = event.clientY; paint();
+    drag.x = event.clientX; drag.y = event.clientY; schedulePaint();
   });
   const stop = event => {
     if (!drag || event.pointerId !== drag.id) return;
     drag = null; viewport.classList.remove('is-dragging');
+    if (!viewport.matches(':hover')) interacting(false, 600);
+    if (paintFrame) paint();
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
   };
   viewport.addEventListener('pointerup', stop);
@@ -536,7 +562,7 @@ function createDiagramViewer(image, viewBox, { allowFullscreen = true, resizeSig
   if (resizeSignal) {
     const observer = new ResizeObserver(() => { if (viewer.isConnected && (!preserveViewport || !viewportInitialized)) { fit(); viewportInitialized = true; } });
     observer.observe(viewport);
-    resizeSignal.addEventListener('abort', () => observer.disconnect(), { once: true });
+    resizeSignal.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(paintFrame); paintFrame = 0; clearTimeout(interactTimer); }, { once: true });
   }
   requestAnimationFrame(() => { if (viewer.isConnected) { if (preserveViewport && viewportInitialized) paint(); else fit(); viewportInitialized = true; } });
   viewer.diagramControls = { zoom, fit, fitAll, getTransform: () => ({ ...state }) };

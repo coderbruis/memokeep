@@ -113,6 +113,45 @@
       }, { timeout: 2000 });
     };
 
+    // 切换标签会重建编辑器、重新载入整篇笔记：按内容缓存清洗后的 HTML 和转换出的 Delta，
+    // 切回最近打开过的笔记时省掉这两步（长笔记十几毫秒）。只留最近 8 篇；Delta 每次取用都复制一份，缓存不会被改动。
+    const noteLoadCache = { sanitized: new Map(), delta: new Map() };
+    const cachedNoteLoad = (cache, key, create) => {
+      let value = cache.get(key);
+      if (value === undefined) value = create();
+      else cache.delete(key);
+      cache.set(key, value);
+      if (cache.size > 8) cache.delete(cache.keys().next().value);
+      return value;
+    };
+
+    // 把 Delta 按段落切成几段：第一段约一屏多（40 行），其余每段约 20 行。不足 80 行的笔记不切。
+    // 每段都以普通段落开头：Quill 插入一段内容时，第一行的块格式是逐个补上的，以代码块、表格、列表开头
+    // 会丢掉代码块样式等属性（代码块被拆成两个）；普通段落开头没有这个问题，前一行是什么都不影响。
+    const splitNoteLoad = (ops, first = 40, size = 20) => {
+      const breaks = op => (typeof op.insert === 'string' ? op.insert.split('\n').length - 1 : 0);
+      if (ops.reduce((sum, op) => sum + breaks(op), 0) < first * 2) return [ops];
+      const nextLinePlain = index => {
+        for (let next = index + 1; next < ops.length; next++) {
+          if (typeof ops[next].insert !== 'string') return false;
+          if (ops[next].insert.includes('\n')) return !Object.keys(ops[next].attributes || {}).length;
+        }
+        return false;
+      };
+      const chunks = [[]];
+      let lines = 0, limit = first;
+      ops.forEach((op, index) => {
+        chunks.at(-1).push(op);
+        lines += breaks(op);
+        if (lines < limit || typeof op.insert !== 'string' || !op.insert.endsWith('\n') || !nextLinePlain(index)) return;
+        chunks.push([]);
+        lines = 0;
+        limit = size;
+      });
+      if (!chunks.at(-1).length) chunks.pop();
+      return chunks;
+    };
+
     const loadRichNote = async content => {
       if (!session.richEditor) return;
       const editor = session.richEditor, loadGeneration = session.richNoteLoadGeneration = (session.richNoteLoadGeneration || 0) + 1;
@@ -129,7 +168,7 @@
         }
 
         const template = env.window.document.createElement('template');
-        template.innerHTML = actions.sanitizeRichNoteContent(content);
+        template.innerHTML = cachedNoteLoad(noteLoadCache.sanitized, content, () => actions.sanitizeRichNoteContent(content));
         const storedImages = [...template.content.querySelectorAll('img')].map(image => ({
           element: image,
           id: image.dataset.memokeepImageId,
@@ -156,7 +195,39 @@
           if (image.id) image.element.setAttribute('src', cachedNoteImage(image.id)?.dataUrl || NOTE_IMAGE_PLACEHOLDER);
         });
         // Restore the complete document; paste conversion drops its final empty paragraph.
-        editor.setContents(editor.clipboard.convertHTML(template.innerHTML), 'silent');
+        const html = template.innerHTML;
+        // 图片已换成 data URL，带大图的笔记很大，不进缓存。
+        const convert = () => env.structuredClone(editor.clipboard.convertHTML(html).ops);
+        const ops = html.length > 5e5 ? convert() : cachedNoteLoad(noteLoadCache.delta, html, convert);
+        const Delta = env.window.Quill.import('delta'), chunks = splitNoteLoad(env.structuredClone(ops));
+        editor.setContents(new Delta(chunks[0]), 'silent');
+        if (chunks.length > 1) {
+          // 长笔记先画首屏，其余每帧补一段（每帧约 8ms，不掉帧）。补完前编辑器只读、保存用原文，
+          // 快照、撤销历史和要点块等增强都在补完后才建立，所以中途保存或切走都不会截断笔记。
+          const append = list => { editor.editor.insertContents(editor.getLength(), new Delta(list.flat())); editor.update('silent'); };
+          const view = config.$('#librariesView'), tab = env.openNoteTabs?.find(item => item.id === state.editor.editingMarkdownDocumentId);
+          const needed = (tab?.scrollTop || 0) + (view?.clientHeight || 900) * 1.5;
+          const firstContents = editor.getContents(), firstLength = firstContents.length();
+          let next = 1;
+          // 告诉代码块工具栏、大纲等：内容还在补，先别整篇量位置。
+          editor.root.dataset.memokeepLoading = '';
+          // 上次停在笔记深处：先同步补到能盖住那个位置，再画第一帧。
+          while (next < chunks.length && editor.root.offsetHeight < needed) append([chunks[next++]]);
+          session.richWorkspace?.classList.add('note-open-fade');
+          while (next < chunks.length) {
+            await new Promise(resolve => env.window.requestAnimationFrame(() => env.window.setTimeout(resolve, 0)));
+            if (!isCurrentLoad()) return;
+            const start = env.window.performance.now();
+            do append([chunks[next++]]);
+            while (next < chunks.length && env.window.performance.now() - start < 6);
+          }
+          delete editor.root.dataset.memokeepLoading;
+          // 底层插入不发 Quill 的变化事件。补发一次和一次性载入相同的静默事件：表格列宽等
+          // 监听 editor-change 的功能要据此处理后补进来的内容。
+          const { EDITOR_CHANGE, TEXT_CHANGE } = env.window.Quill.events;
+          editor.emitter.emit(EDITOR_CHANGE, TEXT_CHANGE, new Delta().retain(firstLength).concat(new Delta(chunks.slice(1).flat())), firstContents, 'silent');
+          features.scheduleOutlineHoverTargetPosition?.();
+        }
         // The body is visible while native image reads are pending. Keep each image's
         // identity in the document even on failure, so a later save/reopen can retry it.
         const editorImages = [...editor.root.querySelectorAll('img')];
@@ -178,6 +249,7 @@
         prefetchOpenTabImages();
       } finally {
         if (session.richNoteLoadGeneration === loadGeneration) {
+          delete editor.root.dataset.memokeepLoading;
           session.richEditorLoading = false;
           if (isCurrentLoad() && wasEnabled && !session.editorInitializing
               && !config.$('#librariesView').classList.contains('note-reading')) editor.enable(true);
@@ -345,7 +417,11 @@
         && !session.richEditor.root.contains(env.window.document.activeElement)));
       // 关掉系统的拼写检查、自动纠正和自动大写：macOS 会在编辑区弹出「Aasd ×」这类改写气泡，还会把句首字母改成大写。
       for (const [name, value] of [['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off']]) session.richEditor.root.setAttribute(name, value);
-      session.richContentObserver = new env.MutationObserver(records => { if (records.length) session.serializedRichNote = null; });
+      // 要点块（note-gist.js）给段落打的显示标记，序列化时会去掉，不算内容变化：
+      // 否则打开笔记时要点块刚打完标记，保存快照就得把整篇重新序列化一遍。
+      const displayOnlyAttributes = new Set(['data-gist', 'data-gist-hide', 'data-gist-gap', 'data-quote']);
+      session.richContentChanged = records => records.some(record => record.type !== 'attributes' || !displayOnlyAttributes.has(record.attributeName));
+      session.richContentObserver = new env.MutationObserver(records => { if (session.richContentChanged(records)) session.serializedRichNote = null; });
       env.bindNotePlainPaste(session.richEditor, actions.showToast);
       env.bindNoteMarkdownInputRules?.(session.richEditor);
       session.richContentObserver.observe(session.richEditor.root, { subtree: true, childList: true, characterData: true, attributes: true });
@@ -511,6 +587,11 @@
         { id: 'mermaid', label: '图表 · Mermaid', group: '插入', icon: '◇', keywords: 'mermaid 图表 流程图 架构图 拓扑图 时序图 思维导图 类图 ER diagram flowchart architecture topology' },
         { id: 'clean', label: '清除格式', group: '其他', icon: 'Tx', keywords: '清除 格式 clean' }
       ];
+      // 可选扩展命令（如 Pro 的「表格 · 从截图识别」）：社区版没有扩展时为空。run(index) 在删除斜杠文字后调用。
+      const extensionSlashCommands = (enhancements.slashCommands?.(session.richEditor) || [])
+        .filter(command => command && typeof command.id === 'string' && typeof command.run === 'function' && !slashCommands.some(item => item.id === command.id));
+      const tableCommand = slashCommands.findIndex(command => command.id === 'table');
+      slashCommands.splice(tableCommand + 1, 0, ...extensionSlashCommands.map(({ id, label, group, icon, keywords }) => ({ id, label, group, icon, keywords })));
       const recentSlashCommandIds = () => {
         try { return JSON.parse(env.localStorage.getItem('memokeep-recent-slash-commands') || '[]').slice(0, 3); }
         catch { return []; }
@@ -585,6 +666,7 @@
         } else if (id === 'image') session.richImageInput.click();
         else if (id === 'table') session.tableModule?.insertTable(3, 3);
         else if (id === 'clean') session.richEditor.removeFormat(state.start, 1, 'user');
+        else extensionSlashCommands.find(item => item.id === id)?.run(state.start);
         env.localStorage.setItem('memokeep-recent-slash-commands', JSON.stringify([id, ...recentSlashCommandIds().filter(item => item !== id)].slice(0, 3)));
         if (!['link', 'image'].includes(id)) session.richEditor.focus();
       };

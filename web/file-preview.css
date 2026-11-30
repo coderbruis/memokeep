@@ -100,6 +100,8 @@
 .diagram-viewport { position: relative; height: clamp(220px, 55vh, 560px); overflow: hidden; border-top: 1px solid var(--line, #e3e6ec); background-color: color-mix(in srgb, var(--hover, #f1f3f7) 45%, var(--canvas, #fff)); background-image: radial-gradient(color-mix(in srgb, var(--ink, #20232b) 9%, transparent) 1px, transparent 1.2px); background-size: 16px 16px; cursor: grab; touch-action: none; user-select: none; }
 .markdown-diagram > .diagram-viewer > .diagram-viewport { border-top: 0; }
 .diagram-viewport.is-dragging { cursor: grabbing; }
+/* 全屏查看器常驻独立合成层；行内图表只在指针悬停或交互时提升，避免一篇笔记多张图常驻大图层。 */
+.diagram-viewport.is-interacting .markdown-diagram-image, .diagram-fullscreen-dialog .diagram-viewport .markdown-diagram-image { will-change: transform; }
 .diagram-viewport:focus-visible { outline: 2px solid var(--blue, #3659d9); outline-offset: -2px; }
 .diagram-viewport .markdown-diagram-image { position: absolute; left: 0; top: 0; max-width: none; margin: 0; transform-origin: 0 0; pointer-events: none; }
 .diagram-viewport-fade { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; background: linear-gradient(transparent, color-mix(in srgb, var(--hover, #f1f3f7) 45%, var(--canvas, #fff))); pointer-events: none; }
@@ -122,7 +124,7 @@
 .diagram-toolbar-separator { width: 1px; height: 16px; margin: 0 2px; background: var(--line, #e3e6ec); }
 .diagram-minimap { position: absolute; left: 12px; bottom: 12px; z-index: 1; padding: 6px; border-radius: 10px; background: color-mix(in srgb, var(--canvas, #fff) 96%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink, #20232b) 9%, transparent), 0 4px 14px rgb(20 24 32 / 12%); cursor: pointer; touch-action: none; }
 .diagram-minimap-image { display: block; max-width: none; border-radius: 4px; opacity: .8; pointer-events: none; }
-.diagram-minimap-frame { position: absolute; margin: 6px; border: 1.5px solid var(--blue, #3659d9); border-radius: 3px; background: color-mix(in srgb, var(--blue, #3659d9) 10%, transparent); pointer-events: none; box-sizing: border-box; }
+.diagram-minimap-frame { position: absolute; left: 0; top: 0; will-change: transform; margin: 6px; border: 1.5px solid var(--blue, #3659d9); border-radius: 3px; background: color-mix(in srgb, var(--blue, #3659d9) 10%, transparent); pointer-events: none; box-sizing: border-box; }
 @media (max-width: 560px) { .diagram-minimap { display: none; } }
 
 html.diagram-fullscreen-open { overflow: hidden; }

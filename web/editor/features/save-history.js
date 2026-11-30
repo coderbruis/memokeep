@@ -8,7 +8,8 @@
       if (!session.richEditor || session.richEditorLoading) return session.richNoteContent;
       // Drain synchronous DOM changes too: image/table/code tools can change
       // attributes before MutationObserver's callback or Quill's next update.
-      if (session.richContentObserver?.takeRecords().length) session.serializedRichNote = null;
+      const records = session.richContentObserver?.takeRecords() || [];
+      if (records.length && (session.richContentChanged?.(records) ?? true)) session.serializedRichNote = null;
       if (session.serializedRichNote !== null) return session.serializedRichNote;
       // Inert serialization keeps original cover URLs without starting browser network requests.
       const template = session.richEditor.root.ownerDocument?.createElement('template');

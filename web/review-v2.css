@@ -43,9 +43,9 @@ html #reviewDialog.rv2 #reviewSource { min-width: 0; margin: 0; overflow: hidden
 html #reviewDialog.rv2 #reviewQuestion { margin: 0; color: var(--ink); font-size: 24px; font-weight: 650; line-height: 1.45; letter-spacing: -.01em; text-align: left; }
 html #reviewDialog.rv2 .answer-area { margin: 22px 0 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left; }
 html #reviewDialog.rv2 #reviewAnswer { color: var(--ink); font-size: 15.5px; line-height: 1.8; }
-html #reviewDialog.rv2 .rv-more { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+html #reviewDialog.rv2 .rv-more { display: flex; flex-wrap: wrap; gap: 2px; margin: 10px 0 0 -10px; }
 html #reviewDialog.rv2 .rv-more:not(:has(button:not(.hidden))) { display: none; }
-html #reviewDialog.rv2 .rv-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: 0; padding: 0 10px; border: 0; border-radius: 14px; background: var(--hover); color: var(--muted); font-size: 12.5px; font-weight: 500; }
+html #reviewDialog.rv2 .rv-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 html #reviewDialog.rv2 .rv-chip:hover, html #reviewDialog.rv2 .review-dialog-layout.source-open .rv-chip { background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue); }
 html #reviewDialog.rv2 .rv-chip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 html #reviewDialog.rv2 kbd { padding: 0; border: 0; background: none; color: inherit; font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace; opacity: .6; box-shadow: none; }

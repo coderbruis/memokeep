@@ -17,21 +17,27 @@ html[data-appearance="dark"] #reviewDialog .rv-compose-tools button.rv-compose-g
 html #reviewDialog .rv-compose-tools button.rv-compose-go:hover { background: color-mix(in srgb, var(--blue) 88%, #000); color: #fff; }
 html #reviewDialog .rv-compose-tools kbd { margin: 0; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; font-size: 11px; line-height: 18px; opacity: .8; }
 
-/* ② 按要点评分 */
-html #reviewDialog .rv-grade-head { flex-wrap: wrap; }
-html #reviewDialog .rv-grade-head strong { color: var(--ink); font-size: 13.5px; }
-.rv-grade-hint { color: var(--muted); font-size: 12px; }
-html #reviewDialog .rv-grade-head .rv-voice-score { margin-left: auto; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.rv-grade-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.rv-grade { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); color: var(--ink); font-size: 14.5px; line-height: 1.6; }
-.rv-grade.is-got { border-color: color-mix(in srgb, var(--mb-got) 45%, var(--line)); background: color-mix(in srgb, var(--mb-got-soft) 60%, var(--canvas)); }
-.rv-grade.is-miss { border-style: dashed; border-color: color-mix(in srgb, var(--mb-miss) 55%, var(--line)); background: color-mix(in srgb, var(--mb-miss-soft) 55%, var(--canvas)); }
-.rv-grade-text { min-width: 0; overflow-wrap: anywhere; }
-.rv-grade-last { display: inline-flex; margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--mb-last-soft); color: var(--mb-last); font-size: 11.5px; font-style: normal; font-weight: 600; vertical-align: 1px; }
-.rv-grade-seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--hover); }
-html #reviewDialog .rv-grade-seg button { height: 28px; min-height: 0; margin: 0; padding: 0 10px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--muted); font-size: 12.5px; font-weight: 500; transform: none; }
-html #reviewDialog .rv-grade-seg button[aria-pressed="true"].is-yes { background: var(--mb-got); color: var(--canvas); }
-html #reviewDialog .rv-grade-seg button[aria-pressed="true"].is-no { background: var(--mb-miss); color: var(--canvas); }
+/* ② 按要点评分（design/prototype/review-card-simplify-20261128.html，A 版：一行说明 + 单个勾选） */
+html #reviewDialog.rv2 .rv-grade-head { flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 4px 10px 6px; }
+html #reviewDialog.rv2 .rv-grade-head strong { color: var(--muted); font-size: 12px; font-weight: 500; }
+.rv-grade-hint { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+html #reviewDialog.rv2 .rv-grade-head .rv-voice-score { margin-left: auto; padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html #reviewDialog.rv2 .rv-grade-head .rv-voice-score.is-all { color: var(--mb-got); }
+.rv-grade-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--mb-last); font-style: normal; }
+.rv-grade-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+html #reviewDialog.rv2 .rv-voice-compare:has(.rv-grade-list) { padding: 6px; border-radius: 12px; background: color-mix(in srgb, var(--hover) 70%, transparent); }
+html #reviewDialog.rv2 .rv-voice-compare:has(.rv-grade-list) .rv-grade-context { margin: 2px 10px 10px; }
+.rv-grade { margin: 0; padding: 0; }
+html #reviewDialog.rv2 .rv-grade-toggle { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 0; margin: 0; padding: 9px 10px; border: 0; border-radius: 9px; background: none; box-shadow: none; color: var(--ink); font-size: 14.5px; font-weight: 400; line-height: 1.6; text-align: left; transform: none; cursor: pointer; transition: background .15s; }
+html #reviewDialog.rv2 .rv-grade-toggle:hover { background: var(--canvas); }
+html #reviewDialog.rv2 .rv-grade-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.rv-grade-check { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-top: 2px; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 50%; transition: background .15s, border-color .15s; }
+.rv-grade-check svg { width: 12px; height: 12px; fill: none; stroke: var(--canvas); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.rv-grade.is-got .rv-grade-check { border-color: var(--mb-got); background: var(--mb-got); }
+.rv-grade.is-got .rv-grade-check svg { opacity: 1; }
+html #reviewDialog.rv2 .rv-grade.is-got .rv-grade-text { color: var(--muted); }
+.rv-grade-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rv-grade-toggle .rv-grade-dot { margin-top: 10px; }
 html #reviewDialog .rv-grade-more { margin-top: 8px; height: 28px; min-height: 0; padding: 0 10px; border: 0; border-radius: 7px; background: var(--hover); box-shadow: none; color: var(--muted); font-size: 12.5px; transform: none; }
 
 /* ④ 再练 */
@@ -107,7 +113,7 @@ html #reviewDialog .rv-grade-more { margin-top: 8px; height: 28px; min-height: 0
 .ce-split-foot .ce-grow { flex: 1; }
 .ce-split-foot button { height: 30px; min-height: 0; padding: 0 12px; font-size: 12.5px; }
 .ce-split-error { margin: 0; color: var(--mb-last); font-size: 12.5px; }
-@media (prefers-reduced-motion: reduce) { .rv-grade, .rv-grade-seg button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { html #reviewDialog .rv-grade-toggle, .rv-grade-check { transition: none; } }
 
 /* 判断项（design/prototype/check-items-20261112.md） */
 :root { --mb-item: #8e4ec6; --mb-item-soft: #f3eafb; }

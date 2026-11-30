@@ -14,6 +14,8 @@
 
     const positionOutlineHoverTarget = () => {
       session.outlinePositionFrame = null;
+      // 长笔记分帧载入期间高度每帧都在变，载入完成后会重新定位。
+      if (session.richEditor?.root.dataset.memokeepLoading !== undefined) return;
       if (!session.noteScrollViewport || !session.richWorkspace.isConnected || !session.outlineHoverTarget.isConnected) return;
       const workspaceRect = session.richWorkspace.getBoundingClientRect();
       const viewportRect = session.noteScrollViewport.getBoundingClientRect();

@@ -32,12 +32,14 @@ function fixture(read) {
   if (!Object.getOwnPropertyDescriptor(proto, 'dataset')) Object.defineProperty(proto, 'dataset', { get() {
     const element = this, attribute = key => 'data-' + key.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
     return new Proxy({}, { get: (_, key) => element.getAttribute(attribute(key)) ?? undefined,
-      set: (_, key, value) => { element.setAttribute(attribute(key), String(value)); return true; } });
+      set: (_, key, value) => { element.setAttribute(attribute(key), String(value)); return true; },
+      deleteProperty: (_, key) => { element.removeAttribute(attribute(key)); return true; } });
   } });
   window.document.getSelection = () => ({ rangeCount: 0, removeAllRanges() {}, addRange() {} });
   const Observer = class { observe() {} disconnect() {} takeRecords() { return []; } };
   const frames = [];
   window.setTimeout = setTimeout; window.clearTimeout = clearTimeout;
+  window.performance = performance;
   window.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
   window.cancelAnimationFrame = () => {};
   const context = vm.createContext({ window, self: window, document: window.document,
@@ -254,6 +256,129 @@ test('loading a note does not read the browser selection; reads resume once the 
   assert.match(h.quill.root.textContent, /第二段/);
   h.quill.selection.getRange();
   assert.ok(selectionReads > 0, 'normal editing still reads the real selection');
+});
+
+// 长笔记分帧载入：先同步画第一屏，其余每帧补一段。用真实 Quill，带代码块样式、列表和表格。
+function longNoteFixture() {
+  const h = fixture(async () => null);
+  for (const file of ['modules/content/editor/code-details.js', 'modules/content/editor/code-format.js']) vm.runInContext(source(file), h.context);
+  // 用真实的代码块样式读写，保存和清洗时才会保留 data-code-style。
+  for (const key of ['parseNoteCodeStyle', 'packNoteCodeStyle', 'normalizeNoteCodeStyle', 'serializeNoteCodeStyles', 'normalizeNoteCodeName']) h.env[key] = h.context[key];
+  const Quill = h.window.Quill, Delta = Quill.import('delta');
+  const formats = ['header', 'bold', 'list', 'code-block', 'image', 'table'];
+  const editor = () => {
+    const registry = h.context.createNoteImageRegistry(Quill, formats);
+    h.context.registerNoteCodeStyle(Quill, registry, { getDefault: () => ({}), isLoading: () => h.session.richEditorLoading });
+    const host = h.window.document.createElement('div');
+    h.window.document.body.appendChild(host);
+    const quill = new Quill(host, { registry, modules: { toolbar: false }, theme: null });
+    h.context.registerNoteImageClipboard(quill);
+    return quill;
+  };
+  const quill = editor();
+  h.session.richEditor = quill;
+  const style = h.context.packNoteCodeStyle(h.context.normalizeNoteCodeStyle({ theme: 'dark' }));
+  // 段落后紧跟代码块：只按行数切，分段点就会落在代码块第一行上。
+  const sample = sections => {
+    const delta = new Delta();
+    for (let index = 0; index < sections; index++) {
+      if (index % 10 === 0) delta.insert(`第 ${index / 10 + 1} 章`).insert('\n', { header: 2 });
+      delta.insert(`第 ${index} 段正文，`).insert('加粗', { bold: true }).insert('。\n');
+      if (index % 3 === 0) for (const line of ['const a = 1;', 'const b = 2;', 'console.log(a + b);']) delta.insert(line).insert('\n', { 'code-block': 'plain', codeStyle: style });
+      if (index % 4 === 1) for (const item of ['要点一', '要点二']) delta.insert(item).insert('\n', { list: 'bullet' });
+      if (index % 15 === 7) for (const row of ['row-a', 'row-b']) delta.insert('单元格').insert('\n', { table: `${row}${index}` }).insert('单元格').insert('\n', { table: `${row}${index}` });
+    }
+    return delta;
+  };
+  // 存下来的 HTML 用应用自己的序列化生成；对照组是改动前的一次性载入。
+  const stored = delta => {
+    const source = editor();
+    h.session.richEditor = source;
+    source.setContents(delta, 'silent');
+    h.session.serializedRichNote = null;
+    const html = h.features.serializeRichNote();
+    h.session.richEditor = quill;
+    h.session.serializedRichNote = null;
+    return html;
+  };
+  const oneShot = html => {
+    const reference = editor(), template = h.window.document.createElement('template');
+    h.session.richEditorLoading = true;
+    template.innerHTML = h.actions.sanitizeRichNoteContent(html);
+    reference.setContents(reference.clipboard.convertHTML(template.innerHTML), 'silent');
+    h.session.richEditorLoading = false;
+    return reference;
+  };
+  const drain = async loading => {
+    let done = false;
+    loading.then(() => { done = true; });
+    for (let guard = 0; !done && guard < 500; guard++) {
+      h.frames.splice(0).forEach(callback => callback());
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    assert.ok(done, 'loading finishes once frames run');
+  };
+  return { ...h, quill, Delta, sample, stored, oneShot, drain };
+}
+const containers = quill => quill.root.querySelectorAll('.ql-code-block-container').length;
+
+test('long notes paint the first screen at once, add the rest frame by frame, and end identical to a one-shot load', async () => {
+  const h = longNoteFixture(), html = h.stored(h.sample(120)), expected = h.oneShot(html);
+  // 表格列宽等功能监听 editor-change 处理新内容：最后一次通知时必须看得到整篇。
+  let headingsAtLastChange = 0;
+  h.quill.on('editor-change', type => { if (type === 'text-change') headingsAtLastChange = h.quill.root.querySelectorAll('h2').length; });
+  const loading = h.load(html);
+  const firstBlocks = h.quill.root.children.length;
+  assert.ok(firstBlocks > 20 && firstBlocks < expected.root.children.length / 3, `first screen only (${firstBlocks} blocks)`);
+  assert.equal(h.quill.isEnabled(), false, 'read-only until the whole note is present');
+  assert.equal(h.quill.root.dataset.memokeepLoading, '', 'enhancements are told to wait');
+  assert.equal(h.features.serializeRichNote(), html, 'saving mid-load keeps the whole stored note');
+  h.frames.splice(0).forEach(callback => callback()); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(h.quill.root.children.length > firstBlocks, 'a later frame appends more');
+  assert.equal(h.features.serializeRichNote(), html, 'still the stored note while appending');
+  await h.drain(loading);
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(expected.getContents().ops));
+  assert.equal(h.quill.root.innerHTML, expected.root.innerHTML);
+  assert.equal(containers(h.quill), containers(expected), 'no code block is split at a chunk boundary');
+  assert.equal(headingsAtLastChange, 12, 'change listeners see the appended part of the note');
+  const styledLines = quill => quill.getContents().ops.filter(op => op.attributes?.codeStyle).reduce((sum, op) => sum + op.insert.length, 0);
+  assert.equal(styledLines(h.quill), 120, 'every code line keeps its code style (40 blocks × 3 lines)');
+  assert.equal(h.quill.root.dataset.memokeepLoading, undefined);
+  assert.equal(h.quill.isEnabled(), true);
+  // 补完后保存，和一次性载入后保存的结果相同。
+  h.session.serializedRichNote = null;
+  const loadedHtml = h.features.serializeRichNote();
+  h.session.richEditor = expected; h.session.serializedRichNote = null;
+  assert.equal(loadedHtml, h.features.serializeRichNote());
+});
+
+test('a newer load stops an unfinished long load before it appends into the next note', async () => {
+  const h = longNoteFixture();
+  const first = h.load(h.stored(h.sample(120)));
+  const second = h.load('<p>另一篇笔记</p>');
+  await h.drain(first); await second;
+  assert.equal(h.quill.root.textContent, '另一篇笔记');
+  assert.equal(h.session.richEditorLoading, false);
+  assert.equal(h.quill.root.dataset.memokeepLoading, undefined);
+});
+
+test('a note reopened deep down loads up to that position before the first paint', async () => {
+  const h = longNoteFixture(), html = h.stored(h.sample(300));
+  Object.defineProperty(h.window.Element.prototype, 'offsetHeight', { configurable: true, get() { return this.children.length * 20; } });
+  h.env.openNoteTabs = [{ id: 'synthetic', scrollTop: 4000 }];
+  const loading = h.load(html);
+  // 默认视口 900：至少要盖住 4000 + 900 × 1.5 = 5350px，也就是 268 个 20px 的块。
+  assert.ok(h.quill.root.children.length >= 268, `covers the saved position (${h.quill.root.children.length} blocks)`);
+  await h.drain(loading);
+  assert.equal(h.quill.root.innerHTML, h.oneShot(html).root.innerHTML);
+  delete h.window.Element.prototype.offsetHeight;
+});
+
+test('short notes load in one step', async () => {
+  const h = longNoteFixture(), html = h.stored(h.sample(15));
+  await h.load(html);
+  assert.equal(h.frames.length, 0, 'no frame is needed');
+  assert.equal(h.quill.root.innerHTML, h.oneShot(html).root.innerHTML);
 });
 
 // Recorded in the desktop app (WebKit): committing a Chinese IME word in an empty quote line deletes the

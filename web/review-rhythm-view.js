@@ -28,12 +28,27 @@
 
     // ---------- 我的经历 ----------
     function cardById(id) { return state.read().cards.find(card => card.id === id) || null; }
+    // 没写过经历时，入口是工具行里的「记经历」小按钮（design/prototype/review-card-simplify-20261128.html，A 版）。
+    function addChip() {
+      const row = $('#answerArea')?.querySelector('.rv-more');
+      if (!row) return null;
+      let chip = row.querySelector('#reviewRecallNoteAdd');
+      if (!chip) {
+        chip = el('button', 'review-source-button rv-chip hidden'); chip.type = 'button'; chip.id = 'reviewRecallNoteAdd';
+        chip.title = '写一句我的经历'; chip.innerHTML = `${icon('pencil')}<span>记经历</span>`;
+        chip.addEventListener('click', event => { event.stopPropagation(); editing = true; renderNote(); });
+        row.append(chip);
+      }
+      return chip;
+    }
     function renderNote() {
-      const host = nodes()?.note, card = cardById(currentId);
+      const host = nodes()?.note, card = cardById(currentId), chip = addChip();
       if (!host) return;
-      host.hidden = !card;
+      const text = String(card?.recallNote || '').trim();
+      const empty = Boolean(card) && !text && !editing;
+      chip?.classList.toggle('hidden', !empty);
+      host.hidden = !card || (empty && Boolean(chip));
       if (!card) return;
-      const text = String(card.recallNote || '').trim();
       host.innerHTML = '';
       const head = el('div', 'rv-recall-note-head');
       head.innerHTML = `${icon('pencil')}<span>我的经历</span>`;
@@ -93,7 +108,7 @@
       const info = segmentInfo();
       const show = mode === 'review' && minutes() > 0 && !pomodoroRunning();
       clock.hidden = !show;
-      if (show) clock.textContent = info.due ? '本段已到时间' : `本段还剩 ${Math.max(1, Math.ceil(info.leftMs / 60_000))} 分钟`;
+      if (show) { clock.innerHTML = `${icon('clock')}<span>${info.due ? '该休息了' : `${Math.max(1, Math.ceil(info.leftMs / 60_000))} 分钟`}</span>`; clock.title = info.due ? '本段已到时间' : '本段还剩的时间'; }
     }
     function restDue() {
       if (!rhythm() || !minutes() || pomodoroRunning()) return false;

@@ -384,35 +384,33 @@
       if (!host || !grading) return;
       // 只看上次漏的时，分数也只算看得见的那几条。
       const points = grading.points, counted = grading.showAll ? points : points.filter(point => point.last);
-      const decided = counted.filter(point => point.got !== null), got = counted.filter(point => point.got === true).length;
+      const got = counted.filter(point => point.got === true).length;
       host.textContent = '';
       host.classList.remove('hidden');
+      // 复习卡片精简（design/prototype/review-card-simplify-20261128.html，A 版）：一行说明 + 每条一个勾选，红点表示上次没想起。
       const head = document.createElement('div'); head.className = 'rv-voice-compare-head rv-grade-head';
-      const label = document.createElement('strong'); label.textContent = '逐条判断：想起来了吗？';
-      const hint = document.createElement('span'); hint.className = 'rv-grade-hint';
-      hint.textContent = `只判断标了的 ${points.length} 项${grading.prefilled ? '，已按你的回答标好' : points.some(point => point.last) ? '，上次没想起的标了红' : ''}`;
-      const score = document.createElement('span'); score.className = `rv-voice-score${decided.length === counted.length && got === counted.length ? ' is-all' : ''}`;
-      score.textContent = decided.length ? `想起 ${got} / ${counted.length}` : `共 ${counted.length} 条`;
-      head.append(label, hint, score);
+      const label = document.createElement('strong'); label.textContent = '点选想起的要点';
+      if (points.some(point => point.last)) { const legend = document.createElement('span'); legend.className = 'rv-grade-hint'; legend.innerHTML = '<i class="rv-grade-dot" aria-hidden="true"></i>上次没想起'; head.append(label, legend); }
+      else head.append(label);
+      const score = document.createElement('span'); score.className = `rv-voice-score${got === counted.length ? ' is-all' : ''}`;
+      score.textContent = `想起 ${got} / ${counted.length}`;
+      head.append(score);
       const list = document.createElement('ul'); list.className = 'rv-grade-list';
       points.forEach((point, index) => {
         if (!grading.showAll && !point.last) return;
-        const item = document.createElement('li'); item.className = `rv-grade${point.got === true ? ' is-got' : point.got === false ? ' is-miss' : ''}`;
+        const item = document.createElement('li'); item.className = `rv-grade${point.got === true ? ' is-got' : ''}`;
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'rv-grade-toggle';
+        button.dataset.gradeIndex = String(index); button.setAttribute('aria-pressed', String(point.got === true));
+        button.innerHTML = '<span class="rv-grade-check" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.2l2.3 2.3 4.7-5"/></svg></span>';
         const body = document.createElement('span'); body.className = 'rv-grade-text'; body.textContent = point.text;
-        if (point.last) { const badge = document.createElement('em'); badge.className = 'rv-grade-last'; badge.textContent = '上次没想起'; body.append(badge); }
-        const group = document.createElement('span'); group.className = 'rv-grade-seg'; group.setAttribute('role', 'group'); group.setAttribute('aria-label', `第 ${index + 1} 条`);
-        for (const [value, text] of [[true, '想起'], [false, '没想起']]) {
-          const button = document.createElement('button'); button.type = 'button'; button.className = value ? 'is-yes' : 'is-no';
-          button.textContent = text; button.dataset.gradeIndex = String(index); button.dataset.gradeValue = value ? 'y' : 'n';
-          button.setAttribute('aria-pressed', String(point.got === value));
-          group.append(button);
-        }
-        item.append(body, group); list.append(item);
+        button.append(body);
+        if (point.last) { const dot = document.createElement('i'); dot.className = 'rv-grade-dot'; dot.title = '上次没想起'; const sr = document.createElement('span'); sr.className = 'rv-sr'; sr.textContent = '（上次没想起）'; button.append(dot, sr); }
+        item.append(button); list.append(item);
       });
       // 说明和引子（不是判断项的行）照常显示在判断项上面。
       if (grading.showContext && grading.context.length) {
         const context = document.createElement('div'); context.className = 'rv-grade-context';
-        for (const line of grading.context) { const paragraph = document.createElement('p'); paragraph.textContent = line; context.append(paragraph); }
+        for (const line of grading.context) { const paragraph = document.createElement('p'); paragraph.textContent = line.replace(/^\s*一句话\s*[：:]\s*/, ''); context.append(paragraph); }
         host.append(context);
       }
       host.append(head, list);
@@ -425,15 +423,18 @@
         if (event.target.closest('[data-grade-all]')) { grading.showAll = true; paintGrading(); return; }
         const button = event.target.closest('[data-grade-index]');
         if (!button || !grading) return;
+        // 单击切换想起 / 没想起；点过任意一条后，没勾的都算没想起。
         const point = grading.points[Number(button.dataset.gradeIndex)];
-        const value = button.dataset.gradeValue === 'y';
-        point.got = point.got === value ? null : value;
+        point.got = point.got !== true;
+        grading.touched = true;
         paintGrading();
+        host.querySelector(`[data-grade-index="${button.dataset.gradeIndex}"]`)?.focus({ preventScroll: true });
       };
       clearSuggestion();
       const visible = grading.showAll ? points : points.filter(point => point.last);
-      if (visible.every(point => point.got !== null)) {
-        const hits = visible.filter(point => point.got).length;
+      // 按回答标好、点过任意一条或全部判断过时给建议；没勾的算没想起。
+      if (grading.prefilled || grading.touched || visible.every(point => point.got !== null)) {
+        const hits = visible.filter(point => point.got === true).length;
         suggest(compare.suggestRating ? compare.suggestRating(hits, visible.length) : hits === visible.length ? 'good' : hits * 2 >= visible.length ? 'hard' : 'again');
       } else if (noRecall) suggest('again');
     }
@@ -447,8 +448,11 @@
     }
 
     // 评分时保存：每一条想起 / 没想起（没判断的为 null）。
+    // 点过任意一条（或按回答标好）后，看得见但没勾的记为没想起；一条都没碰过、或被折叠的不记录。
     function pointResults() {
-      return grading ? grading.points.map(point => ({ text: point.text, got: point.got })) : null;
+      if (!grading) return null;
+      const decided = grading.prefilled || grading.touched;
+      return grading.points.map(point => ({ text: point.text, got: point.got === true ? true : decided && (grading.showAll || point.last) ? false : point.got }));
     }
 
     function clearSuggestion() {

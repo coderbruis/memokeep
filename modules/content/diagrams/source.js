@@ -77,6 +77,9 @@ function parseEditableMermaidFlow(source) {
   if (quoted || depth !== 0) return null;
   statements.push(statement.trim());
   const comments = [], nodes = new Map(), edges = [], groups = [], groupStack = [];
+  // 样式语句随节点和连线保存，序列化时按当前编号重新生成，画布增删连线后 linkStyle 仍对应原连线。
+  const classDefs = [], classAssignments = [], nodeStyles = [], linkStyles = [];
+  let linkStyleDefault = null;
   let layout = null;
   let direction;
   const shapes = [['([', '])', 'stadium'], ['((', '))', 'circle'], ['[[', ']]', 'subroutine'], ['[(', ')]', 'database'], ['{{', '}}', 'hexagon'], ['[/', '/]', 'parallelogram'], ['[', ']', 'rectangle'], ['(', ')', 'rounded'], ['{', '}', 'diamond']];
@@ -95,6 +98,8 @@ function parseEditableMermaidFlow(source) {
       shape = type; explicit = true;
       break;
     }
+    const shorthand = /^:::([\p{L}_](?:[\p{L}\p{M}\p{N}_]|-(?=[\p{L}\p{M}\p{N}_]))*)/u.exec(rest);
+    if (shorthand) { classAssignments.push({ ids: [id], name: shorthand[1] }); rest = rest.slice(shorthand[0].length).trimStart(); }
     if (explicit || !nodes.has(id)) nodes.set(id, { ...nodes.get(id), id, label, shape });
     if (groupStack.length) {
       const group = groupStack.at(-1).id;
@@ -131,6 +136,26 @@ function parseEditableMermaidFlow(source) {
       if (!match || !groupStack.length) return null;
       groupStack.at(-1).direction = match[1]; continue;
     }
+    const styled = /^(classDef|class|style|linkStyle)\s+(\S+)\s+(\S[^\n]*)$/.exec(line);
+    if (styled) {
+      const [, keyword, target, value] = styled;
+      if (keyword === 'class') {
+        const ids = target.split(','), name = value.trim();
+        if (!ids.every(id => MERMAID_STYLE_NAME.test(id)) || !MERMAID_STYLE_NAME.test(name)) return null;
+        classAssignments.push({ ids, name }); continue;
+      }
+      const style = mermaidStyleDeclaration(value);
+      if (!style) return null;
+      if (keyword === 'classDef') {
+        const names = target.split(',');
+        if (!names.every(name => MERMAID_STYLE_NAME.test(name))) return null;
+        names.forEach(name => classDefs.push({ name, style })); continue;
+      }
+      if (keyword === 'style') { if (!MERMAID_STYLE_NAME.test(target)) return null; nodeStyles.push({ id: target, style }); continue; }
+      if (target === 'default') { linkStyleDefault = style; continue; }
+      if (!/^\d+(?:,\d+)*$/.test(target)) return null;
+      linkStyles.push({ indexes: target.split(',').map(Number), style }); continue;
+    }
     let node = readNode(line);
     if (!node) return null;
     while (node.rest) {
@@ -144,8 +169,27 @@ function parseEditableMermaidFlow(source) {
   }
   if (!direction || groupStack.length || groups.some(group => nodes.has(group.id))) return null;
   if (layout && (layout.version !== 1 || !layout.nodes || typeof layout.nodes !== 'object')) return null;
+  // 只接受作用于已有节点和连线的样式；作用于分组或不存在的目标时保留源码编辑，避免丢失。
+  for (const { ids, name } of classAssignments) {
+    for (const id of ids) {
+      const node = nodes.get(id); if (!node) return null;
+      node.classes = [...new Set([...(node.classes || []), name])];
+    }
+  }
+  for (const { id, style } of nodeStyles) {
+    const node = nodes.get(id); if (!node) return null;
+    node.style = node.style ? `${node.style},${style}` : style;
+  }
+  for (const { indexes, style } of linkStyles) {
+    for (const index of indexes) {
+      const edge = edges[index]; if (!edge) return null;
+      edge.linkStyle = edge.linkStyle ? `${edge.linkStyle},${style}` : style;
+    }
+  }
   const model = { direction, nodes: [...nodes.values()], edges, comments };
   if (groups.length) model.groups = groups;
+  if (classDefs.length) model.classDefs = classDefs;
+  if (linkStyleDefault) model.linkStyleDefault = linkStyleDefault;
   if (layout?.version === 1 && layout.nodes && typeof layout.nodes === 'object') {
     model.layout = { version: 1, nodes: {} };
     for (const node of model.nodes) {
@@ -170,6 +214,40 @@ function parseEditableMermaidFlow(source) {
     }
   }
   return model;
+}
+
+const MERMAID_STYLE_NAME = /^[\p{L}_][\p{L}\p{M}\p{N}_-]*$/u;
+// Mermaid 样式声明，如 fill:#fff4e5,stroke:#e8a33d,stroke-width:2px。只保留能原样写回的属性列表。
+function mermaidStyleDeclaration(value) {
+  const style = String(value).trim().replace(/;$/, '');
+  if (!style || /[\n;{}<>"`]/.test(style)) return null;
+  const parts = style.split(',');
+  return parts.every(part => /^\s*[a-z-]+\s*:\s*[^:]+$/i.test(part)) ? parts.map(part => part.trim()).join(',') : null;
+}
+function mermaidStyleProperties(...styles) {
+  const result = {};
+  for (const style of styles) {
+    if (!style) continue;
+    for (const part of style.split(',')) {
+      const at = part.indexOf(':'); if (at < 0) continue;
+      result[part.slice(0, at).trim().toLowerCase()] = part.slice(at + 1).trim();
+    }
+  }
+  return result;
+}
+// 画布只采用能安全写进 SVG 属性的颜色和线宽。
+function mermaidSafeColor(value) {
+  const color = String(value || '').trim();
+  return /^(?:#[\da-f]{3,8}|[a-z]{3,20}|rgba?\(\s*[\d.%\s,]+\))$/i.test(color) ? color : null;
+}
+function mermaidCanvasNodePaint(model, node) {
+  const props = mermaidStyleProperties(...(node.classes || []).map(name => (model.classDefs || []).filter(def => def.name === name).map(def => def.style).join(',')), node.style);
+  return { fill: mermaidSafeColor(props.fill), stroke: mermaidSafeColor(props.stroke), text: mermaidSafeColor(props.color) };
+}
+function mermaidCanvasEdgePaint(model, edge) {
+  const props = mermaidStyleProperties(model.linkStyleDefault, edge.linkStyle);
+  const width = Number.parseFloat(props['stroke-width']);
+  return { stroke: mermaidSafeColor(props.stroke), width: Number.isFinite(width) && width >= .5 && width <= 8 ? width : null };
 }
 
 function sanitizeMermaidEdgeLayout(value) {
@@ -205,8 +283,21 @@ function serializeEditableMermaidFlow(model) {
     ...(model.layout ? [`%% memokeep-layout: ${JSON.stringify(model.layout)}`] : []),
     `flowchart ${model.direction}`,
     ...contents(null),
-    ...model.edges.map(edge => `  ${edge.from} ${edge.style}${edge.label ? `|"${label(edge.label).replace(/\|/g, '#124;')}"|` : ''} ${edge.to}`)
+    ...model.edges.map(edge => `  ${edge.from} ${edge.style}${edge.label ? `|"${label(edge.label).replace(/\|/g, '#124;')}"|` : ''} ${edge.to}`),
+    ...mermaidStyleStatements(model)
   ].join('\n');
+}
+function mermaidStyleStatements(model) {
+  const lines = (model.classDefs || []).map(def => `  classDef ${def.name} ${def.style}`);
+  const classes = new Map();
+  for (const node of model.nodes) for (const name of node.classes || []) classes.set(name, [...(classes.get(name) || []), node.id]);
+  for (const [name, ids] of classes) lines.push(`  class ${ids.join(',')} ${name}`);
+  for (const node of model.nodes) if (node.style) lines.push(`  style ${node.id} ${node.style}`);
+  if (model.linkStyleDefault) lines.push(`  linkStyle default ${model.linkStyleDefault}`);
+  const links = new Map();
+  model.edges.forEach((edge, index) => { if (edge.linkStyle) links.set(edge.linkStyle, [...(links.get(edge.linkStyle) || []), index]); });
+  for (const [style, indexes] of links) lines.push(`  linkStyle ${indexes.join(',')} ${style}`);
+  return lines;
 }
 
 function noteMermaidDelta(source) {

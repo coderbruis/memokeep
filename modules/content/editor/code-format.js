@@ -86,6 +86,24 @@ function registerNoteCodeStyle(Quill, registry, { getDefault, isLoading }) {
 }
 
 const noteCodeTokenCache = new WeakMap();
+// 按「语言 + 代码文本」缓存分词结果：切换标签会重建编辑器，代码块是新节点，上面按节点缓存的结果用不上。
+// 只存分词区间（不存 Range），最多 300 段代码、总共约 200 万字符，超出时先丢最久没用的。
+const noteCodeSegmentCache = new Map();
+let noteCodeSegmentChars = 0;
+function cachedNoteCodeSegments(language, text) {
+  const key = `${language}\n${text}`, segments = noteCodeSegmentCache.get(key);
+  if (segments) { noteCodeSegmentCache.delete(key); noteCodeSegmentCache.set(key, segments); }
+  return segments;
+}
+function rememberNoteCodeSegments(language, text, segments) {
+  const key = `${language}\n${text}`;
+  if (noteCodeSegmentCache.has(key)) return;
+  noteCodeSegmentCache.set(key, segments); noteCodeSegmentChars += key.length;
+  for (const [oldest] of noteCodeSegmentCache) {
+    if (noteCodeSegmentCache.size <= 300 && noteCodeSegmentChars <= 2e6) break;
+    noteCodeSegmentCache.delete(oldest); noteCodeSegmentChars -= oldest.length;
+  }
+}
 function highlightNoteCode(root, dirtyBlocks = null) {
   if (!window.Highlight || !CSS.highlights || !window.Prism) return;
   const ranges = { keyword: [], string: [], comment: [], number: [] };
@@ -106,6 +124,10 @@ function highlightNoteCode(root, dirtyBlocks = null) {
     if (text.length > 20000 || text.length > budget) continue;
     budget -= text.length;
     if (!cached || cached.text !== text || cached.language !== language) {
+      const reused = cachedNoteCodeSegments(language, text);
+      if (reused) { cached = { text, language, segments: reused }; noteCodeTokenCache.set(block, cached); }
+    }
+    if (!cached || cached.text !== text || cached.language !== language) {
       const segments = []; let offset = 0;
       const walk = (token, inherited = null) => {
         if (typeof token === 'string') { if (inherited && token.length) segments.push({ start: offset, end: offset + token.length, color: inherited }); offset += token.length; }
@@ -117,6 +139,7 @@ function highlightNoteCode(root, dirtyBlocks = null) {
         Prism.hooks.run('before-tokenize', env); env.tokens = Prism.tokenize(env.code, env.grammar); Prism.hooks.run('after-tokenize', env); walk(env.tokens);
       } catch { /* An unsupported grammar leaves readable source, without disrupting editing. */ }
       cached = { text, language, segments }; noteCodeTokenCache.set(block, cached);
+      rememberNoteCodeSegments(language, text, segments);
     }
     const nodes = []; let offset = 0;
     const blockRanges = { keyword: [], string: [], comment: [], number: [] };

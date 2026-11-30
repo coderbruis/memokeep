@@ -159,10 +159,10 @@ function mermaidCanvasPort(box, port) {
     y: box.y + (port === 'bottom' ? box.height / 2 : port === 'top' ? -box.height / 2 : 0) };
 }
 function mermaidCanvasEdgeAppearance(model, index) {
-  const style = model.edges[index].style, custom = model.layout.edges?.[index] || {};
+  const style = model.edges[index].style, custom = model.layout.edges?.[index] || {}, paint = mermaidCanvasEdgePaint(model, model.edges[index]);
   const shape = custom.arrowShape || 'triangle', startArrow = custom.startArrow ?? (style.startsWith('<') ? shape : 'none'), endArrow = custom.endArrow ?? (style.endsWith('>') ? shape : 'none');
   return { lineType: custom.lineType || 'orthogonal', linePattern: custom.linePattern || (style.includes('.') ? 'dashed' : 'solid'),
-    lineWidth: custom.lineWidth ?? (style.includes('=') ? 2.6 : 1.4), arrowShape: shape, arrowSize: custom.arrowSize ?? 10,
+    lineWidth: custom.lineWidth ?? paint.width ?? (style.includes('=') ? 2.6 : 1.4), color: paint.stroke, arrowShape: shape, arrowSize: custom.arrowSize ?? 10,
     startArrow, endArrow, lineJump: custom.lineJump === true,
     arrowDirection: startArrow !== 'none' ? endArrow !== 'none' ? 'both' : 'reverse' : endArrow !== 'none' ? 'forward' : 'none' };
 }
@@ -413,8 +413,7 @@ function mermaidCanvasMarkup(model, { marker = 'canvas-arrow' } = {}) {
   const markers = [], routes = mermaidCanvasDisplayRoutes(model);
   const edges = model.edges.map((edge, index) => ({ edge, index })).sort((a, b) => Number(routes[a.index]?.appearance.lineJump) - Number(routes[b.index]?.appearance.lineJump)).map(({ edge, index }) => {
     const route = routes[index]; if (!route) return '';
-    const color = theme.line;
-    const appearance = route.appearance, arrowId = `${marker}-${index}`, dash = mermaidCanvasDash(appearance.linePattern, appearance.lineWidth), sketch = appearance.linePattern.startsWith('sketch');
+    const appearance = route.appearance, color = appearance.color || theme.line, arrowId = `${marker}-${index}`, dash = mermaidCanvasDash(appearance.linePattern, appearance.lineWidth), sketch = appearance.linePattern.startsWith('sketch');
     for (const side of ['start', 'end']) {
       const shape = appearance[`${side}Arrow`]; if (shape === 'none') continue;
       markers.push(`<marker id="${arrowId}-${side}" data-marker-edge="${index}" viewBox="0 0 10 10" overflow="visible" refX="${shape.startsWith('diamond') ? 10 : 9}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${appearance.arrowSize}" markerHeight="${appearance.arrowSize}" orient="auto-start-reverse" color="${color}">${mermaidCanvasArrowMarkup(shape)}</marker>`);
@@ -429,13 +428,14 @@ function mermaidCanvasMarkup(model, { marker = 'canvas-arrow' } = {}) {
   }).join('');
   const nodes = model.nodes.map(node => {
     const box = model.layout.nodes[node.id]; if (!box) return '';
-    const fill = /^#[a-f\d]{3,8}$/i.test(box.fill || '') ? box.fill : theme.fill;
-    const stroke = theme.stroke;
+    const paint = mermaidCanvasNodePaint(model, node);
+    const fill = /^#[a-f\d]{3,8}$/i.test(box.fill || '') ? box.fill : paint.fill || theme.fill;
+    const stroke = paint.stroke || theme.stroke;
     const lines = mermaidCanvasTextLines(node.label, node.shape === 'diamond' ? box.width * .65 : box.width);
     const height = lines.length * 18;
     return `<g class="mermaid-canvas-node" data-node-id="${escape(node.id)}" transform="translate(${box.x},${box.y})" color="${stroke}" aria-label="${escape(`节点 ${node.id}：${mermaidCanvasLabel(node.label)}`)}">
       ${mermaidCanvasShape(node.shape, box.width, box.height, `fill="${fill}" stroke="${stroke}" stroke-width="1.3"`)}
-      <text class="mermaid-node-label" text-anchor="middle" fill="${theme.text}" font-size="13" style="pointer-events:none">${lines.map((line, i) => `<tspan x="0" y="${-height / 2 + 14 + i * 18}">${escape(line)}</tspan>`).join('')}</text>
+      <text class="mermaid-node-label" text-anchor="middle" fill="${paint.text || theme.text}" font-size="13" style="pointer-events:none">${lines.map((line, i) => `<tspan x="0" y="${-height / 2 + 14 + i * 18}">${escape(line)}</tspan>`).join('')}</text>
     </g>`;
   }).join('');
   return `<defs>${markers.join('')}</defs><g class="mermaid-canvas-groups">${groups}</g><g class="mermaid-canvas-edges">${edges}</g><g class="mermaid-canvas-nodes">${nodes}</g>`;

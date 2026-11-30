@@ -223,7 +223,7 @@
         presentation.renderContent($('#reviewQuestion'), card.question, card); presentation.renderAnswer($('#reviewAnswer'), card.answer, card); $('#reviewSource').textContent = sourceLabel(card);
       }
       const sourceText = $('#reviewOpenSource')?.querySelector('.rv-source-label');
-      if (sourceText) sourceText.textContent = isPoint ? '看详细' : '看出处';
+      if (sourceText) sourceText.textContent = isPoint ? '详细' : '出处';
       $('#reviewDialog .review-card-stage').scrollTop = 0;
       const sourceButton = $('#reviewOpenSource');
       sourceButton.classList.toggle('hidden', !sourceDocument);
@@ -231,13 +231,13 @@
       // 编辑入口：知识点去原笔记改要点；普通卡片在复习上面直接编辑（保存后刷新这张卡）。
       const editButton = $('#reviewEditCard');
       if (editButton) {
-        const canEdit = isPoint ? Boolean(sourceDocument && openPointNote && !runtime.practice) : Boolean(editCard);
+        const canEdit = isPoint ? Boolean(sourceDocument && openPointNote) : Boolean(editCard);
         editButton.classList.toggle('hidden', !canEdit);
-        editButton.querySelector('.rv-edit-label').textContent = isPoint ? '去笔记编辑' : '编辑卡片';
-        editButton.title = isPoint ? '离开复习，打开原笔记编辑这条要点（进度已保存）' : '编辑这张卡片，保存后继续复习';
+        editButton.querySelector('.rv-edit-label').textContent = '编辑';
+        editButton.title = isPoint ? (runtime.practice ? '结束再练，打开原笔记编辑这条要点' : '离开复习，打开原笔记编辑这条要点（进度已保存）') : '编辑这张卡片，保存后继续复习';
       }
       const drawerEdit = $('#reviewSourceEdit');
-      if (drawerEdit) drawerEdit.hidden = !sourceDocument || Boolean(runtime.practice);
+      if (drawerEdit) drawerEdit.hidden = !sourceDocument;
       $('#reviewPreviousCard').disabled = operations().findReviewIndex(-1) === null;
       $('#reviewNextCard').disabled = operations().findReviewIndex(1) === null;
       $('#reviewSourceDrawer').classList.add('hidden');
@@ -279,7 +279,9 @@
       for (const button of $('#ratings').querySelectorAll('[data-rating]')) {
         const label = scheduler.intervalLabel(preview[button.dataset.rating].dueAt, at);
         const slot = button.querySelector('[data-interval]');
-        if (slot) slot.textContent = label; else button.querySelector('small').textContent = label;
+        const short = label.replace(/后$/, '');
+        if (slot) slot.textContent = short; else button.querySelector('small').textContent = short;
+        button.title = `${button.querySelector('b')?.textContent || ''}：${label}再复习`;
       }
     }
 
@@ -355,15 +357,15 @@
     }
     // 离开复习去原笔记：进度已保存；笔记页右下角出现「继续复习」，点一下回到这张卡。
     async function leaveToNote(card = currentCard()) {
-      if (!card || runtime.practice) return;
+      if (!card) return;
       const item = state.knowledge.itemById(card.knowledgeItemId);
       const documentId = card.cardType === 'point' ? card.pointDocumentId : card.sourceAnchor?.documentId || item?.documentId;
       if (!documentId || !documentById(documentId)) { showToast('找不到原笔记'); return; }
-      runtime.reviewResume = { cardId: card.id };
       closeReviewSourceDrawer();
       runtime.reviewVoice?.reset();
-      $('#reviewDialog').close();
-      showResumePill();
+      // 再练不改排期、也没有可续的进度：直接结束再练（不弹完成页），去原笔记编辑。
+      if (runtime.practice) finishPractice({ toNote: true });
+      else { runtime.reviewResume = { cardId: card.id }; $('#reviewDialog').close(); showResumePill(); }
       if (card.cardType === 'point' && openPointNote) await openPointNote(card);
       else if (card.sourceAnchor && locateCardSource && await locateCardSource(card)) { /* 已定位到原文 */ }
       else await openNote?.(documentId);
@@ -429,7 +431,7 @@
       updateProgress();
       if (!operations().advanceAfterReview(card.id)) finishPractice();
     }
-    function finishPractice() {
+    function finishPractice({ toNote = false } = {}) {
       const practice = runtime.practice;
       if (!practice) return;
       runtime.practice = null;
@@ -445,7 +447,8 @@
         const missed = practice.results.filter(item => item.rating === 'again').length;
         showToast(`睡前回顾完成：记得 ${practice.results.length - missed} / ${practice.results.length}${missed ? `，没想起的 ${missed} 张明天先复习` : ''}`);
       } else if (practice.results.length) showToast(`再练完成：${practice.results.length} 张${total ? ` · 要点想起 ${got} / ${total} 条` : ` · 记住 ${remembered} 张`}`);
-      if (practice.stash) { Object.assign(runtime, practice.stash); finishReviewSession('summary'); }
+      if (practice.stash) Object.assign(runtime, practice.stash);
+      if (practice.stash && !toNote) finishReviewSession('summary');
       else renderAll();
     }
     // 10 分钟后提醒：系统通知 + 应用里的提示，点通知直接开始再练。
