@@ -112,6 +112,37 @@ npm run dist:mac      # 生成 DMG
 | **存储与服务** | Rust + SQLite：事务保存、备份恢复、Markdown 发布、链接抓取、系统文件打开 |
 | **开发与测试** | Node.js 24、Clippy、隔离的 Tauri WebView 验收 |
 
+### AI 学习助手（Pro，开发中）
+
+AI 学习助手是 Pro 的可选扩展，本仓库不包含它的代码。它建立在 Community 的本地数据和排程之上，整体结构如下：
+
+```mermaid
+flowchart LR
+  subgraph Local["MemoKeep 桌面应用（本机）"]
+    UI["界面<br/>提问 · 显示回答 · 确认改动"]
+    RT["AI 运行时（Rust）<br/>上下文组装 · 权限检查 · 用量预算"]
+    DB[("SQLite 正本<br/>笔记 · 卡片 · 计划")]
+    FTS["全文检索"]
+    FSRS["FSRS 排程<br/>到期 · 遗忘概率"]
+    OCR["本机图片文字识别"]
+  end
+  Model["大模型服务"]
+
+  FSRS -- "学习数据快照" --> UI
+  OCR -- "图中文字" --> UI
+  UI -- "问题、范围、图片" --> RT
+  RT -- "只读" --> DB
+  RT -- "只读检索" --> FTS
+  RT -- "提示词与相关片段" --> Model
+  Model -- "流式回答" --> RT
+  RT -- "回答与改动提案" --> UI
+  UI -- "用户确认后，走现有事务写入" --> DB
+```
+
+- **数字由代码算**：到期数量、遗忘概率、记住率由 FSRS 排程器算好后交给模型，模型只负责解释和安排，不编数字、不改排期。
+- **写入必须确认**：AI 只能读数据和生成改动提案；用户确认后，才和手动编辑走同一条事务写入，正常进入备份、导出和同步。
+- **Community 保持独立**：Community 不含任何 AI 代码、模型依赖或 Pro 逻辑，可以独立构建和使用。
+
 ## 参与贡献
 
 欢迎通过 [Issues](https://github.com/coderbruis/memokeep/issues) 报告问题或提出建议，也欢迎提交 Pull Request。提交前请运行上述检查；涉及界面的改动请附上复现步骤或效果截图。
