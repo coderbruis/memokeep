@@ -82,7 +82,7 @@ function bindSidebarQuickTools() {
     if (!await application.editor.session.leaveActiveNoteEditor()) return;
     if (button.dataset.newKind === 'knowledge') {
       if (button.dataset.newType === 'folder') applicationShell.actions.openLibraryDialog();
-      else if (application.state.knowledge.libraryById(applicationShell.state.knowledge.selectedLibraryId)) requestNewNoteFile({ kind: 'knowledge', libraryId: applicationShell.state.knowledge.selectedLibraryId });
+      else if (application.state.knowledge.libraryById(applicationShell.state.knowledge.selectedLibraryId)) requestNewNoteFile({ kind: 'knowledge', libraryId: applicationShell.state.knowledge.selectedLibraryId }, createTrigger);
       else { applicationShell.actions.showToast('请先创建知识库目录，再新建笔记', true); applicationShell.actions.openLibraryDialog(); }
     } else {
       const note = applicationShell.state.persistence.data.cardNotebooks.find(note => application.cards.runtime.cardScope.type === 'notebook' && note.id === application.cards.runtime.cardScope.id);

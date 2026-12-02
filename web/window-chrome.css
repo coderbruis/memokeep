@@ -4,7 +4,9 @@
 @media (min-width: 681px) {
   html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) {
     --window-toolbar-height: 48px;
-    --window-controls-width: 152px;
+    /* 红绿灯 + 侧栏按钮是一组（方案 A，design/prototype/titlebar-controls-20261130.html）：
+       按钮与红绿灯同一水平中线、紧跟其后，收起侧栏时标签从按钮后的分隔线开始。 */
+    --window-controls-width: 130px;
     --workspace-content-radius: 8px;
     grid-template-rows: var(--window-toolbar-height) minmax(0, 1fr);
     height: 100dvh;
@@ -44,7 +46,7 @@
 
   .shell > .window-toolbar .sidebar-collapse-button {
     position: absolute;
-    inset: 6px auto auto 92px;
+    inset: 0 auto auto 80px;
     z-index: auto;
     flex: 0 0 36px;
     width: 36px;
@@ -60,6 +62,16 @@
     -webkit-app-region: no-drag;
   }
   .shell > .window-toolbar .sidebar-collapse-button::before { content: none; }
+  html:not(.note-window) .shell.sidebar-collapsed:not([data-libraries~="card-editor-immersive"]) > .window-toolbar::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: calc(var(--window-controls-width) - 6px);
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+    pointer-events: none;
+  }
   .shell > .window-toolbar .sidebar-collapse-button svg {
     width: 18px;
     height: 18px;

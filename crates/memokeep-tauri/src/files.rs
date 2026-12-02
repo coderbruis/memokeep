@@ -279,6 +279,10 @@ fn dispatch_native_drag<R: Runtime>(app: &AppHandle<R>, drag: NativeDrag<'_>) {
         );
     }
     match drag.main_event() {
+        // 页面内拖动（如标签排序）也会触发原生拖放事件，但不带文件路径，不能当成拖入文件。
+        Some(tauri::DragDropEvent::Drop { paths, .. }) if paths.is_empty() => {
+            let _ = app.emit_to("main", "workspace-file-drag", false);
+        }
         Some(tauri::DragDropEvent::Drop { paths, .. }) => {
             let _ = app.emit_to("main", "workspace-file-drag", false);
             match drop_sources(paths) {
@@ -286,7 +290,7 @@ fn dispatch_native_drag<R: Runtime>(app: &AppHandle<R>, drag: NativeDrag<'_>) {
                 Err(error) => emit_file_error(app, &error.to_string()),
             }
         }
-        Some(tauri::DragDropEvent::Enter { .. }) => {
+        Some(tauri::DragDropEvent::Enter { paths, .. }) if !paths.is_empty() => {
             let _ = app.emit_to("main", "workspace-file-drag", true);
         }
         Some(tauri::DragDropEvent::Leave) => {

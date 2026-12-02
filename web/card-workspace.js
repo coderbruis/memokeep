@@ -434,7 +434,7 @@ function bindSidebarCreateMenu(button, kind) {
     if (!await application.editor.session.leaveActiveNoteEditor()) return;
     if (isKnowledge) {
       if (action === 'folder') applicationShell.actions.openLibraryDialog();
-      else if (application.state.knowledge.libraryById(applicationShell.state.knowledge.selectedLibraryId)) requestNewNoteFile({ kind: 'knowledge', libraryId: applicationShell.state.knowledge.selectedLibraryId });
+      else if (application.state.knowledge.libraryById(applicationShell.state.knowledge.selectedLibraryId)) requestNewNoteFile({ kind: 'knowledge', libraryId: applicationShell.state.knowledge.selectedLibraryId }, button);
       else { applicationShell.actions.showToast('请先创建并选择一个知识库目录', true); applicationShell.actions.openLibraryDialog(); }
     } else {
       const notebook = applicationShell.state.persistence.data.cardNotebooks.find(note => note.id === application.cards.runtime.cardScope.id && application.cards.runtime.cardScope.type === 'notebook');

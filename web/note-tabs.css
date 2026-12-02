@@ -18,6 +18,8 @@
 .note-tab-navigation { margin-right: 10px; padding-right: 10px; position: relative; }
 .note-tab-navigation::after { content: ''; position: absolute; right: 0; height: 18px; width: 1px; background: #dfe4ea; }
 .note-tabs-bar .note-back-button { min-width: 30px; width: 30px; height: 30px; padding: 0; }
+/* 标签栏不放返回按钮（用户要求删除）：按钮仍留在 DOM 里供编辑器绑定，只是不显示；导航区只在侧栏展开时作为对齐标签的占位。 */
+.note-tabs-bar .note-back-button, .note-tabs-bar .note-tab-navigation { display: none; }
 .note-tabs-bar .note-back-button span, .note-tab-actions .card-editor-only, .note-tab-actions .note-save-button span { display: none; }
 .note-tab-actions { margin-left: auto; padding-left: 12px; }
 .note-tab-actions .note-save-status { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0 7px; color: #81909f; font-size: 11px; white-space: nowrap; }
@@ -112,13 +114,18 @@ html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b;
 .workspace-open-tab-add svg { width: 16px; height: 16px; }
 .workspace-open-tab-add:hover { background: var(--hover); color: var(--ink); }
 .workspace-open-tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
+/* 标签本身不画矩形聚焦框（和标签的圆角形状对不上，快捷键切换后也会出现）；键盘聚焦时在标题下画一条细线。 */
+.workspace-open-tabs .workspace-open-tab > [data-open-tab]:is(:focus, :focus-visible) { outline: none; }
+.workspace-open-tab > [data-open-tab]:focus-visible > span { text-decoration: underline 2px; text-decoration-color: var(--blue); text-underline-offset: 4px; }
+.note-tabs-bar .note-tab-select:is(:focus, :focus-visible) { outline: none; }
+.note-tabs-bar .note-tab-select:focus-visible .note-tab-title { text-decoration: underline 2px; text-decoration-color: var(--blue); text-underline-offset: 4px; }
 @media (prefers-reduced-motion: reduce) { .workspace-open-tab, .workspace-open-tab::before, .workspace-open-tab-close { transition: none; } }
 /* 侧栏展开时，返回按钮留在侧栏上方，标签从编辑区左边开始：第一个标签的左边和编辑区左边对齐成一条直线。
    它是当前标签时不画左下外弧，编辑区左上角补成直角；切到别的标签时编辑区恢复圆角。
    原型 design/prototype/note-tabs-first-corner-20261113.html（方案 A）。拖动侧栏时 sidebar-layout.js 在标签栏上临时覆盖 --workspace-sidebar-width。 */
 @media (min-width: 681px) {
   html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar { --note-tab-edge: max(40px, calc(var(--workspace-sidebar-width) - var(--window-controls-width))); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) { box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) { display: block; box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
   html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty)::after { content: none; }
   html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list { padding-left: 0; }
   html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child::before { content: none; }

@@ -15,8 +15,15 @@ function positionNewNoteFileDialog() {
   const dialog = applicationShell.config.$('#newNoteNameDialog');
   if (!dialog.open) return;
   if (innerWidth <= 680) { dialog.style.left = dialog.style.top = ''; return; }
-  const anchor = newNoteFileAnchor?.isConnected && newNoteFileAnchor.getClientRects().length ? newNoteFileAnchor : applicationShell.config.$('#newNoteBtn');
-  const rect = anchor?.getClientRects().length ? anchor.getBoundingClientRect() : null;
+  // 锚点只认按钮、目录行这类小元素；焦点落在页面本身（菜单关闭后）时会把弹窗推到右下角，改用「新建笔记」按钮或居中。
+  const usable = element => {
+    if (!element?.isConnected || !element.getClientRects().length || element === document.body || element === document.documentElement) return false;
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.width <= 480 && box.height <= 120;
+  };
+  const fallback = applicationShell.config.$('#newNoteBtn');
+  const anchor = usable(newNoteFileAnchor) ? newNoteFileAnchor : usable(fallback) ? fallback : null;
+  const rect = anchor ? anchor.getBoundingClientRect() : null;
   const width = dialog.offsetWidth, height = dialog.offsetHeight;
   const fromLeft = rect && rect.right - width < 12;
   const left = rect ? (fromLeft ? rect.left - 8 : rect.right - width) : (innerWidth - width) / 2;

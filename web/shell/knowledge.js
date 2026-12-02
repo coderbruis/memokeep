@@ -455,8 +455,10 @@
       }
 
       if (action === 'new-note' && type === 'library') {
+        // 菜单关闭后焦点会回到页面，弹窗要贴着这一行目录出现，不能以整个页面为锚点。
+        const row = actionButton.closest('.tree-item-menu')?.parentElement || null;
         actions.closeTreeItemMenus();
-        env.requestNewNoteFile({ kind: 'knowledge', libraryId: id });
+        env.requestNewNoteFile({ kind: 'knowledge', libraryId: id }, row);
         return;
       }
 

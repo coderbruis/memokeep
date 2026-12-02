@@ -24,6 +24,10 @@
     const clockTime = iso => { const date = new Date(iso); return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`; };
     const NAV_KEY = 'memokeep-plan-nav-expanded';
     const navExpanded = () => { try { return env.localStorage.getItem(NAV_KEY) === 'true'; } catch { return false; } };
+    // 已结束分组的折叠状态；打开的计划在分组里时总是展开。
+    const ENDED_KEY = 'memokeep-plan-nav-ended-open';
+    const endedOpen = () => { try { return env.localStorage.getItem(ENDED_KEY) === 'true'; } catch { return false; } };
+    const MAX_ENDED = 5;
     function togglePlanNav() {
       try { env.localStorage.setItem(NAV_KEY, String(!navExpanded())); } catch { /* 只影响展开状态 */ }
       renderPlanNav();
@@ -49,15 +53,21 @@
       const now = today(), open = visible(), selected = current(), expanded = navExpanded(), focusing = focusingPlan();
       const row = plan => {
         const done = ended(plan), stat = done ? null : P.dayStat(plan, now, now);
-        const meta = done ? icon('check', 'plan-nav-done') : now < plan.startDate ? '<em>未开始</em>' : `<em>${stat.done}/${stat.total}</em>`;
+        const meta = done ? `<em title="任务完成率">${Math.round(P.progress(plan, now).rate * 100)}%</em>` : now < plan.startDate ? '<em>未开始</em>' : `<em>${stat.done}/${stat.total}</em>`;
         const active = open && plan === selected;
         const dot = plan.id === focusing ? '<i class="plan-nav-focus" title="正在专注"></i>' : '';
         return `<button type="button" class="plan-nav-item${active ? ' active' : ''}${done ? ' ended' : ''}" data-plan-open="${e(plan.id)}"${active ? ' aria-current="page"' : ''}><span class="plan-nav-name">${e(plan.name)}</span>${dot}${meta}</button>`;
       };
       const running = plans().filter(plan => !ended(plan)), finished = plans().filter(ended);
       host.hidden = !expanded;
+      // 最近结束的排前面；打开的那个即使不在前 5 个里也列出来。
+      const recent = [...finished].sort((a, b) => P.lastDay(b, now).localeCompare(P.lastDay(a, now)));
+      const showEnded = endedOpen() || (open && recent.includes(selected) && ui.endedFoldedFor !== selected.id);
+      const shown = recent.filter((plan, index) => ui.allEnded || index < MAX_ENDED || (open && plan === selected));
+      const more = recent.length - shown.length;
       host.innerHTML = `${running.map(row).join('')}
-        ${finished.length ? `<div class="plan-nav-section">已结束</div>${finished.map(row).join('')}` : ''}`;
+        ${finished.length ? `<button type="button" class="plan-nav-section" data-plan-ended-toggle aria-expanded="${showEnded}">${icon('chevron-right')}<span>已结束</span><em>${finished.length}</em></button>
+        ${showEnded ? `${shown.map(row).join('')}${more ? `<button type="button" class="plan-nav-item plan-nav-more" data-plan-ended-all>全部 ${finished.length} 个</button>` : ''}` : ''}` : ''}`;
       const nav = config.$('.nav[data-view="plans"]'), meta = config.$('#planNavMeta');
       nav?.setAttribute('aria-expanded', String(expanded));
       nav?.closest('.plan-nav-heading')?.classList.toggle('expanded', expanded);
@@ -167,31 +177,45 @@
       }
       return `<div class="plan-mini"><b>${month} 月</b><div class="plan-mini-week" aria-hidden="true">${'一二三四五六日'.split('').map(day => `<span>${day}</span>`).join('')}</div><div class="plan-mini-grid">${cells}</div></div>`;
     }
+    // 结束后的学习时长：数字放进回顾卡片，柱状图放在卡片下面。没有专注记录时两者都不显示。
     function summaryTime(plan) {
-      if (!Pomo) return '';
+      if (!Pomo) return null;
       const days = P.planDays(plan, today()), byDay = focusByDay(plan.id), values = days.map(day => byDay.get(day) || 0), total = values.reduce((a, b) => a + b, 0);
-      if (!total) return '';
-      const max = Math.max(...values), best = days[values.indexOf(max)], average = Pomo.roundMinutes(total / days.length), count = focusSessions(plan.id).length;
-      const maxMinutes = Pomo.roundMinutes(max);
-      return `<section class="plan-time" aria-label="学习时长">
-        <div class="plan-time-cards"><div><b>${Pomo.formatMinutes(total)}</b><span>累计学习</span></div><div><b>${average} 分钟</b><span>平均每天</span></div><div><b>${maxMinutes} 分钟</b><span>学得最多的一天 · ${monthDay(best)}</span></div><div><b>${count} 段</b><span>专注记录</span></div></div>
-        <div class="plan-section-head"><h2>每天学习时长<small>分钟 · 虚线是平均值</small></h2></div>
-        <div class="plan-daybars" role="img" aria-label="每天学习时长，平均 ${average} 分钟，最多 ${maxMinutes} 分钟">${values.map((value, index) => `<i class="${value ? '' : 'zero'}" style="height:${Math.max(2, value / max * 100)}%" title="${monthDay(days[index])} · ${Pomo.roundMinutes(value)} 分钟"></i>`).join('')}<span class="plan-daybars-avg" style="bottom:${average / max * 100}%"><em>平均 ${average} 分钟</em></span></div>
+      if (!total) return null;
+      const max = Math.max(...values), bestIndex = values.indexOf(max), best = days[bestIndex], average = Pomo.roundMinutes(total / days.length), count = focusSessions(plan.id).length;
+      const maxMinutes = Pomo.roundMinutes(max), short = day => { const date = P.parseDay(day); return `${date.getMonth() + 1}/${date.getDate()}`; };
+      return {
+        kpis: `<div class="plan-report-kpis"><div><b>${Pomo.formatMinutes(total)}</b><span>累计学习</span></div><div><b>${average} 分钟</b><span>平均每天</span></div><div><b>${maxMinutes} 分钟</b><span title="${monthDay(best)}">最多的一天 · ${short(best)}</span></div><div><b>${count} 段</b><span>专注记录</span></div></div>`,
+        chart: `<section class="plan-time" aria-label="学习时长">
+        <div class="plan-section-head"><h2>每天学习时长<small>分钟 · 虚线是平均值 · 深色是最多的一天</small></h2></div>
+        <div class="plan-daybars" role="img" aria-label="每天学习时长，平均 ${average} 分钟，最多 ${maxMinutes} 分钟（${monthDay(best)}）">${values.map((value, index) => `<i class="${value ? '' : 'zero'}${index === bestIndex ? ' best' : ''}" style="height:${Math.max(2, value / max * 100)}%" title="${monthDay(days[index])} · ${Pomo.roundMinutes(value)} 分钟"></i>`).join('')}<span class="plan-daybars-avg" style="bottom:${average / max * 100}%"><em>平均 ${average} 分钟</em></span></div>
         <div class="plan-daybars-axis"><span>${monthDay(days[0])}</span><span>${monthDay(days.at(-1))}</span></div>
-      </section>`;
+      </section>`,
+      };
     }
+    // 完成率分三档，颜色和文字一起表达结果；「已结束」本身只用中性灰。
+    const verdict = rate => rate >= 80 ? { tone: 'good', icon: 'circle-check', label: '完成得很好' }
+      : rate >= 40 ? { tone: 'fair', icon: 'chart', label: '完成了一半多' }
+        : { tone: 'low', icon: 'chart', label: '完成得不多' };
     function summaryPage(plan) {
       const now = today(), info = P.progress(plan, now), last = P.lastDay(plan, now), rate = Math.round(info.rate * 100);
       const months = [...new Set(P.planDays(plan, now).map(day => day.slice(0, 7)))];
-      return `<div class="plan-header"><div><h1>${e(plan.name)}<span class="plan-ended-tag">${icon('check')}已结束</span></h1><p>${monthDay(plan.startDate)} – ${monthDay(last)} · 共 ${info.days} 天</p></div>
-          <div class="plan-stats"><button type="button" class="plan-button primary" data-plan-action="again">${icon('repeat-2')}再来一轮</button><button type="button" class="plan-button" data-plan-action="extend">延长计划</button><button type="button" class="plan-icon-button" data-plan-action="delete" aria-label="删除计划" title="删除计划">${icon('trash')}</button></div></div>
-        <section class="plan-summary" aria-label="计划总结">
-          <div class="plan-ring" style="--rate:${rate}"><b>${rate}%</b><span>任务完成率</span></div>
-          <div><p class="plan-summary-line">${info.days} 天里，<b>${info.fullDays}</b> 天全部完成，最长连续 <b>${info.bestStreak}</b> 天。</p>
-            <p class="plan-summary-detail">一共打钩 ${info.doneItems} 项（固定 ${info.doneFixed} 项、临时 ${info.doneTasks} 项）${info.missedDays ? `，${info.missedDays} 天没有打卡` : ''}。</p>
-            ${plan.retro ? `<blockquote class="plan-retro">${e(plan.retro)}<button type="button" class="plan-link" data-plan-action="retro">编辑</button></blockquote>` : '<button type="button" class="plan-link" data-plan-action="retro">写一句总结</button>'}</div>
+      const result = verdict(rate), time = summaryTime(plan), checked = info.days - info.missedDays;
+      return `<div class="plan-header"><div><h1>${e(plan.name)}<span class="plan-ended-tag">${icon('flag')}已结束 · ${monthDay(last)}</span></h1><p>${monthDay(plan.startDate)} – ${monthDay(last)} · 共 ${info.days} 天</p></div>
+          <div class="plan-stats"><button type="button" class="plan-button" data-plan-action="extend">延长计划</button><button type="button" class="plan-button primary" data-plan-action="again">${icon('repeat-2')}再来一轮</button>
+            <details class="plan-more"><summary class="plan-icon-button plan-more-button" aria-label="更多操作" title="更多操作"><span class="plan-more-dots" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+              <div class="plan-more-menu" role="menu"><button type="button" class="danger" role="menuitem" data-plan-action="delete">${icon('trash')}删除计划</button></div></details></div></div>
+        <section class="plan-report" aria-label="计划回顾">
+          <div class="plan-report-top">
+            <div class="plan-ring ${result.tone}" style="--rate:${rate}"><b>${rate}%</b><span>任务完成率</span></div>
+            <div class="plan-report-text"><span class="plan-verdict ${result.tone}">${icon(result.icon)}${result.label}</span>
+              <p class="plan-summary-line">${info.days} 天里打卡 <b>${checked}</b> 天，全部完成 <b>${info.fullDays}</b> 天，最长连续 <b>${info.bestStreak}</b> 天。</p>
+              <p class="plan-summary-detail">一共打钩 ${info.doneItems} 项（固定 ${info.doneFixed} 项、临时 ${info.doneTasks} 项）${info.missedDays ? `，${info.missedDays} 天没有打卡` : ''}。</p>
+              ${plan.retro ? `<blockquote class="plan-retro">${e(plan.retro)}<button type="button" class="plan-link" data-plan-action="retro">编辑</button></blockquote>` : `<button type="button" class="plan-retro-add" data-plan-action="retro">${icon('pencil')}写一句总结</button>`}</div>
+          </div>
+          ${time?.kpis || ''}
         </section>
-        ${summaryTime(plan)}
+        ${time?.chart || ''}
         <div class="plan-columns"><section aria-label="整个计划的打卡">
             <div class="plan-section-head"><h2>整个计划的打卡<small>点一天看当天清单</small></h2></div>
             <div class="plan-minis">${months.map(month => miniMonth(plan, month)).join('')}</div>
@@ -284,9 +308,21 @@
       if (!view || view.dataset.bound) return;
       view.dataset.bound = 'true';
       nav?.addEventListener('click', event => {
+        const fold = event.target.closest('[data-plan-ended-toggle]');
+        if (fold) {
+          const expand = fold.getAttribute('aria-expanded') !== 'true', selected = current();
+          try { env.localStorage.setItem(ENDED_KEY, String(expand)); } catch { /* 只影响折叠状态 */ }
+          // 打开的已结束计划会让分组自动展开；用户手动收起后，对这个计划不再自动展开。
+          ui.endedFoldedFor = !expand && selected && ended(selected) ? selected.id : null;
+          renderPlanNav(); config.$('#planNavList [data-plan-ended-toggle]')?.focus(); return;
+        }
+        if (event.target.closest('[data-plan-ended-all]')) { ui.allEnded = true; renderPlanNav(); return; }
         const open = event.target.closest('[data-plan-open]');
         if (open) void openPlans(open.dataset.planOpen);
       });
+      // 「更多」菜单：点外面或按 Esc 收起。
+      env.document.addEventListener('pointerdown', event => { const menu = view.querySelector('.plan-more[open]'); if (menu && !menu.contains(event.target)) menu.open = false; });
+      view.addEventListener('keydown', event => { const menu = event.key === 'Escape' && view.querySelector('.plan-more[open]'); if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); } });
       config.$('#newPlanBtn')?.addEventListener('click', () => void openPlans().then(ok => ok && openDialog('new')));
       view.addEventListener('click', event => {
         const target = event.target.closest('button'); if (!target || target.disabled) return;

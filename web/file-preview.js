@@ -323,7 +323,14 @@ function bindFileDropPreview() {
     if (dropReceiver) { overlay.hidden = true; dropReceiver.drag?.(active); return; }
     overlay.hidden = !active;
   };
-  const isFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+  // 页面内开始的拖动（标签排序、编辑器内拖动）一定先触发本页的 dragstart；外部拖入的文件不会。
+  let pageDrag = false;
+  document.addEventListener('dragstart', () => { pageDrag = true; }, true);
+  // 放下后标签会重新渲染，被拖的节点可能已移除收不到 dragend，所以放下时也复位。
+  const endPageDrag = () => { pageDrag = false; };
+  document.addEventListener('dragend', endPageDrag, true);
+  window.addEventListener('drop', endPageDrag);
+  const isFiles = event => !pageDrag && [...(event.dataTransfer?.types || [])].includes('Files');
   const clearDrag = () => { depth = 0; overlay.hidden = true; dropReceiver?.drag?.(false); };
   window.memoKeepDesktop?.onNativeFileDrag?.(active => { showDrag(active); if (!active) depth = 0; });
   window.memoKeepDesktop?.onNativeFileError?.(message => {
