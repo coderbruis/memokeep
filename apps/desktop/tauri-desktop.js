@@ -260,6 +260,7 @@ window.memoKeepDesktop = {
   saveFileToDirectory: ({ token, fileName, content }) => fileCommand('save', { token, fileName, content }),
   onNativeFileDrag: callback => desktopEvent('workspace-file-drag', callback),
   onNativeFileError: callback => desktopEvent('workspace-file-error', callback),
+  onNativeFileDrop: callback => desktopEvent('workspace-file-drop', callback),
   backupPreviewSupported: true,
   exportBackup: () => workspaceBackup('export'),
   exportModuleJson: () => workspaceBackup('exportModules'),

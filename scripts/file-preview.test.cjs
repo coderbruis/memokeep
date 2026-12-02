@@ -103,11 +103,12 @@ function setupPreview(options = {}) {
     }).join('');
   }).join('');
   state.knowledgeBases = [{ id: 'target', name: '知识库' }];
-  let nativeDragCallback, nativeErrorCallback;
+  let nativeDragCallback, nativeErrorCallback, nativeDropCallback;
   window.memoKeepDesktop = {
     nativeDocumentDrop: options.nativeDocumentDrop === true,
     onNativeFileDrag: callback => { nativeDragCallback = callback; },
     onNativeFileError: callback => { nativeErrorCallback = callback; },
+    onNativeFileDrop: callback => { nativeDropCallback = callback; },
     saveFileToDirectory: async file => { savedFiles.push(file); return options.saveResult || { saved: !options.cancelSave }; },
     acknowledgeOpenedNoteFile: async id => { acknowledgements.push(id); if (options.ackFailure) throw new Error('isolated queue ack failure'); },
     releaseOpenedNoteFile: async token => { revoked.push(token); }
@@ -166,7 +167,7 @@ function setupPreview(options = {}) {
     return figure.querySelector('details pre')?.textContent;
   });
   return { $, $$, click, drop, domDrop, nativeDrop, expireNativeWait, settle, diagrams, renders, savedFiles, state, acknowledgements, revoked, toasts, context,
-    nativeDrag: active => nativeDragCallback(active), nativeError: message => nativeErrorCallback(message) };
+    nativeDrag: active => nativeDragCallback(active), nativeError: message => nativeErrorCallback(message), nativeDropNames: names => nativeDropCallback(names) };
 }
 
 const flowchart = 'flowchart TD\nA[开始] --> B[完成]';
@@ -633,4 +634,79 @@ test('a dialog drop receiver takes DOM and native drops without opening a previe
     assert.equal($('#filePreviewView').classList.contains('hidden'), true);
     assert.equal(toasts.some(toast => toast.error), false);
   }
+});
+
+// 文件预览没有标签：切到别的标签后它只是被隐藏。再拖入时必须显示新文件，
+// 被隐藏的文件（含未保存的修改）排在后面，跳过新文件后还能回到它。
+test('a drop after switching to another tab previews the new file and keeps the hidden one queued', async () => {
+  for (const mode of ['native', 'browser']) {
+    const { $, click, nativeDrop, domDrop, settle, context, acknowledgements, revoked } = setupPreview({ nativeDocumentDrop: mode === 'native' });
+    const dropFile = async (id, name, content) => {
+      if (mode === 'native') await nativeDrop([{ id, name, content, token: `${id}-grant`, origin: 'drop' }]);
+      else await domDrop([{ name, text: async () => content }]);
+      await settle();
+    };
+    await dropFile('first', '第一个.md', '# 第一个文件');
+    assert.equal($('#filePreviewContent').textContent, '第一个文件');
+    click('#filePreviewEdit');
+    $('#filePreviewEditor').value = '# 第一个文件（未保存的修改）';
+    context.showView('today');
+    assert.equal($('#filePreviewView').classList.contains('hidden'), true, mode);
+
+    await dropFile('second', '第二个.md', '# 第二个文件');
+    assert.equal($('#filePreviewView').classList.contains('hidden'), false, mode);
+    assert.equal($('#filePreviewStatus').textContent, '尚未保存', mode);
+    assert.equal($('#filePreviewContent').textContent, '第二个文件', `${mode}: the new drop must be previewed`);
+    assert.equal($('#filePreviewSource').textContent, '第二个.md · 后续还有 1 个文件', mode);
+    assert.equal($('#filePreviewEditor').classList.contains('hidden'), true, mode);
+
+    click('#filePreviewSkip');
+    await settle();
+    assert.equal($('#filePreviewContent').textContent, '第一个文件（未保存的修改）', `${mode}: hidden edits are kept`);
+    if (mode === 'native') {
+      assert.deepEqual(acknowledgements, ['second']);
+      assert.equal($('#filePreviewSaveAs').disabled, false, 'The hidden file keeps its directory grant');
+      click('#filePreviewSkip');
+      await settle();
+      assert.deepEqual(acknowledgements, ['second', 'first']);
+      assert.deepEqual(revoked, ['second-grant', 'first-grant']);
+    }
+  }
+});
+
+// 预览被隐藏时文件仍在系统队列里，再拖入同一个文件会被系统去重、只会再送来原记录。
+// 真实桌面 App 里页面收不到 DOM drop（Tauri 接管了拖放），只有系统拖放事件和队列。
+test('re-dropping the same file after switching tabs shows its preview again', async () => {
+  const { $, nativeDrop, nativeDropNames, settle, context, toasts } = setupPreview({ nativeDocumentDrop: true });
+  const file = { id: 'same-event', name: '同一文件.md', content: '# 同一文件', token: 'same-grant', origin: 'drop' };
+  nativeDropNames([file.name]);
+  await nativeDrop([file]);
+  assert.equal($('#filePreviewContent').textContent, '同一文件');
+  context.showView('today');
+  // 窗口获得焦点等原因重新取队列：不能自己弹出预览。
+  await nativeDrop([file]);
+  assert.equal($('#filePreviewView').classList.contains('hidden'), true);
+  // 用户再次拖入同一个文件。
+  nativeDropNames([file.name]);
+  assert.equal(await nativeDrop([file]), true);
+  await settle();
+  assert.equal($('#filePreviewView').classList.contains('hidden'), false);
+  assert.equal($('#filePreviewContent').textContent, '同一文件');
+  assert.equal(toasts.some(toast => toast.error), false);
+  // 拖入别的文件不会把隐藏的预览拉回来。
+  context.showView('today');
+  nativeDropNames(['别的文件.md']);
+  await nativeDrop([file]);
+  assert.equal($('#filePreviewView').classList.contains('hidden'), true);
+});
+
+// 关闭预览时正好有新文件送达，它会排进正在关闭的预览之后；关闭完成后必须再取一次系统队列。
+test('closing the last preview checks the native queue again', async () => {
+  const { click, nativeDrop, settle, context } = setupPreview({ nativeDocumentDrop: true });
+  let drains = 0;
+  context.applicationShell.actions.openExternalNoteFiles = async () => { drains++; return true; };
+  await nativeDrop([{ id: 'only', name: '唯一.md', content: '# 唯一', token: 'only-grant', origin: 'drop' }]);
+  click('#filePreviewSkip');
+  await settle();
+  assert.equal(drains, 1);
 });

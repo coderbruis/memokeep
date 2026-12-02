@@ -152,6 +152,19 @@ function bindFileDropPreview() {
       if (source && !/\.txt$/i.test(source.fileName)) void renderPreviewDiagrams(content);
     }
   };
+  // 文件预览没有标签：切到别的标签只是把它隐藏，当前文件并没有关闭。之后再拖入时
+  // 先显示新文件，隐藏的文件（连同未保存的修改）和它后面的队列排在新文件之后。
+  const takeHiddenPreview = () => {
+    if (!source || !view.classList.contains('hidden')) return [];
+    if (editing) setEditing(false);
+    const hidden = source;
+    source = null;
+    ++generation;
+    const pending = [{ name: hidden.fileName, text: async () => hidden.content,
+      ...(hidden.openedId ? { nativeFile: { id: hidden.openedId, token: hidden.fileToken } } : {}) }, ...queue];
+    queue = [];
+    return pending;
+  };
   const refreshLibraries = () => {
     const selected = library.value || applicationShell.state.knowledge.selectedLibraryId;
     library.innerHTML = '<option value="">请选择知识库</option>' + MemoKeepDirectoryTree.entries(applicationShell.state.persistence.data.knowledgeBases).map(({ item }) =>
@@ -188,6 +201,8 @@ function bindFileDropPreview() {
     setEditing(false);
     if (!queue.length) {
       if (!view.classList.contains('hidden')) applicationShell.actions.showView('libraries');
+      // 关闭期间可能有新拖入的文件送达（当时它被排进了正在关闭的预览之后），再取一次系统队列。
+      void applicationShell.actions.openExternalNoteFiles?.();
       return;
     }
     const file = queue.shift(), token = ++generation;
@@ -333,6 +348,12 @@ function bindFileDropPreview() {
   const isFiles = event => !pageDrag && [...(event.dataTransfer?.types || [])].includes('Files');
   const clearDrag = () => { depth = 0; overlay.hidden = true; dropReceiver?.drag?.(false); };
   window.memoKeepDesktop?.onNativeFileDrag?.(active => { showDrag(active); if (!active) depth = 0; });
+  // 最近一次拖入的文件名（来自系统拖放事件或桌面 DOM drop），用来识别「再次拖入同一个文件」。
+  let recentDrop = null;
+  const noteDrop = names => { recentDrop = { names: new Set(names), at: Date.now() }; };
+  window.memoKeepDesktop?.onNativeFileDrop?.(names => {
+    if (Array.isArray(names)) noteDrop(names.filter(name => typeof name === 'string').slice(0, 100));
+  });
   window.memoKeepDesktop?.onNativeFileError?.(message => {
     clearNativeDropWait();
     clearDrag();
@@ -342,7 +363,19 @@ function bindFileDropPreview() {
   applicationShell.actions.enqueueNativeFilePreviews = async files => {
     receivedNativeFiles(files);
     const fresh = files.filter(file => file.id && !nativeIds.has(file.id));
-    if (!fresh.length) return true;
+    const dropped = recentDrop && Date.now() - recentDrop.at < 10000 ? recentDrop.names : null;
+    if (fresh.length) recentDrop = null;
+    if (!fresh.length) {
+      // 预览被隐藏时文件仍在队列里，再拖入同一个文件会被系统去重，只会再送来原记录：
+      // 这时把它的预览显示回来。窗口获得焦点等其他原因重新取队列时不弹出。
+      const known = id => id === source?.openedId || queue.some(item => item.nativeFile?.id === id);
+      if (dropped && view.classList.contains('hidden') && !busy && !document.querySelector('dialog[open]')
+          && files.some(file => dropped.has(file.name) && known(file.id))) {
+        recentDrop = null;
+        if (await application.editor.session.leaveActiveNoteEditor()) applicationShell.actions.showView('filePreview');
+      }
+      return true;
+    }
     if (dropReceiver) {
       const receiver = dropReceiver;
       for (const file of fresh) nativeIds.add(file.id);
@@ -357,10 +390,12 @@ function bindFileDropPreview() {
     }
     if (!applicationShell.state.persistence.applicationDataReady || busy || document.querySelector('dialog[open]')) return false;
     if (!await application.editor.session.leaveActiveNoteEditor()) return false;
+    const hidden = takeHiddenPreview();
     for (const file of fresh) {
       nativeIds.add(file.id);
       queue.push({ name: file.name, text: async () => file.content, nativeFile: file });
     }
+    queue.push(...hidden);
     if (!source) await next();
     else {
       applicationShell.actions.showView('filePreview');
@@ -403,26 +438,23 @@ function bindFileDropPreview() {
     }
     if (supported.length !== files.length) applicationShell.actions.showToast('已忽略不支持的文件，仅预览 Markdown 和 TXT 文档');
     if (window.memoKeepDesktop?.nativeDocumentDrop === true) {
+      noteDrop(supported.map(file => file.name));
       // Only the OS-delivered queue grants the desktop permission to save a file.
       // A DOM File must not occupy that preview first or add a second copy later.
       waitForNativeFiles(supported);
       return;
     }
-    const previewVisible = !view.classList.contains('hidden');
-    const preserveCurrent = Boolean(source);
-    if (!previewVisible) {
+    if (view.classList.contains('hidden')) {
       setBusy(true);
       try { if (!await application.editor.session.leaveActiveNoteEditor()) return; }
       catch (error) { applicationShell.actions.showToast(`无法打开预览：${error.message}`, true); return; }
       finally { setBusy(false); }
-      if (!preserveCurrent) queue = [];
+      // 新拖入的文件先预览；之前被切走而隐藏的预览排在后面。
+      queue = [...supported, ...takeHiddenPreview()];
+      void next();
+      return;
     }
     queue.push(...supported);
-    if (!previewVisible && !preserveCurrent) void next();
-    else if (!previewVisible) {
-      applicationShell.actions.showView('filePreview');
-      status.textContent = `已加入 ${supported.length} 个文件，保存或跳过当前文件后继续预览。`;
-    }
-    else status.textContent = `已加入 ${supported.length} 个文件，保存或跳过当前文件后继续预览。`;
+    status.textContent = `已加入 ${supported.length} 个文件，保存或跳过当前文件后继续预览。`;
   }, true);
 }

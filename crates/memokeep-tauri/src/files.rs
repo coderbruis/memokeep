@@ -285,6 +285,13 @@ fn dispatch_native_drag<R: Runtime>(app: &AppHandle<R>, drag: NativeDrag<'_>) {
         }
         Some(tauri::DragDropEvent::Drop { paths, .. }) => {
             let _ = app.emit_to("main", "workspace-file-drag", false);
+            // 只告诉页面「刚拖入了哪些文件名」：同一个文件仍在队列里时会被去重，不会送来新记录，
+            // 页面靠它把被隐藏的预览重新显示出来。路径和授权仍只走文件队列。
+            let names: Vec<String> = paths
+                .iter()
+                .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+                .collect();
+            let _ = app.emit_to("main", "workspace-file-drop", names);
             match drop_sources(paths) {
                 Ok(sources) => enqueue(app, sources, Origin::Drop),
                 Err(error) => emit_file_error(app, &error.to_string()),
