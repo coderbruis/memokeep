@@ -5,7 +5,11 @@
 #memoDialog .memo-dialog-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
 #memoDialog .memo-dialog-head h2 { flex: 1; margin: 0; font-size: 18px; font-weight: 600; }
 #memoDialog .memo-dialog-head button { min-height: 30px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--sidebar); color: var(--muted); }
-#memoDialog .memo-dialog-head .icon-btn { font-size: 20px; background: transparent; border-color: transparent; }
+/* 关闭按钮的 × 由全局 .icon-btn 的 ::before/::after 画出，按钮文字保持隐藏，否则会叠出两个 ×；尺寸与旁边的「···」一致。 */
+#memoDialog .memo-dialog-head .icon-btn { flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 0; font-size: 0; color: transparent; background: transparent; border-color: transparent; box-shadow: none; transform: none; }
+#memoDialog .memo-dialog-head .icon-btn::before, #memoDialog .memo-dialog-head .icon-btn::after { width: 14px; }
+#memoDialog .memo-dialog-head .icon-btn:hover { background: var(--hover); border-color: transparent; }
+#memoDialog .memo-dialog-head .icon-btn:hover::before, #memoDialog .memo-dialog-head .icon-btn:hover::after { background: var(--ink); }
 #memoDialog #memoTitle { box-sizing: border-box; width: 100%; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; font-family: inherit; font-size: 18px; font-weight: 500; box-shadow: none; }
 #memoDialog .memo-content-field { margin: 12px 0 16px; }
 #memoDialog .memo-rich-editor-shell { border-color: var(--line); border-radius: 8px; background: var(--canvas); }

@@ -73,3 +73,47 @@ function bindNotePlainPaste(quill, notify) {
     }
   }, true);
 }
+
+// 其余可编辑区域（备忘录标题、AI 助手输入框、搜索框等）的「粘贴为纯文本」。
+// 旧版 Chromium 宿主原生支持 Cmd + Shift + V；macOS WKWebView 没有这个快捷键，按下去什么也不发生，这里补上。
+// 在 document 冒泡阶段处理：Quill 正文（bindNotePlainPaste）和笔记文本模式已经自己处理并阻止了默认行为，这里跳过。
+const NOTE_PLAIN_PASTE_INPUTS = new Set(['', 'text', 'search', 'url', 'email', 'tel']);
+function isNotePlainPasteKey(event, isMac) {
+  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return primary && event.shiftKey && !event.altKey && !event.isComposing && (event.code === 'KeyV' || event.key?.toLowerCase() === 'v');
+}
+function plainPasteTarget(element) {
+  if (!element || element.disabled || element.readOnly) return null;
+  if (element.localName === 'textarea') return element;
+  if (element.localName === 'input') return NOTE_PLAIN_PASTE_INPUTS.has(String(element.getAttribute('type') || '').toLowerCase()) ? element : null;
+  return element.isContentEditable ? element : null;
+}
+function bindGlobalNotePlainPaste(doc) {
+  if (!doc || doc.memoKeepPlainPaste) return;
+  doc.memoKeepPlainPaste = true;
+  const view = window;
+  doc.addEventListener('keydown', async event => {
+    const isMac = (window.memoKeepDesktop?.platform || navigator.platform || '').toLowerCase().match(/darwin|mac/);
+    if (event.defaultPrevented || !isNotePlainPasteKey(event, isMac)) return;
+    const target = plainPasteTarget(doc.activeElement);
+    if (!target) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const field = target.localName !== 'input' && target.localName !== 'textarea' ? null : target;
+    const before = field ? [field.selectionStart, field.selectionEnd] : null;
+    let text;
+    try { text = String(await readNoteClipboardText()).replace(/\r\n?/g, '\n'); } catch {
+      const toast = doc.getElementById('toast');
+      if (toast) { toast.textContent = '无法读取剪贴板，请重新复制后再试'; toast.classList.add('error'); toast.classList.remove('hidden'); view.setTimeout(() => toast.classList.add('hidden'), 3200); }
+      return;
+    }
+    // 读剪贴板期间焦点或光标变了就不插入，避免粘到别处。
+    if (!text || doc.activeElement !== target || (field && (field.selectionStart !== before[0] || field.selectionEnd !== before[1]))) return;
+    if (target.localName === 'input') text = text.replace(/\n+/g, ' ');
+    // insertText 和打字一样：保留撤销、遵守 maxlength、触发 input 事件。
+    if (doc.execCommand('insertText', false, text) || !field) return;
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+    field.dispatchEvent(new view.InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+  });
+}
+if (typeof document !== 'undefined') bindGlobalNotePlainPaste(document);

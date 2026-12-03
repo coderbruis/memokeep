@@ -98,3 +98,40 @@ test('Cmd+Shift+V pastes plain text read by the desktop host', async () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(f.ops(), [{ insert: '正文第一行\n第二行\n' }]);
 });
+
+// WKWebView has no native Cmd+Shift+V; plain inputs (memo title, AI input, search) get it from the shared fallback.
+test('Cmd+Shift+V in a plain input pastes one line of host text; the Quill editor is not pasted twice', async () => {
+  const f = fixture([{ insert: '正文\n' }]), doc = f.window.document;
+  let hostReads = 0;
+  f.window.memoKeepDesktop = { readClipboardText: async () => { hostReads++; return '第一行\r\n第二行'; } };
+  const input = doc.createElement('input');
+  input.value = '标题：';
+  doc.body.appendChild(input);
+  let inserted = null;
+  input.selectionStart = input.selectionEnd = 3;
+  input.setRangeText = text => { inserted = text; };
+  f.window.InputEvent = class extends f.window.Event { constructor(type, init) { super(type, init); } };
+  doc.execCommand = () => false;
+  Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => input });
+  const press = target => {
+    const event = doc.createEvent('Event');
+    event.initEvent('keydown', true, true);
+    Object.assign(event, { key: 'V', code: 'KeyV', metaKey: true, shiftKey: true, ctrlKey: false, altKey: false, isComposing: false, repeat: false });
+    target.dispatchEvent(event);
+    return event;
+  };
+  assert.equal(press(input).defaultPrevented, true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(hostReads, 1);
+  assert.equal(inserted, '第一行 第二行');
+
+  input.readOnly = true;
+  assert.equal(press(input).defaultPrevented, false, 'read-only fields keep the default behaviour');
+  Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => f.quill.root });
+  f.quill.hasFocus = () => true;
+  f.quill.getSelection = () => ({ index: 2, length: 0 });
+  press(f.quill.root);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(hostReads, 2, 'the editor handles its own paste; the fallback skips it');
+  assert.deepEqual(f.ops(), [{ insert: '正文第一行\n第二行\n' }]);
+});
