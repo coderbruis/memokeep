@@ -14,6 +14,8 @@ let timerOverride = false; // 番茄钟占用气泡时为 true
 let snoozeMessageUntil = 0;
 let snoozeMessageTimer = null;
 
+// 桌宠通知（showPetNotice）：主窗口发来的文字和最多两个按钮，处理或撤回前一直占用气泡。
+let petNotice = null, petNoticeTimer = null;
 let refreshPending;
 function refresh() {
   if (refreshPending) return refreshPending;
@@ -28,7 +30,7 @@ async function refreshSummary() {
   petButton.dataset.accessory = growth.accessory;
   petButton.setAttribute('aria-label', `小久，同行等级 ${growth.level}，拖动位置，轻点复习`);
   if (growthButton) { growthButton.textContent = `Lv.${growth.level}`; growthButton.title = `成长值 ${growth.xp} · 打开学习成长`; }
-  if (timerOverride) return; // 番茄钟正在用气泡
+  if (timerOverride || petNotice) return; // 番茄钟或通知正在用气泡
   if (growth.restToday) {
     petActionPanel.classList.add('hidden');
     bubbleText.textContent = '今日休息';
@@ -157,6 +159,7 @@ function renderTimer() {
     if (timerOverride) { timerOverride = false; timerActions.classList.add('hidden'); refresh(); }
     return;
   }
+  if (petNotice) return; // 通知优先，处理完再显示番茄钟
   timerOverride = true;
   petActionPanel.classList.add('hidden');
   bubblePanel.classList.remove('hidden');
@@ -196,3 +199,50 @@ if (pomodoro && Pomo) {
     void pomodoro.command(button.dataset.cmd);
   });
 }
+
+// 桌宠通知：其他模块从主窗口发来的消息。按钮只把不透明的 id 传回主窗口，含义由发送方决定。
+const noticeActions = document.getElementById('petNoticeActions');
+const noticeButtons = [document.getElementById('petNoticePrimary'), document.getElementById('petNoticeSecondary')];
+const NOTICE_PLAIN_DURATION = 30_000;
+function showPetNotice(notice) {
+  clearTimeout(petNoticeTimer);
+  petNotice = notice;
+  petActionPanel.classList.add('hidden');
+  document.getElementById('petTimerActions')?.classList.add('hidden');
+  bubblePanel.classList.remove('hidden');
+  bubbleText.textContent = notice.text;
+  const actions = Array.isArray(notice.actions) ? notice.actions.slice(0, 2) : [];
+  noticeButtons.forEach((button, index) => {
+    const action = actions[index];
+    button.hidden = !action;
+    if (action) { button.textContent = action.label; button.dataset.action = action.id; button.dataset.open = action.open ? '1' : ''; }
+  });
+  noticeActions.classList.toggle('hidden', !actions.length);
+  petButton.classList.toggle('notice-alert', !!notice.alert);
+  if (notice.alert) { petButton.classList.remove('notice-hop'); void petButton.offsetWidth; petButton.classList.add('notice-hop'); }
+  // 没有按钮的通知看一会儿就收起。
+  if (!actions.length) petNoticeTimer = setTimeout(() => clearPetNotice(notice.id), NOTICE_PLAIN_DURATION);
+}
+function clearPetNotice(id) {
+  if (!petNotice || (id && petNotice.id !== id)) return;
+  clearTimeout(petNoticeTimer);
+  petNotice = null;
+  noticeActions.classList.add('hidden');
+  petButton.classList.remove('notice-alert', 'notice-hop');
+  refresh();
+  renderTimer();
+}
+petButton.addEventListener('animationend', event => { if (event.animationName === 'pet-notice-hop') petButton.classList.remove('notice-hop'); });
+noticeActions.addEventListener('pointerdown', event => event.stopPropagation());
+noticeActions.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || !petNotice) return;
+  event.stopPropagation();
+  const id = petNotice.id;
+  clearPetNotice(id);
+  void api.petNoticeAction?.(id, button.dataset.action, button.dataset.open === '1');
+});
+api.onPetNotice?.(event => {
+  if (event?.type === 'show' && event.notice) showPetNotice(event.notice);
+  else if (event?.type === 'clear') clearPetNotice(event.id);
+});

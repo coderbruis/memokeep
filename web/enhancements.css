@@ -1941,7 +1941,7 @@ button, a, input, select, textarea, dialog {
 #noteRichEditor .ql-editor blockquote:is(blockquote):where([data-quote~="prev"])::before { border-top-left-radius: 0; border-top-right-radius: 0; }
 #noteRichEditor .ql-editor blockquote:is(blockquote):where([data-quote~="next"])::before { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 /* 单独一行的空引用显示占位字；阅读模式下不显示。 */
-#librariesView:not(.note-reading) #noteRichEditor .ql-editor blockquote:has(> br:only-child):is(blockquote):is(blockquote):is(blockquote):where([data-quote~="solo"])::after { content: "引用"; position: absolute; left: 16px; top: 1px; color: var(--muted); pointer-events: none; }
+/* 空引用的「引用」提示画在编辑区外的浮层里（note-gist.js placeholderHints），不用 ::after：WebKit 组字时会把字挤出引用。 */
 #noteRichEditor .ql-editor .ql-code-block-container { margin: 14px 0; border-radius: 8px; padding: 12px 52px 12px 14px; background: #252a31; color: #f3f5f7; }
 .note-code-copy-layer {
   position: absolute;

@@ -833,6 +833,12 @@ fn build_plugin<R: Runtime>(
             #[cfg(target_os = "macos")]
             pet::pet_open,
             #[cfg(target_os = "macos")]
+            pet::pet_notice,
+            #[cfg(target_os = "macos")]
+            pet::pet_notice_clear,
+            #[cfg(target_os = "macos")]
+            pet::pet_notice_action,
+            #[cfg(target_os = "macos")]
             background::desktop_notify,
             #[cfg(target_os = "macos")]
             background::open_app,

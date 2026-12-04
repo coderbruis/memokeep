@@ -1,0 +1,6 @@
+/* 桌宠通知：其他模块通过 showPetNotice 在气泡里显示的消息。alert 时小久跳几下，头上冒红色感叹号。 */
+.pet.notice-alert::after { content: '!'; position: absolute; left: 10%; top: 8%; z-index: 3; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #e5484d; color: #fff; font: 800 14px/1 -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); pointer-events: none; animation: pet-alert-pop .5s ease-out; }
+.pet.notice-hop { animation: pet-notice-hop .9s ease-in-out 3; }
+@keyframes pet-notice-hop { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-16px); } 55% { transform: translateY(0); } 70% { transform: translateY(-6px); } }
+@keyframes pet-alert-pop { from { transform: scale(.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pet.notice-hop, .pet.notice-alert::after { animation: none; } }

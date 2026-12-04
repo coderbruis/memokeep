@@ -33,6 +33,8 @@
     "memokeep-workspace:allow-desktop-notify",
     "memokeep-workspace:allow-open-app",
     "memokeep-workspace:allow-pet-visible",
+    "memokeep-workspace:allow-pet-notice",
+    "memokeep-workspace:allow-pet-notice-clear",
     "memokeep-workspace:allow-reminders-check",
     "memokeep-workspace:allow-reminders-ack",
     "memokeep-workspace:allow-files-pending",

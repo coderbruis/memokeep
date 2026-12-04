@@ -340,18 +340,27 @@
     };
 
     // WebKit（桌面版）在空行里用输入法上屏：先删掉组字中的拼音，这一行空了就把整个块（引用、标题、列表项）删掉，
-    // 再把选好的字插到编辑区根节点下，还带上从原来那一行抄来的背景色等内联样式。Quill 记成「新建一个普通段落 +
-    // 原来那一行去掉块格式」：字跑出要点框，多一个空行，还存上了背景色。
-    // 组字开始时记下空行的位置、块格式、原有的文字格式和文档长度；结束后认出这种结果，就在同一次撤销里修回来。
+    // 再把选好的字插到编辑区根节点下，还带上从原来那一行抄来的内联样式。结果有两种：
+    // 字带着背景色等样式成了一个新的普通段落（Quill 记成「新段落 + 原来那一行去掉块格式」）；
+    // 或者字被包在 <font>/<span style="caret-color"> 里，Quill 不认这些标签，字直接丢了，只剩去掉块格式的空行。
+    // 两种都是字跑出引用 / 要点框、引用消失。组字开始时记下空行前后的内容、块格式和文字格式；
+    // 结束后只要前后内容没变、中间这一行不是「上屏的字 + 原来的块格式」，就在同一次撤销里修回来。
     const guardEmptyLineComposition = editor => {
       let pending = null;
+      const sameOps = (a, b) => JSON.stringify(a.ops) === JSON.stringify(b.ops);
+      const sameFormats = (a = {}, b = {}) => {
+        const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+        return keys.every(key => JSON.stringify(a[key] ?? null) === JSON.stringify(b[key] ?? null));
+      };
       editor.root.addEventListener('compositionstart', () => {
         pending = null;
         const range = editor.selection?.getRange?.()[0];
         if (!range || range.length) return;
         const [line] = editor.getLine(range.index);
         if (!line || line.length() !== 1) return;
-        pending = { index: editor.getIndex(line), total: editor.getLength(), block: line.formats(), inline: editor.getFormat(range.index, 0) };
+        const index = editor.getIndex(line), block = line.formats(), inline = {};
+        for (const [key, value] of Object.entries(editor.getFormat(range.index, 0))) if (!(key in block)) inline[key] = value;
+        pending = { index, total: editor.getLength(), block, inline, before: editor.getContents(0, index), after: editor.getContents(index + 1) };
       });
       editor.root.addEventListener('compositionend', event => {
         const state = pending, text = event.data || '';
@@ -362,20 +371,20 @@
         // 用 setTimeout 的话，WebKit 会在两个任务之间先画出字跑到框外、要点框收缩的样子。
         env.window.queueMicrotask(() => env.window.queueMicrotask(() => {
           if (session.richEditor !== editor || !editor.isEnabled()) return;
-          if (editor.getLength() !== state.total + text.length + 1 || editor.getText(state.index, text.length + 2) !== `${text}\n\n`) return;
-          const [line] = editor.getLine(state.index);
-          const current = line?.formats() || {};
-          const blockFix = {}, inlineFix = {};
-          for (const key of Object.keys(current)) if (!(key in state.block)) blockFix[key] = null;
-          Object.assign(blockFix, state.block);
-          const inserted = editor.getFormat(state.index, text.length);
-          for (const key of Object.keys(inserted)) {
-            if (key in state.block || key in current) continue;
-            if (inserted[key] !== state.inline[key]) inlineFix[key] = state.inline[key] ?? null;
-          }
+          const current = editor.getContents(), length = current.length(), tail = state.total - state.index - 1;
+          if (length - tail < state.index + 1) return;
+          // 只修这一行：前后的内容有任何变化（不是 WebKit 这一下造成的），都不动。
+          if (!sameOps(current.slice(0, state.index), state.before) || !sameOps(current.slice(length - tail), state.after)) return;
+          const middle = current.slice(state.index, length - tail);
+          const middleText = middle.ops.map(op => typeof op.insert === 'string' ? op.insert : '').join('');
+          const last = middle.ops[middle.ops.length - 1];
+          // 正常上屏（Chrome，或 WebKit 没删块）：字已经在原来那一行里，块格式也在，文字格式按用户的来。
+          if (middleText === `${text}\n` && sameFormats(last?.attributes, state.block)) return;
+          // 中间只能是这次上屏的字（或字已丢）加换行，别的内容不认。
+          if (!middleText.includes('\n') || ![text, ''].includes(middleText.replace(/\n/g, ''))) return;
           const Delta = env.window.Quill.import('delta');
-          // 上屏的字放回原来那一行：字后面的换行带回原来的块格式，删掉 WebKit 多出来的那个空行。
-          editor.updateContents(new Delta().retain(state.index).retain(text.length, inlineFix).retain(1, blockFix).delete(1), 'user');
+          // 上屏的字放回原来那一行：用原来的块格式和文字格式，去掉 WebKit 抄来的样式和多出来的空行。
+          editor.updateContents(new Delta().retain(state.index).delete(middle.length()).insert(text, state.inline).insert('\n', state.block), 'user');
           editor.setSelection(state.index + text.length, 0, 'silent');
         }));
       });
