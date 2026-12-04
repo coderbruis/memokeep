@@ -20,6 +20,7 @@
     "memokeep-workspace:allow-pet-position",
     "memokeep-workspace:allow-pet-move",
     "memokeep-workspace:allow-pet-menu",
-    "memokeep-workspace:allow-pet-open"
+    "memokeep-workspace:allow-pet-open",
+    "memokeep-workspace:allow-pet-notice-action"
   ]
 }

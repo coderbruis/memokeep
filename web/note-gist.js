@@ -42,22 +42,25 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
   const root = quill.root;
   const layer = document.createElement('div');
   layer.className = 'note-gist-layer';
-  // 空要点的灰字提示：放在编辑区外的浮层里，盖在空行上（pointer-events: none）。
+  // 空要点、空引用的灰字提示：放在编辑区外的浮层里，盖在空行上（pointer-events: none）。
   // 组字、打字时只显示 / 隐藏浮层，编辑区里那一行的 DOM 和样式始终不变。
+  // 以前空引用的「引用」用 blockquote::after 画：WebKit 里输入法一开始组字，这一行的 ::after 消失，
+  // 组好的字跑出引用、光标跳走，引用也跟着没了。
+  const GIST_HINT = '写下要点；想自己出题，第一行写「题目：……」', QUOTE_HINT = '引用';
   let placeholderLines = [];
   const placeholderHints = [];
   function placeHints(parent, scale) {
     const show = !composing;
-    placeholderLines.forEach((line, index) => {
+    placeholderLines.forEach(({ line, text }, index) => {
       let hint = placeholderHints[index];
       if (!hint) {
         hint = document.createElement('div');
         hint.className = 'note-gist-placeholder';
         hint.setAttribute('aria-hidden', 'true');
-        hint.textContent = '写下要点；想自己出题，第一行写「题目：……」';
         layer.append(hint);
         placeholderHints[index] = hint;
       }
+      if (hint.textContent !== text) hint.textContent = text;
       const rect = show && line.isConnected ? line.getBoundingClientRect() : null;
       if (!rect || !rect.height) { hint.hidden = true; return; }
       const style = getComputedStyle(line);
@@ -77,6 +80,7 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
   const shell = () => (typeof applicationShell !== 'undefined' ? applicationShell : window.applicationShell)?.actions;
   const levelOf = node => /^H[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
   const isQuote = node => node?.tagName === 'BLOCKQUOTE';
+  const isEmptyLine = node => node.childNodes.length === 1 && node.firstChild.nodeName === 'BR';
   // 要点块的样式：直接给段落打 data-gist 标记，样式表是固定的几条规则。
   // 以前按「第几个段落」（:nth-child）逐条写规则：长笔记里有上千条，回车、删行让后面段落的位置全变，
   // 浏览器要把后面所有段落重新匹配一遍、样式表也跟着重写，一次回车就要两三百毫秒。
@@ -168,7 +172,7 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
       if (gist.to === gist.marker) add(gist.marker, 'solo');
       if (gist.question >= 0) add(gist.question, 'question');
       // 输入法组字时文字还没进 Quill，先不显示提示，免得叠在一起。
-      else if (!gist.lines && gist.to > gist.marker && !skim && quill.isEnabled()) placeholderLines.push(blocks[gist.from]);
+      else if (!gist.lines && gist.to > gist.marker && !skim && quill.isEnabled()) placeholderLines.push({ line: blocks[gist.from], text: GIST_HINT });
     }
     if (!skim) {
       for (const { heading, gist, end } of sections) if (gist && folded.has(heading)) for (let i = gist.to + 1; i < end; i++) hidden.add(i);
@@ -189,6 +193,8 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
       // 连续引用的拼接（enhancements.css 用 data-quote，不用兄弟选择器）。
       const quote = isQuote(node) ? [isQuote(blocks[index - 1]) && 'prev', isQuote(blocks[index + 1]) && 'next'].filter(Boolean).join(' ') || 'solo' : null;
       setMark(node, 'data-quote', quote);
+      // 单独一行的空引用（不是要点块）：提示「引用」。
+      if (quote === 'solo' && !marks.has(index) && !hidden.has(index) && !skim && quill.isEnabled() && isEmptyLine(node)) placeholderLines.push({ line: node, text: QUOTE_HINT });
     });
     column.classList.toggle('note-skim', skim);
     renderButtons();
@@ -480,7 +486,7 @@ function bindNoteGist(quill, column, { onLayout = () => {} } = {}) {
   const onCompositionStart = () => { composing = true; setTyping(true); for (const hint of placeholderHints) hint.hidden = true; };
   const onCompositionEnd = () => {
     composing = false; setTyping(true);
-    if (refreshAfterComposition || sections.some(({ gist }) => gist && !gist.lines && gist.question < 0)) { refreshAfterComposition = false; refreshSoon(); }
+    if (refreshAfterComposition || placeholderLines.length || sections.some(({ gist }) => gist && !gist.lines && gist.question < 0)) { refreshAfterComposition = false; refreshSoon(); }
   };
   function paintHover() {
     for (const entry of entries()) entry.button.classList.toggle('is-shown', !(typing && entry.kind === 'write') && Boolean(entry.heading === hovered || entry.heading === caretHeading || ((entry.kind === 'ask' || entry.kind === 'hint') && entry.heading === caretGist) || (entry.kind === 'style' && menu.dataset.for && entry.heading === menuHeading)));

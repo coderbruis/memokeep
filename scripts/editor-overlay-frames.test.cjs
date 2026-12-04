@@ -104,3 +104,45 @@ test('the empty-gist placeholder is an overlay and composing never touches the e
   assert.equal(hint().hidden, true, 'a written gist has no hint');
   assert.match(line.getAttribute('data-gist'), /line/);
 });
+
+// 同样的问题出现在普通引用：「> 」建出空引用后，提示「引用」以前是 blockquote::after，
+// 输入法一组字它就消失，WebKit 把字挤出引用、光标跳走、引用也没了。现在也放在浮层里。
+test('the empty-quote placeholder is an overlay and composing never touches the quote', () => {
+  const h = harness('note-gist.js', '<h2>标题</h2><p>正文</p><blockquote><br></blockquote><p>后面</p>');
+  h.quill.isEnabled = () => true;
+  h.document.createRange = () => ({ selectNodeContents() {}, getClientRects: () => [] });
+  h.context.getComputedStyle = () => ({ lineHeight: '24px', overflowY: 'auto', borderLeftWidth: '0px', paddingLeft: '16px', paddingTop: '1px', font: '15px sans-serif' });
+  h.context.bindNoteGist(h.quill, h.column, {});
+  h.flush();
+  const line = h.root.children[2], hint = () => h.column.querySelector('.note-gist-placeholder');
+  assert.equal(line.getAttribute('data-quote'), 'solo');
+  assert.equal(line.getAttribute('data-gist'), null);
+  assert.equal(hint().textContent, '引用');
+  assert.equal(hint().hidden, false);
+  assert.equal(hint().style.left, '16px');
+  const writes = [];
+  for (const node of Array.from(h.root.children)) for (const name of ['setAttribute', 'removeAttribute', 'toggleAttribute']) {
+    const original = node[name].bind(node); node[name] = (...args) => { writes.push([node.tagName, name, args[0]]); return original(...args); };
+  }
+  const fire = type => { const event = h.document.createEvent('Event'); event.initEvent(type, true, true); h.root.dispatchEvent(event); };
+  fire('compositionstart');
+  assert.equal(hint().hidden, true);
+  h.context.window.MemoKeepNoteGist.refresh(); h.flush();
+  assert.deepEqual(writes, [], 'the quote line is not touched while composing');
+  line.textContent = '引';
+  fire('compositionend');
+  assert.deepEqual(writes, []);
+  h.flush();
+  assert.equal(hint().hidden, true, 'a written quote has no hint');
+  assert.equal(line.getAttribute('data-quote'), 'solo', 'the line is still a quote');
+});
+
+test('the gist hint and the empty-quote hint can show together', () => {
+  const h = harness('note-gist.js', '<h2>标题</h2><blockquote>[!要点]</blockquote><blockquote><br></blockquote><p>正文</p><blockquote><br></blockquote>');
+  h.quill.isEnabled = () => true;
+  h.context.getComputedStyle = () => ({ lineHeight: '24px', overflowY: 'auto', borderLeftWidth: '0px', paddingLeft: '16px', paddingTop: '1px', font: '15px sans-serif' });
+  h.context.bindNoteGist(h.quill, h.column, {});
+  h.flush();
+  const shown = Array.from(h.column.querySelectorAll('.note-gist-placeholder')).filter(hint => !hint.hidden).map(hint => hint.textContent);
+  assert.deepEqual(shown, ['写下要点；想自己出题，第一行写「题目：……」', '引用']);
+});

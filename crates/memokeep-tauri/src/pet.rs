@@ -3,7 +3,7 @@
 //! window to open a page; the main window owns the `petEnabled` setting.
 use std::{fs, path::PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -28,12 +28,74 @@ const MENU: [(&str, &str); 4] = [
     ("pet-hide", "隐藏小久"),
 ];
 
+/// A notice another part of the app shows in the companion's bubble: plain text, up to
+/// two buttons and an optional "look at me" hop. The companion only echoes the opaque
+/// notice and action ids back to the main window, which decides what they mean.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct PetNotice {
+    id: String,
+    text: String,
+    #[serde(default)]
+    actions: Vec<PetNoticeAction>,
+    #[serde(default)]
+    alert: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct PetNoticeAction {
+    id: String,
+    label: String,
+    /// Bring the main window forward when the button is pressed.
+    #[serde(default)]
+    open: bool,
+}
+
+const NOTICE_TEXT: usize = 160;
+const NOTICE_LABEL: usize = 12;
+
+fn notice_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+}
+
+fn valid_notice(notice: &PetNotice) -> bool {
+    let text = notice.text.trim();
+    notice_id(&notice.id)
+        && !text.is_empty()
+        && text.chars().count() <= NOTICE_TEXT
+        && notice.actions.len() <= 2
+        && notice.actions.iter().all(|action| {
+            let label = action.label.trim();
+            notice_id(&action.id) && !label.is_empty() && label.chars().count() <= NOTICE_LABEL
+        })
+}
+
+fn require_main<R: Runtime>(
+    window: &WebviewWindow<R>,
+    database: &Database,
+) -> Result<(), BackgroundError> {
+    database
+        .access(window.label(), "desktop")
+        .map_err(|_| BackgroundError::Permission)?;
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err(BackgroundError::Permission)
+    }
+}
+
 /// Window size from the display: the cat is 140–190pt wide (pet-scale.css adds
 /// 32pt on either side, 96pt above for the bubble and 14pt below).
 fn size(area: Option<Area>) -> (f64, f64) {
     let (width, height) = area.map_or((1440.0, 900.0), |area| (area.width, area.height));
     let cat = (width * 0.12).min(height * 0.2).clamp(140.0, 190.0).round();
-    ((cat + 64.0).min(width), ((cat * 760.0 / 1254.0).ceil() + 110.0).min(height))
+    (
+        (cat + 64.0).min(width),
+        ((cat * 760.0 / 1254.0).ceil() + 110.0).min(height),
+    )
 }
 
 fn primary_area<R: Runtime>(app: &AppHandle<R>) -> Option<Area> {
@@ -58,7 +120,10 @@ fn default_position(area: Option<Area>, width: f64, height: f64) -> Point {
 
 /// The position is device-local (like a window frame), so it lives beside the app config, not in the workspace.
 fn position_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|dir| dir.join("pet-position.json"))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("pet-position.json"))
 }
 
 fn parse_position(text: &str) -> Option<Point> {
@@ -72,7 +137,9 @@ fn saved_position<R: Runtime>(app: &AppHandle<R>) -> Option<Point> {
 }
 
 fn save_position<R: Runtime>(app: &AppHandle<R>, at: Point) {
-    let Some(file) = position_file(app) else { return };
+    let Some(file) = position_file(app) else {
+        return;
+    };
     let write = || -> std::io::Result<()> {
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)?;
@@ -157,7 +224,11 @@ fn open<R: Runtime>(app: &AppHandle<R>, target: &str) {
         let _ = main.set_focus();
     }
     if target != "app" {
-        let _ = app.emit_to("main", "workspace-pet", json!({ "type": "open", "target": target }));
+        let _ = app.emit_to(
+            "main",
+            "workspace-pet",
+            json!({ "type": "open", "target": target }),
+        );
     }
 }
 
@@ -227,7 +298,12 @@ pub(crate) async fn pet_move<R: Runtime>(
     }
     let scale = window.scale_factor()?;
     let size = window.inner_size()?.to_logical::<f64>(scale);
-    let at = clamp(Point { x, y }, size.width, size.height, &areas(window.app_handle()));
+    let at = clamp(
+        Point { x, y },
+        size.width,
+        size.height,
+        &areas(window.app_handle()),
+    );
     window.set_position(LogicalPosition::new(at.x, at.y))?;
     if save == Some(true) {
         save_position(window.app_handle(), at);
@@ -244,7 +320,10 @@ pub(crate) async fn pet_menu<R: Runtime>(window: WebviewWindow<R>) -> Result<(),
         .map(|(id, label)| MenuItem::with_id(app, *id, *label, true, None::<&str>))
         .collect::<tauri::Result<Vec<_>>>()?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&items[0], &items[1], &items[2], &separator, &items[3]])?;
+    let menu = Menu::with_items(
+        app,
+        &[&items[0], &items[1], &items[2], &separator, &items[3]],
+    )?;
     window.popup_menu(&menu)?;
     Ok(())
 }
@@ -262,18 +341,143 @@ pub(crate) async fn pet_open<R: Runtime>(
     Ok(())
 }
 
+/// The main window shows a notice in the bubble. Returns false when the companion is
+/// hidden: a notice never brings it back against the user's setting.
+#[tauri::command]
+pub(crate) async fn pet_notice<R: Runtime>(
+    window: WebviewWindow<R>,
+    database: State<'_, Database>,
+    notice: PetNotice,
+) -> Result<bool, BackgroundError> {
+    require_main(&window, &database)?;
+    if !valid_notice(&notice) {
+        return Err(BackgroundError::Permission);
+    }
+    if window.app_handle().get_webview_window(PET).is_none() {
+        return Ok(false);
+    }
+    window.app_handle().emit_to(
+        PET,
+        "pet-notice",
+        json!({ "type": "show", "notice": notice }),
+    )?;
+    Ok(true)
+}
+
+/// The main window withdraws a notice it no longer needs (handled elsewhere).
+#[tauri::command]
+pub(crate) async fn pet_notice_clear<R: Runtime>(
+    window: WebviewWindow<R>,
+    database: State<'_, Database>,
+    id: String,
+) -> Result<(), BackgroundError> {
+    require_main(&window, &database)?;
+    if !notice_id(&id) {
+        return Err(BackgroundError::Permission);
+    }
+    if window.app_handle().get_webview_window(PET).is_some() {
+        window
+            .app_handle()
+            .emit_to(PET, "pet-notice", json!({ "type": "clear", "id": id }))?;
+    }
+    Ok(())
+}
+
+/// The companion reports a pressed notice button (or a dismissal, `action` = "dismiss").
+#[tauri::command]
+pub(crate) async fn pet_notice_action<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: String,
+    action: String,
+    open: Option<bool>,
+) -> Result<(), BackgroundError> {
+    require_pet(&window)?;
+    if !notice_id(&id) || !notice_id(&action) {
+        return Err(BackgroundError::Permission);
+    }
+    let app = window.app_handle();
+    if open == Some(true) {
+        self::open(app, "app");
+    }
+    app.emit_to(
+        "main",
+        "workspace-pet",
+        json!({ "type": "notice", "id": id, "action": action }),
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{default_position, parse_position, size, Area, Point, MENU, TARGETS};
+    use super::{
+        default_position, notice_id, parse_position, size, valid_notice, Area, PetNotice,
+        PetNoticeAction, Point, MENU, TARGETS,
+    };
 
-    const LAPTOP: Area = Area { x: 0.0, y: 25.0, width: 1440.0, height: 850.0 };
+    fn notice(text: &str, actions: Vec<PetNoticeAction>) -> PetNotice {
+        PetNotice {
+            id: "plugin:1".into(),
+            text: text.into(),
+            actions,
+            alert: true,
+        }
+    }
+    fn action(id: &str, label: &str) -> PetNoticeAction {
+        PetNoticeAction {
+            id: id.into(),
+            label: label.into(),
+            open: false,
+        }
+    }
+
+    #[test]
+    fn notices_are_short_plain_messages_with_at_most_two_buttons() {
+        assert!(valid_notice(&notice(
+            "有新消息",
+            vec![action("open", "去看看"), action("later", "稍后")]
+        )));
+        assert!(valid_notice(&notice("只有文字", vec![])));
+        assert!(!valid_notice(&notice("  ", vec![])));
+        assert!(!valid_notice(&notice(&"字".repeat(161), vec![])));
+        let three = vec![action("a", "一"), action("b", "二"), action("c", "三")];
+        assert!(!valid_notice(&notice("三个按钮", three)));
+        assert!(!valid_notice(&notice(
+            "按钮太长",
+            vec![action("a", &"长".repeat(13))]
+        )));
+        assert!(notice_id("plugin:item-1.2_x") && !notice_id("a b") && !notice_id(""));
+        assert!(!notice_id(&"x".repeat(65)));
+    }
+
+    const LAPTOP: Area = Area {
+        x: 0.0,
+        y: 25.0,
+        width: 1440.0,
+        height: 850.0,
+    };
 
     #[test]
     fn the_window_fits_the_cat_bubble_and_margins_for_the_display() {
         assert_eq!(size(Some(LAPTOP)), (234.0, 214.0));
         // A large display caps the cat at 190pt, a small one keeps it at 140pt.
-        assert_eq!(size(Some(Area { width: 3840.0, height: 2100.0, ..LAPTOP })).0, 254.0);
-        assert_eq!(size(Some(Area { width: 800.0, height: 600.0, ..LAPTOP })).0, 204.0);
+        assert_eq!(
+            size(Some(Area {
+                width: 3840.0,
+                height: 2100.0,
+                ..LAPTOP
+            }))
+            .0,
+            254.0
+        );
+        assert_eq!(
+            size(Some(Area {
+                width: 800.0,
+                height: 600.0,
+                ..LAPTOP
+            }))
+            .0,
+            204.0
+        );
         assert_eq!(size(None).0, 237.0);
     }
 
@@ -282,14 +486,23 @@ mod tests {
         let (width, height) = size(Some(LAPTOP));
         assert_eq!(
             default_position(Some(LAPTOP), width, height),
-            Point { x: 1440.0 - width - 12.0, y: 875.0 - height - 12.0 }
+            Point {
+                x: 1440.0 - width - 12.0,
+                y: 875.0 - height - 12.0
+            }
         );
-        assert_eq!(default_position(None, width, height), Point { x: 12.0, y: 12.0 });
+        assert_eq!(
+            default_position(None, width, height),
+            Point { x: 12.0, y: 12.0 }
+        );
     }
 
     #[test]
     fn only_a_finite_saved_pair_restores_the_position() {
-        assert_eq!(parse_position(r#"{"x":10,"y":20.5}"#), Some(Point { x: 10.0, y: 20.5 }));
+        assert_eq!(
+            parse_position(r#"{"x":10,"y":20.5}"#),
+            Some(Point { x: 10.0, y: 20.5 })
+        );
         assert_eq!(parse_position(r#"{"x":10}"#), None);
         assert_eq!(parse_position("not json"), None);
     }

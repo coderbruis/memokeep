@@ -285,6 +285,12 @@ window.memoKeepDesktop = {
   showPet: () => petCommand('visible', { visible: true }),
   hidePet: () => petCommand('visible', { visible: false }),
   onPetEvent: callback => desktopEvent('workspace-pet', callback),
+  // 桌宠通知：主窗口在小久的气泡里显示一段文字和最多两个按钮；按钮按下时主窗口从 onPetEvent 收到
+  // { type: 'notice', id, action }。小久被隐藏时返回 false，不会因此重新出现。
+  showPetNotice: notice => petCommand('notice', { notice }),
+  clearPetNotice: id => petCommand('notice_clear', { id: String(id) }),
+  onPetNotice: callback => desktopEvent('pet-notice', callback),
+  petNoticeAction: (id, action, open = false) => petCommand('notice_action', { id: String(id), action: String(action), open: open === true }),
   async readPetSummary() {
     const data = (await readFields(['cards', 'settings'])).data || {};
     const cards = Array.isArray(data.cards) ? data.cards : [], now = Date.now();

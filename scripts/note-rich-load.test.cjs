@@ -419,6 +419,27 @@ test('an IME word committed into an empty quote line stays in the quote (WebKit 
     .insert('才是').insert('\n', { blockquote: true }).insert('后文\n').ops));
 });
 
+test('an IME word that WebKit wraps in <font> and Quill drops is restored into the quote', async () => {
+  // Recorded in WebKit: the word lands in <font><span style="caret-color">, which Quill does not recognise,
+  // so only the line without its quote format is recorded. Here at the end of the note and mid-note.
+  let h = imeFixture(Delta => new Delta().insert('第一行\n').insert('\n', { blockquote: true }));
+  await h.compose(4, '引用', delta => delta.retain(4).retain(1, { blockquote: null }));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(new h.Delta().insert('第一行\n引用').insert('\n', { blockquote: true }).ops));
+  h = imeFixture(Delta => new Delta().insert('前文\n').insert('\n', { blockquote: true }).insert('后文\n'));
+  await h.compose(3, '引用', delta => delta.retain(3).retain(1, { blockquote: null }).insert('\n'));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(new h.Delta().insert('前文\n引用').insert('\n', { blockquote: true }).insert('后文\n').ops));
+});
+
+test('the IME guard keeps the user\'s own inline format and ignores unrelated changes', async () => {
+  const h = imeFixture(Delta => new Delta().insert('前\n').insert('\n', { blockquote: true }).insert('后\n'));
+  await h.compose(2, '粗', delta => delta.retain(2).insert('粗', { bold: true }));
+  assert.deepEqual(plainOps(h.quill.getContents().ops), plainOps(new h.Delta().insert('前\n').insert('粗', { bold: true }).insert('\n', { blockquote: true }).insert('后\n').ops));
+  const other = imeFixture(Delta => new Delta().insert('前\n').insert('\n', { blockquote: true }).insert('后\n'));
+  // Text elsewhere changed too: not WebKit's block removal, leave it alone.
+  await other.compose(2, '字', delta => delta.retain(2).retain(1, { blockquote: null }).insert('另'));
+  assert.deepEqual(plainOps(other.quill.getContents().ops), plainOps(new other.Delta().insert('前\n\n另后\n').ops));
+});
+
 test('the IME guard leaves ordinary commits and non-empty lines untouched', async () => {
   const h = imeFixture(Delta => new Delta().insert('引用').insert('\n', { blockquote: true }).insert('\n', { blockquote: true }).insert('后文\n'));
   // A normal commit (Chrome, or WebKit without the block removal): the word is already in the line.
