@@ -330,3 +330,9 @@ html #cardsView .card-management-table .card-row-tags button:hover { background:
 @media (prefers-reduced-motion: reduce) {
   html *, html *::before, html *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* 侧栏左上角用应用图标，图片本身带圆角和底色，不再加边框。 */
+html .workspace-brand-mark.workspace-brand-logo { display: inline-block; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; box-shadow: none; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+html .brand-compact.workspace-brand-mark.workspace-brand-logo, html .sidebar-collapsed .brand-full .workspace-brand-logo { display: none; }
+html .shell.sidebar-collapsed .brand-compact.workspace-brand-mark.workspace-brand-logo { display: block; width: 32px; height: 32px; margin: 0; }
+@media (max-width: 760px) { html .workspace-brand-mark.workspace-brand-logo { width: 26px; height: 26px; } }

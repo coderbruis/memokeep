@@ -140,7 +140,7 @@ test('closing others from a page tab closes notes and other pages, then shows th
   const f = groupFixture();
   assert.equal(await f.api.closeWorkspaceTabGroup('others', 'page:plugins'), true);
   assert.deepEqual(f.env.openNoteTabs, []);
-  assert.deepEqual(f.pages(), ['plugins']);
+  assert.deepEqual(f.pages(), ['start', 'plugins']);
   assert.deepEqual(f.calls, [['closeNoteTabGroup', 'all', 'a'], ['showView', 'plugins']]);
 });
 
@@ -148,54 +148,70 @@ test('closing others from a note keeps that note active and drops every page tab
   const f = groupFixture();
   assert.equal(await f.api.closeWorkspaceTabGroup('others', 'note:b'), true);
   assert.deepEqual(f.env.openNoteTabs.map(tab => tab.id), ['b']);
-  assert.deepEqual(f.pages(), []);
+  assert.deepEqual(f.pages(), ['start'], 'the pinned start page stays');
   assert.deepEqual(f.calls.at(0), ['closeNoteTabGroup', 'others', 'b']);
   assert.deepEqual(f.calls.at(-1), ['activateNoteTab', 'b']);
 });
 
-test('closing all tabs returns home, and a cancelled unsaved-note prompt keeps the page tabs', async () => {
+test('closing all tabs returns to the start page, and a cancelled unsaved-note prompt keeps the page tabs', async () => {
   const all = groupFixture();
   assert.equal(await all.api.closeWorkspaceTabGroup('all', 'page:settings'), true);
-  assert.deepEqual([all.env.openNoteTabs, all.pages()], [[], []]);
-  assert.deepEqual(all.calls.at(-1), ['showView', 'home']);
+  assert.deepEqual([all.env.openNoteTabs, all.pages()], [[], ['start']]);
+  assert.deepEqual(all.calls.at(-1), ['showView', 'start']);
 
   const cancelled = groupFixture({ cancelNotes: true });
   assert.equal(await cancelled.api.closeWorkspaceTabGroup('all', 'page:settings'), false);
-  assert.deepEqual(cancelled.pages(), ['settings', 'plugins']);
+  assert.deepEqual(cancelled.pages(), ['start', 'settings', 'plugins']);
   assert.equal(cancelled.env.openNoteTabs.length, 2);
 });
 
 test('closing the current page tab only affects that page, and pending work blocks the menu action', async () => {
   const f = groupFixture();
   assert.equal(await f.api.closeWorkspaceTabGroup('current', 'page:plugins'), true);
-  assert.deepEqual(f.pages(), ['settings']);
+  assert.deepEqual(f.pages(), ['start', 'settings']);
   assert.equal(f.env.openNoteTabs.length, 2);
   f.state.persistence.dataSavePending = true;
   assert.equal(await f.api.closeWorkspaceTabGroup('all', 'page:settings'), false);
   assert.equal(await f.api.closeWorkspaceTabGroup('others', 'page:missing'), false);
-  assert.deepEqual(f.pages(), ['settings']);
+  assert.deepEqual(f.pages(), ['start', 'settings']);
 });
 
 test('close right / left follow the strip order across pages and notes', async () => {
   const right = groupFixture();
-  assert.equal(JSON.stringify(right.api.getWorkspaceTabOrder()), JSON.stringify(['page:settings', 'page:plugins', 'note:a', 'note:b']));
+  assert.equal(JSON.stringify(right.api.getWorkspaceTabOrder()), JSON.stringify(['page:start', 'page:settings', 'page:plugins', 'note:a', 'note:b']));
   assert.equal(await right.api.closeWorkspaceTabGroup('right', 'page:settings'), true);
   assert.deepEqual(right.env.openNoteTabs, []);
-  assert.deepEqual(right.pages(), ['settings'], 'the page being viewed and everything left of it stay');
+  assert.deepEqual(right.pages(), ['start', 'settings'], 'the page being viewed and everything left of it stay');
   assert.equal(JSON.stringify(right.calls[0]), JSON.stringify(['closeNoteTabGroup', 'right', 'a', ['a', 'b']]));
 
   // Viewing the settings page and closing everything left of note b: the viewed page goes, so note b becomes active.
   const left = groupFixture();
   assert.equal(await left.api.closeWorkspaceTabGroup('left', 'note:b'), true);
   assert.deepEqual(left.env.openNoteTabs.map(tab => tab.id), ['b']);
-  assert.deepEqual(left.pages(), []);
+  assert.deepEqual(left.pages(), ['start']);
   assert.deepEqual(left.calls.at(-1), ['activateNoteTab', 'b']);
 
   const first = groupFixture();
-  assert.equal(await first.api.closeWorkspaceTabGroup('left', 'page:settings'), false, 'nothing on the left');
+  assert.equal(await first.api.closeWorkspaceTabGroup('left', 'page:settings'), false, 'only the pinned start page is on the left');
   const cancelled = groupFixture({ cancelNotes: true });
   assert.equal(await cancelled.api.closeWorkspaceTabGroup('right', 'page:plugins'), false);
-  assert.deepEqual(cancelled.pages(), ['settings', 'plugins'], 'a cancelled unsaved-note prompt keeps every tab');
+  assert.deepEqual(cancelled.pages(), ['start', 'settings', 'plugins'], 'a cancelled unsaved-note prompt keeps every tab');
+});
+
+// 首页是固定标签：总在最左边，没有关闭按钮，关不掉也拖不走。
+test('the start page is a pinned tab that cannot be closed or moved', async () => {
+  const f = groupFixture();
+  assert.equal(f.api.getWorkspaceTabOrder()[0], 'page:start');
+  const markup = f.api.workspacePageTabItems().find(item => item.key === 'page:start').markup;
+  assert.match(markup, /is-pinned/);
+  assert.doesNotMatch(markup, /data-close-page-tab/);
+  assert.equal(await f.api.closePageTab('start'), false);
+  assert.equal(await f.api.closeWorkspaceTabGroup('current', 'page:start'), false);
+  assert.equal(f.api.reorderWorkspaceTabs('page:start', 'note:b', true), false);
+  assert.equal(f.api.reorderWorkspaceTabs('page:plugins', 'page:start', false), true);
+  assert.equal(f.api.getWorkspaceTabOrder()[0], 'page:start', 'nothing can be dropped in front of it');
+  f.api.restorePageTabs([{ id: 'settings', view: 'settings' }]);
+  assert.deepEqual(f.pages(), ['start', 'settings'], 'restoring a saved session brings it back');
 });
 
 // 知识库（目录页）也是常驻标签，可关闭、右键。它和笔记编辑器共用 librariesView：

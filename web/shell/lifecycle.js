@@ -211,6 +211,7 @@
       // showView renders a page when it becomes visible; hidden pages need no DOM work.
       const view = config.$('.shell > .view:not(.hidden)')?.id;
       if (view === 'homeView') actions.renderHome();
+      if (view === 'startView') actions.renderStart();
       if (view === 'librariesView' && !preserveNoteEditor) actions.renderLibraries();
       if (view === 'memosView') actions.renderMemos();
       if (view === 'plansView') actions.renderPlans?.(); else actions.renderPlanNav?.();

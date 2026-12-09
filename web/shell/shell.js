@@ -1,14 +1,17 @@
 (function expose(root) {
   function createShellFeatures({ state, config, actions, env }) {
     function applySidebarCollapsedState() {
-      config.$('.shell')?.classList.toggle('sidebar-collapsed', state.shell.sidebarCollapsed);
+      // 插件分组只用左边图标栏，右边的列表和图标栏重复，所以按收起的样子排（workspace-rail.js 加 rail-only）。
+      const shell = config.$('.shell');
+      shell?.classList.toggle('sidebar-collapsed', state.shell.sidebarCollapsed || Boolean(shell?.classList.contains('rail-only')));
       const button = config.$('#sidebarCollapseBtn');
       if (!button) return;
       const label = state.shell.sidebarCollapsed ? '展开侧栏' : '收起侧栏';
       button.setAttribute('aria-label', label);
       button.setAttribute('aria-expanded', String(!state.shell.sidebarCollapsed));
       const tooltip = button.querySelector('[role="tooltip"]');
-      if (tooltip) tooltip.textContent = label;
+      // 快捷键由 workspace-rail.js 处理：⌘\（Windows 上 Ctrl+\）。
+      if (tooltip) tooltip.textContent = `${label}  ${config.desktop?.platform === 'darwin' || /Mac/.test(env.navigator?.platform || '') ? '⌘\\' : 'Ctrl+\\'}`;
     }
 
     function toggleSidebarCollapsed() {
@@ -138,6 +141,7 @@
     }
 
     function syncSidebarSelection() {
+      actions.dropAbandonedQuickDraft?.();
       const view = config.$('.shell > .view:not(.hidden)')?.id;
       // Card notebooks share the note editor view, but belong to the cards navigation.
       const cardEditor = view === 'librariesView' && Boolean(state.editor.editingCardNotebookId && state.editor.editingMarkdownDocumentId);
@@ -168,7 +172,7 @@
     }
 
     function showView(name) {
-      if (actions.pluginViewAvailable?.(name) === false) name = 'home';
+      if (actions.pluginViewAvailable?.(name) === false) name = 'start';
       actions.rememberPageTab?.(name);
       const leaving = actions.beforeEditionViewChange?.(name);
       if (leaving?.catch) void leaving.catch(error => actions.showToast(error.message, true));
@@ -177,6 +181,7 @@
       syncShellViewState();
       if (name === 'trash') actions.renderTrash();
       if (name === 'home') actions.renderHome();
+      if (name === 'start') actions.renderStart();
       if (name === 'libraries') actions.renderLibraries();
       if (name === 'cards') {
         env.application.views.cards.render();
@@ -495,12 +500,20 @@
       bind('#workspaceFavoritesBtn', () => actions.openFavoriteNotes());
       bind('#sidebarHistoryBtn', actions.openWorkspaceHistory);
       bind('#studyPlanSettingsBtn', actions.openStudyPlanSettings);
-      bind('#homeNewNoteBtn', async () => {
+      const newNote = async () => {
         if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
         actions.showView('libraries');
         if (!state.persistence.data.knowledgeBases.length) actions.openLibraryDialog();
         else { state.knowledge.selectedLibraryId ||= state.persistence.data.knowledgeBases[0].id; await env.createNoteTab({ kind: 'knowledge', libraryId: state.knowledge.selectedLibraryId }); }
-      });
+      };
+      bind('#homeNewNoteBtn', newNote);
+      bind('#startNewNoteBtn', newNote);
+      bind('#startSearchBtn', actions.openWorkspaceSearch);
+      bind('#startNewFolderBtn', async () => { if (await env.application.editor.session.leaveActiveNoteEditor()) actions.openLibraryDialog(); });
+      bind('#startImportBtn', () => actions.openMarkdownImport());
+      const startShortcut = config.$('#startSearchBtn kbd');
+      if (startShortcut && shortcut) startShortcut.textContent = shortcut.textContent;
+      config.$('#startRecentNotes')?.addEventListener('click', event => { const button = event.target.closest('[data-open-recent-note]'); if (button) void actions.openWorkspaceNote(button.dataset.openRecentNote); });
       config.$$('[data-study-minutes]').forEach(button => { button.onclick = () => actions.saveStudyPreferences(Number(button.dataset.studyMinutes), actions.homeLearningPlan().newLimit); });
       config.$('#studyPlanForm')?.addEventListener('submit', event => { event.preventDefault(); const form = event.currentTarget; actions.saveStudyPreferences(Number(form.elements.minutes.value), Number(form.elements.newLimit.value)); });
       actions.bindWorkspaceSearch();
@@ -512,6 +525,37 @@
     function renderHome(summary = null) {
       actions.renderToday?.(summary);
       actions.renderEngagementSummary?.();
+      renderStart();
+    }
+
+    // 首页：只列最近打开的笔记，其余入口都是按钮，不显示复习、计划等学习数据。
+    let startRequest = 0;
+    function renderStart() {
+      const host = config.$('#startRecentNotes');
+      if (!host) return;
+      const data = state.persistence.data || {}, libraries = data.knowledgeBases || [];
+      const recent = () => [...(data.documents || [])].sort((a, b) => new Date(b.updatedAt || b.importedAt || 0) - new Date(a.updatedAt || a.importedAt || 0)).slice(0, 6);
+      const when = value => {
+        if (!value) return '';
+        const time = new Date(value).getTime(), now = config.now?.() ?? Date.now(), diff = now - time, minute = 60_000;
+        if (diff < minute) return '刚刚';
+        if (diff < 60 * minute) return `${Math.floor(diff / minute)} 分钟前`;
+        if (new Date(time).toDateString() === new Date(now).toDateString()) return '今天';
+        if (diff < 7 * 24 * 60 * minute) return `周${'日一二三四五六'[new Date(time).getDay()]}`;
+        return `${new Date(time).getMonth() + 1} 月 ${new Date(time).getDate()} 日`;
+      };
+      const e = actions.escapeHtml;
+      const draw = docs => {
+        host.innerHTML = docs.length ? docs.map(doc => {
+          const path = env.MemoKeepDirectoryTree?.label?.(libraries, doc.knowledgeBaseId) || env.application.state.knowledge.libraryById?.(doc.knowledgeBaseId)?.name || '';
+          return `<button class="start-recent-note" type="button" data-open-recent-note="${e(doc.id)}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><strong>${e(doc.title || '未命名笔记')}</strong><span>${e(path)}</span><time>${e(when(doc.updatedAt || doc.importedAt))}</time></button>`;
+        }).join('') : '<p class="start-empty">还没有笔记。新建一篇，或者导入已有的 Markdown 文件。</p>';
+      };
+      const storage = env.application.persistence?.storage, request = ++startRequest;
+      if (!state.persistence.applicationDataReady && storage?.listNoteSummaries) {
+        Promise.resolve(storage.listNoteSummaries('documents', 0, 6)).then(page => { if (request === startRequest) draw(page?.rows || recent()); })
+          .catch(() => { if (request === startRequest) draw(recent()); });
+      } else draw(recent());
     }
 
     function inlineCardLineDeleteRange(content, lineIndex) {
@@ -577,8 +621,7 @@
       const text = last == null ? '还没有备份' : days < 1 ? '已备份 · 今天' : days > 7 ? `${days} 天没有备份` : `已备份 · ${days} 天前`;
       const stale = last == null || days > 7;
       config.$$('[data-backup-status]').forEach(node => { node.textContent = text; node.classList.toggle('is-stale', stale); });
-      config.$('#sidebarWorkspaceBtn')?.classList.toggle('is-stale', stale);
-      config.$('#sidebarWorkspaceBtn')?.setAttribute('title', `本地工作空间 · ${text}`);
+      config.$$('#sidebarWorkspaceBtn, #settingsWorkspaceBtn').forEach(button => { button.classList.toggle('is-stale', stale); button.setAttribute('title', `本地工作空间 · ${text}`); });
       const data = state.persistence.data || {};
       const badge = (selector, count) => { const node = config.$(selector); if (!node) return; node.hidden = !count; node.textContent = count > 99 ? '99+' : String(count || ''); };
       badge('#sidebarTrashCount', (data.trash || []).length);
@@ -623,24 +666,30 @@
       env.bindNewNoteFileControls();
       config.$('#sidebarCollapseBtn').onclick = actions.toggleSidebarCollapsed;
       // design/prototype/sidebar-more-menu-20261109.md：工作空间和「更多」打开同一个菜单。
-      const moreButton = config.$('#sidebarMoreBtn'), workspaceButton = config.$('#sidebarWorkspaceBtn');
+      // 侧栏展开时底部不再放工作空间，改到设置页左栏底部（#settingsWorkspaceBtn），三个按钮打开同一个菜单。
+      const moreButton = config.$('#sidebarMoreBtn'), workspaceButton = config.$('#sidebarWorkspaceBtn'), settingsWorkspaceButton = config.$('#settingsWorkspaceBtn');
       const moreMenu = config.$('#sidebarMoreMenu');
       let moreTrigger = moreButton;
       const menuItems = () => [...moreMenu.querySelectorAll('button')].filter(item => !item.disabled && item.offsetParent);
       const closeMoreMenu = (restoreFocus = false) => {
         const wasOpen = !moreMenu.classList.contains('hidden');
         moreMenu.classList.add('hidden');
-        [moreButton, workspaceButton].forEach(trigger => trigger?.setAttribute('aria-expanded', 'false'));
+        [moreButton, workspaceButton, settingsWorkspaceButton].forEach(trigger => trigger?.setAttribute('aria-expanded', 'false'));
         if (restoreFocus && wasOpen) moreTrigger?.focus({ preventScroll: true });
       };
       const openMoreMenu = (trigger, focusFirst = false) => {
         moreTrigger = trigger;
         actions.renderSidebarFooterStatus();
         moreMenu.classList.remove('hidden');
-        [moreButton, workspaceButton].forEach(item => item?.setAttribute('aria-expanded', String(item === trigger)));
+        // 菜单的 DOM 在侧栏里；从设置页打开时贴着设置页的卡片向上弹出。
+        if (trigger === settingsWorkspaceButton) {
+          const rect = trigger.getBoundingClientRect();
+          Object.assign(moreMenu.style, { position: 'fixed', left: `${rect.left}px`, bottom: `${env.window.innerHeight - rect.top + 6}px`, top: 'auto', right: 'auto' });
+        } else moreMenu.removeAttribute('style');
+        [moreButton, workspaceButton, settingsWorkspaceButton].forEach(item => item?.setAttribute('aria-expanded', String(item === trigger)));
         if (focusFirst) menuItems()[0]?.focus({ preventScroll: true });
       };
-      [moreButton, workspaceButton].forEach(trigger => {
+      [moreButton, workspaceButton, settingsWorkspaceButton].forEach(trigger => {
         if (!trigger) return;
         trigger.onclick = event => {
           event.stopPropagation();
@@ -658,7 +707,7 @@
         event.preventDefault(); items[next]?.focus();
       });
       env.window.document.addEventListener('click', event => {
-        if (!event.target.closest('.sidebar-footer')) closeMoreMenu();
+        if (!event.target.closest('.sidebar-footer, #settingsWorkspaceBtn')) closeMoreMenu();
       });
       config.$('#sidebarBackupNow').onclick = () => actions.exportBackup();
       config.$('#sidebarManageData').onclick = async () => {
@@ -810,7 +859,7 @@
       });
       env.application.persistence.storage.subscribe(() => env.application.persistence.refresh().catch(error => actions.showToast(`同步失败：${error.message}`, true)));
     }
-    return { renderSidebarFooterStatus, applySidebarCollapsedState, toggleSidebarCollapsed, showToast, copyTextToClipboard, showConfirmDialog, showUnsavedNoteDialog, syncSidebarSelection, showView, copyInviteText, homeLearningPlan, renderHomeLearningPlan, openWorkspaceNote, openAppearanceSettings, openStudyPlanSettings, saveStudyPreferences, openWorkspaceHistory, openWorkspaceSearch, renderWorkspaceSearch, syncWorkspaceSearchActive, setWorkspaceSearchScope, openWorkspaceSearchResult, bindWorkspaceSearch, bindProductNavigation, renderHome, inlineCardLineDeleteRange, bindCardQuestionInputGuard, showNoteSelectionCardDisabledToast, renderStatistics, toDateTimeLocal, roundedHourFromNow, bindNavigationEvents, bindDialogEvents, bindFileEvents, bindDesktopEvents };
+    return { renderSidebarFooterStatus, applySidebarCollapsedState, toggleSidebarCollapsed, showToast, copyTextToClipboard, showConfirmDialog, showUnsavedNoteDialog, syncSidebarSelection, showView, copyInviteText, homeLearningPlan, renderHomeLearningPlan, openWorkspaceNote, openAppearanceSettings, openStudyPlanSettings, saveStudyPreferences, openWorkspaceHistory, openWorkspaceSearch, renderWorkspaceSearch, syncWorkspaceSearchActive, setWorkspaceSearchScope, openWorkspaceSearchResult, bindWorkspaceSearch, bindProductNavigation, renderHome, renderStart, inlineCardLineDeleteRange, bindCardQuestionInputGuard, showNoteSelectionCardDisabledToast, renderStatistics, toDateTimeLocal, roundedHourFromNow, bindNavigationEvents, bindDialogEvents, bindFileEvents, bindDesktopEvents };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createShellFeatures });
 })(globalThis);

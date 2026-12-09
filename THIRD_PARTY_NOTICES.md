@@ -12,6 +12,7 @@ MemoKeep Community 使用以下开源组件。MemoKeep 的 MIT 许可证不替�
 | Mermaid | 11.17.2 | 图表预览 | MIT；[完整声明](web/vendor/mermaid/LICENSE)、[来源](web/vendor/mermaid/README.md) |
 | PrismJS | 1.30.0 | 代码高亮 | MIT；[完整声明](web/vendor/prism/LICENSE)、[来源及生成方式](web/vendor/prism/README.md) |
 | Lucide | 随源码附带的图标 | 界面图标 | ISC；[完整声明](web/assets/icons/LUCIDE_LICENSE.txt) |
+| Remix Icon 4.9.1 | 随源码附带的图标（`web/index.html` 中以 `ri-` 开头的 symbol） | 侧栏图标 | Remix Icon License v1.0（可商用、可修改；不得单独出售图标、做成竞争图标库或用作商标 / Logo）；[完整声明](web/assets/icons/REMIXICON_LICENSE.txt) |
 
 Mermaid 的浏览器文件保留了上游捆绑声明，包括 Lodash、DOMPurify、Cytoscape 内嵌代码等组件的声明。DOMPurify 的声明提供 Apache-2.0 或 MPL-2.0 许可选项。重新分发、压缩或重新生成这些文件时，请保留其内嵌许可证与版权声明。
 

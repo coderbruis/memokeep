@@ -109,3 +109,13 @@ html .shell > header nav .plan-nav-heading:is(:hover, :focus-within) .plan-nav-m
 /* 侧栏收起：只留图标 */
 html .shell.sidebar-collapsed > header nav .nav-add, html .shell.sidebar-collapsed > header nav .nav-twisty { display: none !important; }
 @media (prefers-reduced-motion: reduce) { html .shell > header nav :is(.nav-twisty svg, .nav-add) { transition: none; } }
+
+/* 工作空间入口移到设置页左栏底部：侧栏展开时底部这一块不再显示（菜单的 DOM 还在这里，从设置页打开时改成 fixed 定位）。
+   侧栏收起、窄窗口时仍由「…」打开同一个菜单。 */
+html .shell:not(.sidebar-collapsed) > header .sidebar-footer { margin: 0; padding: 0; border: 0; }
+html .shell:not(.sidebar-collapsed) > header .sidebar-foot-row { display: none; }
+#settingsView .settings-navigation .settings-workspace { display: flex; align-items: center; gap: 9px; order: 99; width: 100%; min-height: 48px; margin-top: auto; padding: 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+#settingsView .settings-navigation .settings-workspace:hover, #settingsView .settings-navigation .settings-workspace[aria-expanded="true"] { border-radius: 8px; border-top-color: transparent; background: var(--hover); }
+#settingsView .settings-navigation .settings-workspace:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#settingsView .settings-workspace .sidebar-workspace-chevron { display: none; }
+@media (max-width: 760px) { #settingsView .settings-navigation .settings-workspace { width: auto; margin-top: 0; border-top: 0; } }

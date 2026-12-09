@@ -85,6 +85,7 @@
       session.outlinePanel = config.$('#noteOutlinePanel');
       session.outlineHoverTarget = config.$('#noteOutlineHoverTarget');
       session.outlinePin = config.$('#pinNoteOutline');
+      session.outlineFold = config.$('#foldNoteOutline');
       session.historyButton = config.$('#noteHistoryButton');
       session.historyMenu = config.$('#noteHistoryMenu');
       session.textMeasureCanvas = env.window.document.createElement('canvas');
@@ -189,6 +190,7 @@
       if (session.noteScrollViewport) session.outlinePositionResizeObserver.observe(session.noteScrollViewport);
       features.scheduleOutlineHoverTargetPosition();
       session.outlinePin.onclick = () => features.setOutlinePinned(!session.outlinePinned);
+      if (session.outlineFold) session.outlineFold.onclick = () => features.toggleAllOutline();
       session.outlineList.onclick = event => {
         const button = event.target.closest('[data-outline-index]');
         if (!button || !session.richEditor) return;

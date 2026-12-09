@@ -6,13 +6,13 @@ const petActionPanel = document.getElementById('petActions');
 const reviewNowButton = document.getElementById('reviewNow');
 const remindLaterButton = document.getElementById('remindLater');
 const closeButton = document.getElementById('close');
-const growthButton = document.getElementById('petGrowth');
 const SNOOZE_DURATION = 30 * 60_000;
 const SNOOZE_MESSAGE_DURATION = 10_000;
 let snoozedUntil = 0;
 let timerOverride = false; // 番茄钟占用气泡时为 true
 let snoozeMessageUntil = 0;
 let snoozeMessageTimer = null;
+let lastDueCount = 0;
 
 // 桌宠通知（showPetNotice）：主窗口发来的文字和最多两个按钮，处理或撤回前一直占用气泡。
 let petNotice = null, petNoticeTimer = null;
@@ -27,9 +27,8 @@ async function refreshSummary() {
     dueCount: data.cards.filter(card => card.status === 'active' && card.dueAt <= Date.now()).length, cardCount: data.cards.length, growth: window.MemoKeepDomain?.engagementSummary(data, Date.now())
   }));
   const growth = summary.growth || { xp: 0, level: 1, accessory: 'scarf', restToday: false };
-  petButton.dataset.accessory = growth.accessory;
-  petButton.setAttribute('aria-label', `小久，同行等级 ${growth.level}，拖动位置，轻点复习`);
-  if (growthButton) { growthButton.textContent = `Lv.${growth.level}`; growthButton.title = `成长值 ${growth.xp} · 打开学习成长`; }
+  petButton.setAttribute('aria-label', '小久，拖动位置，轻点复习');
+  lastDueCount = summary.dueCount || 0;
   if (timerOverride || petNotice) return; // 番茄钟或通知正在用气泡
   if (growth.restToday) {
     petActionPanel.classList.add('hidden');
@@ -45,6 +44,7 @@ async function refreshSummary() {
     }
   } else {
     bubblePanel.classList.remove('hidden');
+    lastDueCount = summary.dueCount || 0;
     bubbleText.textContent = summary.dueCount ? `${summary.dueCount} 张待复习` : summary.cardCount ? '今日复习已完成' : '暂无卡片';
     petActionPanel.classList.toggle('hidden', !summary.dueCount);
   }
@@ -99,7 +99,6 @@ petButton.addEventListener('contextmenu', event => {
   dragState = null;
   api.showPetContextMenu();
 });
-if (growthButton) growthButton.onclick = event => { event.stopPropagation(); api.openApp?.('growth'); };
 reviewNowButton.onclick = event => { event.stopPropagation(); api.startReview(); };
 remindLaterButton.onclick = event => {
   event.stopPropagation();
@@ -125,9 +124,12 @@ api.onDataChanged(refresh);
 refresh();
 setInterval(refresh, 60_000);
 
-// 番茄钟：计时在主进程。固定在桌面时由悬浮窗显示倒计时，这里只在一个番茄结束时提醒。
+// 番茄钟：计时在主进程。小久在桌面上时计时挂在小久身上（design/prototype/pomodoro-pet-20261209.html 方案 A）：
+// 脚边一枚计时牌（圆环 + 剩余时间 + 阶段），点开气泡里有暂停、结束；专注时小久安静（换成静止图），到点跳一下提醒。
+// 这时「固定在桌面」的悬浮窗不打开（float.rs），小久收起后才回到悬浮窗。
 const pomodoro = api.pomodoro, Pomo = window.MemoKeepPomodoro;
-const timerBadge = document.getElementById('petTimer'), timerBadgeText = document.getElementById('petTimerText');
+const timerBadge = document.getElementById('petTimer'), timerBadgeText = document.getElementById('petTimerText'), timerBadgePhase = document.getElementById('petTimerPhase');
+const petImage = petButton.querySelector('img.reference-cat'), petImageLive = petImage?.getAttribute('src'), PET_STILL = 'assets/xiaojiu-alive-still.png';
 const timerActions = document.getElementById('petTimerActions'), timerPrimary = document.getElementById('petTimerPrimary'), timerSecondary = document.getElementById('petTimerSecondary');
 let timerState = null, timerEvent = null, timerEventUntil = 0, timerBubbleUntil = 0, planNames = new Map();
 const timerLeft = () => timerState.running && timerState.endsAt ? Math.max(0, timerState.endsAt - Date.now()) : timerState.leftMs;
@@ -144,16 +146,30 @@ function setTimerActions(primary, secondary) {
 }
 function renderTimer() {
   if (!timerState || !Pomo) return;
-  const now = Date.now(), active = timerState.phase !== 'idle', pinned = timerState.settings.pinned;
+  const now = Date.now(), active = timerState.phase !== 'idle';
   const showEvent = timerEvent && now < timerEventUntil;
-  const showRunning = active && !pinned && now < timerBubbleUntil;
-  timerBadge.classList.toggle('hidden', !active || pinned || showRunning || showEvent);
+  const showRunning = active && now < timerBubbleUntil;
+  timerBadge.classList.toggle('idle', !active);
+  timerBadge.classList.toggle('hidden', showRunning || showEvent);
   timerBadge.classList.toggle('break', timerState.phase === 'break');
+  timerBadge.classList.toggle('paused', active && !timerState.running);
+  const focusing = timerState.phase === 'focus' && timerState.running;
+  if (petImage && petImageLive) {
+    const want = focusing ? PET_STILL : petImageLive;
+    if (petImage.getAttribute('src') !== want) petImage.setAttribute('src', want);
+  }
+  petButton.classList.toggle('focusing', focusing);
   if (active) {
     const left = timerLeft();
-    timerBadgeText.textContent = `${Math.ceil(left / 60_000)}′`;
-    timerBadge.querySelector('.fg').style.strokeDashoffset = String(94.25 * (timerState.totalMs ? left / timerState.totalMs : 0));
+    timerBadgeText.textContent = Pomo.clock(left);
+    if (timerBadgePhase) timerBadgePhase.textContent = timerState.phase === 'break' ? (timerState.running ? '休息中' : '休息') : timerState.running ? '专注中' : '已暂停';
+    timerBadge.querySelector('.fg').style.strokeDashoffset = String(62.83 * (timerState.totalMs ? left / timerState.totalMs : 0));
     timerBadge.setAttribute('aria-label', `${timerState.phase === 'break' ? '休息' : '专注'}剩余 ${Pomo.clock(left)}，轻点展开`);
+  } else {
+    timerBadgeText.textContent = `专注 ${timerState.settings.focus} 分钟`;
+    if (timerBadgePhase) timerBadgePhase.textContent = '';
+    timerBadge.querySelector('.fg').style.strokeDashoffset = '62.83';
+    timerBadge.setAttribute('aria-label', `开始专注 ${timerState.settings.focus} 分钟`);
   }
   if (!showEvent && !showRunning) {
     if (timerOverride) { timerOverride = false; timerActions.classList.add('hidden'); refresh(); }
@@ -166,7 +182,8 @@ function renderTimer() {
   if (showEvent) {
     const session = timerEvent.session, name = session?.planId ? planNames.get(session.planId) : '';
     bubbleText.textContent = timerEvent.type === 'break-complete' ? '休息好了，继续吧' : session ? `完成一个番茄！${session.minutes} 分钟${name ? `记入「${name}」` : '已记录'}` : '专注完成';
-    if (timerEvent.type === 'focus-complete' && timerState.phase === 'break' && !timerState.running) setTimerActions([`休息 ${Math.round(timerState.totalMs / 60_000)} 分钟`, 'resume'], ['继续专注', 'start']);
+    // 专注完成：休息，或者顺手复习几张卡片（复习也算休息）。
+    if (timerEvent.type === 'focus-complete' && timerState.phase === 'break' && !timerState.running) setTimerActions([`休息 ${Math.round(timerState.totalMs / 60_000)} 分钟`, 'resume'], lastDueCount ? [`复习 ${Math.min(lastDueCount, 5)} 张`, 'review'] : ['继续专注', 'start']);
     else if (timerEvent.type === 'break-complete') setTimerActions(['开始专注', 'start'], null);
     else setTimerActions(null);
     return;
@@ -184,18 +201,25 @@ if (pomodoro && Pomo) {
     if (event && ['focus-complete', 'break-complete'].includes(event.type)) {
       await loadPlanNames();
       timerEvent = event; timerEventUntil = Date.now() + (timerState.settings.autoBreak || event.type === 'break-complete' ? 8000 : 60_000);
+      // 到点跳一下，只在阶段切换的这一刻动，专注中不打扰。
+      petButton.classList.remove('notice-hop'); void petButton.offsetWidth; petButton.classList.add('notice-hop');
     }
     renderTimer();
   });
   pomodoro.get().then(async state => { timerState = state; await loadPlanNames(); renderTimer(); });
   setInterval(renderTimer, 1000);
   timerBadge.addEventListener('pointerdown', event => event.stopPropagation());
-  timerBadge.addEventListener('click', event => { event.stopPropagation(); timerBubbleUntil = Date.now() + 5000; renderTimer(); });
+  timerBadge.addEventListener('click', event => {
+    event.stopPropagation();
+    if (timerState?.phase === 'idle') { void pomodoro.command('start'); return; }
+    timerBubbleUntil = Date.now() + 5000; renderTimer();
+  });
   timerActions.addEventListener('pointerdown', event => event.stopPropagation());
   timerActions.addEventListener('click', event => {
     const button = event.target.closest('[data-cmd]'); if (!button) return;
     event.stopPropagation();
     timerEvent = null; timerBubbleUntil = Date.now() + 5000;
+    if (button.dataset.cmd === 'review') { void pomodoro.command('resume'); api.startReview(); return; }
     void pomodoro.command(button.dataset.cmd);
   });
 }

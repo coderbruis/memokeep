@@ -125,3 +125,25 @@ test('the pinned outline list fits between the panel and the visible bottom', ()
   features.positionOutlineHoverTarget();
   assert.equal(vars['--note-outline-list-height'], `${802 - 113 - 48}px`);
 });
+
+test('the header button collapses every heading with children, then expands them all again', () => {
+  const h = harness();
+  const fold = h.list.ownerDocument.createElement('button');
+  h.session.outlineFold = fold;
+  h.session.outlineRendered = null;
+  h.features.renderNoteOutline();
+  const shown = () => Array.from(h.list.querySelectorAll('.note-outline-link'), node => node.textContent);
+  assert.equal(fold.hidden, false, 'shown when some heading has children');
+  assert.equal(fold.title, '全部收起');
+  h.features.toggleAllOutline();
+  assert.deepEqual(shown(), ['总览'], 'everything under the top heading folds away');
+  assert.equal(fold.title, '全部展开');
+  h.features.toggleAllOutline();
+  assert.deepEqual(shown(), NOTE.map(([, text]) => text));
+  assert.equal(fold.title, '全部收起');
+  // One section folded by hand: the button expands rather than collapsing the rest.
+  h.list.querySelector('.note-outline-toggle[aria-label*="一、基础"]').onclick();
+  assert.equal(fold.title, '全部展开');
+  h.features.toggleAllOutline();
+  assert.deepEqual(shown(), NOTE.map(([, text]) => text));
+});

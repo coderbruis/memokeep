@@ -94,7 +94,8 @@ fn size(area: Option<Area>) -> (f64, f64) {
     let cat = (width * 0.12).min(height * 0.2).clamp(140.0, 190.0).round();
     (
         (cat + 64.0).min(width),
-        ((cat * 760.0 / 1254.0).ceil() + 110.0).min(height),
+        // 多出的 24px 在小久脚下，给番茄钟计时牌（pet-pomodoro.css）。
+        ((cat * 760.0 / 1254.0).ceil() + 134.0).min(height),
     )
 }
 
@@ -200,10 +201,13 @@ fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
 
 /// Shows the companion, creating its window on first use.
 pub(crate) fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    match app.get_webview_window(PET) {
+    let shown = match app.get_webview_window(PET) {
         Some(window) => window.show(),
         None => create(app).map(|_| ()),
-    }
+    };
+    // 小久出来后计时显示在小久身上，固定在桌面的悬浮窗收起。
+    crate::float::resync(app);
+    shown
 }
 
 /// Closes the companion. `from_pet` tells the main window to turn the setting off.
@@ -211,6 +215,8 @@ pub(crate) fn hide<R: Runtime>(app: &AppHandle<R>, from_pet: bool) {
     if let Some(window) = app.get_webview_window(PET) {
         let _ = window.destroy();
     }
+    // 小久收起后，打开了「固定在桌面」的番茄钟回到悬浮窗。
+    crate::float::resync(app);
     if from_pet {
         let _ = app.emit_to("main", "workspace-pet", json!({ "type": "hidden" }));
     }
@@ -458,7 +464,7 @@ mod tests {
 
     #[test]
     fn the_window_fits_the_cat_bubble_and_margins_for_the_display() {
-        assert_eq!(size(Some(LAPTOP)), (234.0, 214.0));
+        assert_eq!(size(Some(LAPTOP)), (234.0, 238.0));
         // A large display caps the cat at 190pt, a small one keeps it at 140pt.
         assert_eq!(
             size(Some(Area {

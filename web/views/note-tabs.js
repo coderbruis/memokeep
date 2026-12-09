@@ -99,12 +99,22 @@
       };
     }
 
+    // 标签栏的横向滚动位置在滚动事件里记下来，重画时直接用：重画前读 list.scrollLeft 会让浏览器
+    // 在脚本中途先排一次版（点侧栏「知识库」时约 20ms），排完后面的改动又要再排一次。
+    const tabScrollLeft = new WeakMap();
+    function rememberTabScroll(list) {
+      if (tabScrollLeft.has(list)) return;
+      tabScrollLeft.set(list, 0);
+      list.addEventListener('scroll', () => tabScrollLeft.set(list, list.scrollLeft), { passive: true });
+    }
+
     function renderTabItems(list, markups) {
       const previous = renderedTabMarkup.get(list);
+      rememberTabScroll(list);
       if (previous && previous.length === markups.length && list.children.length === markups.length) {
         markups.forEach((markup, index) => { if (previous[index] !== markup) list.children[index].outerHTML = markup; });
       } else {
-        const scrollLeft = previous ? list.scrollLeft : 0;
+        const scrollLeft = previous ? tabScrollLeft.get(list) : 0;
         list.innerHTML = markups.join('');
         if (scrollLeft) list.scrollLeft = scrollLeft;
       }
@@ -342,10 +352,14 @@
         contextTabKey = row.dataset.workspaceTabKey;
         contextHost = row.closest('#noteTabsBar, #workspaceOpenTabs');
         const rows = siblingRows(row), position = rows.indexOf(row);
-        menu.querySelector('[data-tab-menu-action="others"]').disabled = rows.length < 2;
+        // 固定标签（首页）不会被关掉：只算能关的标签。
+        const closable = item => !item.classList.contains('is-pinned');
+        menu.querySelector('[data-tab-menu-action="others"]').disabled = !rows.some(item => item !== row && closable(item));
         // 最左边的标签没有「左侧」，最右边的没有「右侧」。
-        menu.querySelector('[data-tab-menu-action="left"]').disabled = position <= 0;
+        menu.querySelector('[data-tab-menu-action="left"]').disabled = position <= 0 || !rows.slice(0, position).some(closable);
         menu.querySelector('[data-tab-menu-action="right"]').disabled = position < 0 || position >= rows.length - 1;
+        menu.querySelector('[data-tab-menu-action="current"]').disabled = !closable(row);
+        menu.querySelector('[data-tab-menu-action="all"]').disabled = !rows.some(closable);
         menu.showPopover();
         const bounds = menu.getBoundingClientRect();
         menu.style.left = `${Math.max(8, Math.min(x, platform.window.innerWidth - bounds.width - 8))}px`;

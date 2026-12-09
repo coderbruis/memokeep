@@ -1302,6 +1302,8 @@ button, a, input, select, textarea, dialog {
   stroke-linejoin: round;
 }
 .note-outline-title strong { font-size: 12px; font-weight: 680; }
+.note-outline-actions { display: inline-flex; align-items: center; gap: 2px; }
+.note-outline-fold[hidden] { display: none; }
 .note-outline-pin {
   flex: 0 0 auto;
   width: 28px;

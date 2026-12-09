@@ -45,6 +45,7 @@
   <link rel="stylesheet" href="pomodoro.css">
   <link rel="stylesheet" href="sidebar-footer.css">
   <link rel="stylesheet" href="today.css">
+  <link rel="stylesheet" href="start.css">
   <link rel="stylesheet" href="review-v2.css">
   <link rel="stylesheet" href="review-voice.css">
   <link rel="stylesheet" href="review-rhythm.css">
@@ -61,6 +62,9 @@
   <link rel="stylesheet" href="plugins.css">
   <link rel="stylesheet" href="sidebar-plugins.css">
   <link rel="stylesheet" href="workspace-page-tabs.css">
+  <link rel="stylesheet" href="workspace-rail.css">
+  <link rel="stylesheet" href="tree-create.css">
+  <link rel="stylesheet" href="sidebar-icons.css">
   <!-- edition:styles -->
   <script src="appearance.js"></script>
   <link rel="stylesheet" href="../modules/editions/current/community.css">
@@ -75,6 +79,18 @@
   </div>
   <!-- Lucide icons (ISC): https://lucide.dev -->
   <svg class="ui-icon-sprite" aria-hidden="true">
+    <!-- Remix Icon 4.9.1（Remix Icon License v1.0，见 assets/icons/REMIXICON_LICENSE.txt，https://remixicon.com）：侧栏用。线条和实心两层，选中时用 --ri-line / --ri-fill 切换。 -->
+    <symbol id="ri-home" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 19H19V9.97815L12 4.53371L5 9.97815V19H11V13H13V19ZM21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20ZM11 13V19H13V13H11Z"></path></g></symbol>
+    <symbol id="ri-book" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 21V23H11V21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H9C10.1947 3 11.2671 3.52375 12 4.35418C12.7329 3.52375 13.8053 3 15 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21H13ZM20 19V5H15C13.8954 5 13 5.89543 13 7V19H20ZM11 19V7C11 5.89543 10.1046 5 9 5H4V19H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 21H13V6C13 4.34315 14.3431 3 16 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21ZM11 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H8C9.65685 3 11 4.34315 11 6V21ZM11 21H13V23H11V21Z"></path></g></symbol>
+    <symbol id="ri-doc" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M21 8V20.9932C21 21.5501 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.4487 2 4.00221 2H14.9968L21 8ZM19 9H14V4H5V20H19V9ZM8 7H11V9H8V7ZM8 11H16V13H8V11ZM8 15H16V17H8V15Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 9V20.9925C21 21.5511 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.44694 2 3.99826 2H14V8C14 8.55228 14.4477 9 15 9H21ZM21 7H16V2.00318L21 7ZM8 7V9H11V7H8ZM8 11V13H16V11H8ZM8 15V17H16V15H8Z"></path></g></symbol>
+    <symbol id="ri-tag" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM11.6113 4.22157L3.83316 11.9997L12.3184 20.485L20.0966 12.7069L19.036 5.28223L11.6113 4.22157ZM13.7327 10.5855C12.9516 9.80448 12.9516 8.53815 13.7327 7.7571C14.5137 6.97606 15.78 6.97606 16.5611 7.7571C17.3421 8.53815 17.3421 9.80448 16.5611 10.5855C15.78 11.3666 14.5137 11.3666 13.7327 10.5855Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM13.7327 10.5855C14.5137 11.3666 15.78 11.3666 16.5611 10.5855C17.3421 9.80448 17.3421 8.53815 16.5611 7.7571C15.78 6.97606 14.5137 6.97606 13.7327 7.7571C12.9516 8.53815 12.9516 9.80448 13.7327 10.5855Z"></path></g></symbol>
+    <symbol id="ri-star" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26ZM12.0006 15.968L16.2473 18.3451L15.2988 13.5717L18.8719 10.2674L14.039 9.69434L12.0006 5.27502L9.96214 9.69434L5.12921 10.2674L8.70231 13.5717L7.75383 18.3451L12.0006 15.968Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26Z"></path></g></symbol>
+    <symbol id="ri-folder-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM4 5V19H20V7H11.5858L9.58579 5H4ZM11 12V9H13V12H16V14H13V17H11V14H8V12H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM11 12H8V14H11V17H13V14H16V12H13V9H11V12Z"></path></g></symbol>
+    <symbol id="ri-doc-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M15 4H5V20H19V8H15V4ZM3 2.9918C3 2.44405 3.44749 2 3.9985 2H16L20.9997 7L21 20.9925C21 21.5489 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918ZM11 11V8H13V11H16V13H13V16H11V13H8V11H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M16 2L21 7V21.0082C21 21.556 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918C3 2.44405 3.44495 2 3.9934 2H16ZM11 11H8V13H11V16H13V13H16V11H13V8H11V11Z"></path></g></symbol>
+    <symbol id="ri-search" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168ZM16.0247 15.8748C17.2475 14.6146 18 12.8956 18 11C18 7.1325 14.8675 4 11 4C7.1325 4 4 7.1325 4 11C4 14.8675 7.1325 18 11 18C12.8956 18 14.6146 17.2475 15.8748 16.0247L16.0247 15.8748Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168Z"></path></g></symbol>
+    <symbol id="icon-home" viewBox="0 0 24 24">
+      <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9"/>
+    </symbol>
     <symbol id="icon-sun" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
     </symbol>
@@ -278,6 +294,8 @@
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
     <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16l2 9v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7Z"/><path d="M2 13h6l2 3h4l2-3h6"/></symbol>
+    <symbol id="icon-layout-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></symbol>
+    <symbol id="icon-folder-plus" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 10v6M9 13h6"/></symbol>
     <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   </svg>
   <main class="shell">
@@ -288,6 +306,7 @@
       </button>
       <div id="workspacePageTabs" class="workspace-page-tabs" role="tablist" aria-label="页面标签" data-tauri-drag-region hidden></div>
       <div class="workspace-titlebar" aria-label="当前页面" data-tauri-drag-region>
+        <span class="workspace-title-page" data-workspace-page="start" aria-current="page"><svg aria-hidden="true"><use href="#icon-home"></use></svg>首页</span>
         <span class="workspace-title-page" data-workspace-page="home" aria-current="page"><svg aria-hidden="true"><use href="#icon-sun"></use></svg>今天</span>
         <span class="workspace-title-page" data-workspace-page="libraries" aria-current="page"><svg aria-hidden="true"><use href="#icon-book-open"></use></svg>知识库</span>
         <span class="workspace-title-page" data-workspace-page="cards" aria-current="page"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>记忆卡片</span>
@@ -304,28 +323,48 @@
       </div>
       <div id="workspaceOpenTabs" class="workspace-open-tabs" role="group" aria-label="已打开的笔记" data-tauri-drag-region hidden></div>
     </div>
-    <header>
-      <div class="sidebar-topbar">
-        <a class="brand" href="#" data-view-link="home" title="返回今天" aria-label="MemoKeep，返回今天"><span class="brand-full"><span class="workspace-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#icon-book-open"></use></svg></span>MemoKeep</span><span class="brand-compact workspace-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#icon-book-open"></use></svg></span></a>
+    <header data-pane="notes">
+      <div class="workspace-rail" id="workspaceRail" role="navigation" aria-label="侧栏分区">
+        <a class="workspace-rail-logo" href="#" data-view-link="start" title="回到首页" aria-label="MemoKeep，回到首页"><img src="assets/app-mark.png" width="30" height="30" alt="" draggable="false"></a>
+        <button type="button" class="workspace-rail-item" data-rail-pane="notes" title="笔记"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><span>笔记</span></button>
+        <button type="button" class="workspace-rail-item" data-rail-pane="memory" title="记忆：今天、记忆卡片、计划"><svg aria-hidden="true"><use href="#icon-layers"></use></svg><span>记忆</span><em class="workspace-rail-badge" data-rail-badge-of="homeNavBadge" hidden></em></button>
+        <div class="workspace-rail-divider" aria-hidden="true">插件</div>
+        <div class="workspace-rail-plugins" id="workspaceRailPlugins" role="group" aria-label="插件">
+          <button type="button" class="workspace-rail-item" data-rail-view="memos" title="备忘录与提醒（内置）"><svg aria-hidden="true"><use href="#icon-bell"></use></svg><span>提醒</span><em class="workspace-rail-badge" data-rail-badge-of="memoNavBadge" hidden></em></button>
+          <button type="button" class="workspace-rail-item" data-rail-view="pomodoro" data-rail-pomodoro data-rail-name="番茄钟" aria-haspopup="dialog" aria-expanded="false" aria-controls="pomodoroPanel" title="番茄钟（内置）"><svg aria-hidden="true"><use href="#icon-timer"></use></svg><span>番茄钟</span></button>
+        </div>
+        <button type="button" class="workspace-rail-item" id="workspaceRailMore" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspaceRailLauncher" title="全部插件" hidden><svg aria-hidden="true"><use href="#icon-layout-grid"></use></svg><span>全部</span><em class="workspace-rail-dot" hidden></em></button>
+        <span class="workspace-rail-spacer"></span>
+        <button type="button" class="workspace-rail-item" data-view-link="settings" title="设置与偏好"><svg aria-hidden="true"><use href="#icon-settings"></use></svg><span>设置</span></button>
       </div>
-      <button type="button" class="shell-search-button" id="workspaceSearchButton"><svg aria-hidden="true"><use href="#icon-search"></use></svg><span>搜索内容</span><kbd>⌘ K</kbd></button>
+      <div class="workspace-rail-launcher" id="workspaceRailLauncher" popover="auto" role="dialog" aria-label="全部插件">
+        <label class="workspace-rail-launcher-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input type="search" id="workspaceRailLauncherSearch" placeholder="搜索插件" autocomplete="off" spellcheck="false" aria-label="搜索插件"></label>
+        <div class="workspace-rail-launcher-grid" id="workspaceRailLauncherGrid"></div>
+        <div class="workspace-rail-launcher-foot"><span id="workspaceRailLauncherCount"></span><button type="button" data-plugin-manager="mine">管理插件</button></div>
+      </div>
+      <div class="workspace-pane-head" id="workspacePaneHead"><span class="workspace-pane-title" id="workspacePaneTitle">笔记</span><div class="workspace-pane-actions" id="workspacePaneActions"><button type="button" class="workspace-pane-manage" id="workspacePaneManage" data-plugin-manager="mine" aria-label="管理插件" title="管理插件" hidden><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg></button></div></div>
+      <div class="sidebar-topbar">
+        <a class="brand" href="#" data-view-link="start" title="回到首页" aria-label="MemoKeep，回到首页"><span class="brand-full"><img class="workspace-brand-mark workspace-brand-logo" src="assets/app-mark.png" width="30" height="30" alt="" draggable="false">MemoKeep</span><img class="brand-compact workspace-brand-mark workspace-brand-logo" src="assets/app-mark.png" width="32" height="32" alt="" draggable="false"></a>
+      </div>
+      <button type="button" class="shell-search-button" id="workspaceSearchButton"><svg class="ri-icon" aria-hidden="true"><use href="#ri-search"></use></svg><span>搜索内容</span><kbd>⌘ K</kbd></button>
       <nav>
-        <button class="nav active" data-view="home" title="今日复习"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-sun"></use></svg><span class="nav-label">今天</span><span id="homeNavBadge" class="nav-count nav-count-due hidden" aria-label="待复习"></span></button>
-        <div class="nav-section" id="sidebarNotesHeading"><span>笔记</span><div class="sidebar-action-bar">
+        <button class="nav active" data-pane="notes" data-view="start" title="首页"><svg class="nav-ui-icon ri-icon" aria-hidden="true"><use href="#ri-home"></use></svg><span class="nav-label">首页</span></button>
+        <div class="nav-section" data-pane="notes" id="sidebarNotesHeading"><span>笔记</span><div class="sidebar-action-bar">
           <button id="sidebarQuickCreate" type="button" title="新建笔记" aria-label="新建笔记" aria-haspopup="menu" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg></button>
           <button id="sidebarQuickFolder" type="button" title="新建目录" aria-label="新建目录" aria-haspopup="menu" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-folder"></use></svg></button>
           <button id="locateCurrentNoteButton" type="button" disabled title="打开已保存的笔记后可定位" aria-label="在侧栏中定位当前笔记" aria-controls="knowledgeTree"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
           <button type="button" id="toggleAllKnowledgeDirectories" aria-label="展开全部目录" title="展开全部目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8 4-4 4 4M8 16l4 4 4-4"/></svg></button>
         </div></div>
-        <div class="knowledge-nav-group collapsed"><div class="knowledge-nav-heading nav-heading"><button class="nav knowledge-nav" data-view="libraries" title="知识库"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-book-open"></use></svg><span class="nav-label">知识库</span><span class="nav-twisty" data-nav-toggle="libraries" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newLibraryBtn" aria-label="新建知识库" title="新建知识库"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="knowledgeTree" class="knowledge-tree"></div></div>
-        <div class="note-tag-nav-group"><div class="note-tag-nav-heading nav-heading"><button type="button" id="noteTagsNav" class="note-tag-nav" title="标签" aria-expanded="false" aria-controls="noteTagTree"><svg aria-hidden="true"><use href="#icon-tag"></use></svg><span class="nav-label">标签</span><span class="nav-twisty" data-nav-toggle="tags" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newNoteTagBtn" aria-label="新建标签" title="新建标签"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="noteTagTree" class="knowledge-tree note-tag-tree" hidden></div></div>
-        <button type="button" class="nav" id="sidebarFavoritesBtn" data-view="favorites" title="收藏的笔记和卡片"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-star"></use></svg><span class="nav-label">收藏</span></button>
-        <div class="nav-section" id="sidebarLearningHeading"><span>学习</span></div>
-        <div class="card-nav-group tree-collapsed"><div class="card-nav-heading nav-heading"><button class="nav" data-view="cards" title="记忆卡片"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-layers"></use></svg><span class="nav-label">记忆卡片</span><span class="nav-twisty" data-nav-toggle="cards" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newCardFolderBtn" aria-label="新建卡片目录" title="新建卡片目录"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div class="card-tree-content"><div id="cardTree"></div></div></div>
-        <div class="plan-nav-group"><div class="plan-nav-heading nav-heading"><button class="nav" data-view="plans" title="计划" aria-expanded="false" aria-controls="planNavList"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-calendar-days"></use></svg><span class="nav-label">计划</span><span id="planNavMeta" class="plan-nav-meta" aria-hidden="true"></span><span class="nav-twisty" data-nav-toggle="plans" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newPlanBtn" aria-label="新建计划" title="新建计划"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="planNavList" class="plan-nav-list" aria-label="计划列表" hidden></div></div>
-        <button class="nav" data-view="memos" title="备忘录"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="nav-label">备忘录</span><span id="memoNavBadge" class="nav-count hidden">0</span></button>
+        <div class="knowledge-nav-group collapsed" data-pane="notes"><div class="knowledge-nav-heading nav-heading"><button class="nav knowledge-nav" data-view="libraries" title="知识库"><svg class="nav-ui-icon ri-icon" aria-hidden="true"><use href="#ri-book"></use></svg><span class="nav-label">知识库</span><span class="nav-twisty" data-nav-toggle="libraries" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><span class="knowledge-nav-adds"><button type="button" class="nav-add" id="newLibraryBtn" aria-label="新建目录" title="新建目录"><svg class="ri-icon" aria-hidden="true"><use href="#ri-folder-add"></use></svg></button><button type="button" class="nav-add" id="newRootNoteBtn" aria-label="新建笔记" title="新建笔记"><svg class="ri-icon" aria-hidden="true"><use href="#ri-doc-add"></use></svg></button></span></div><div id="knowledgeTree" class="knowledge-tree"></div></div>
+        <div class="note-tag-nav-group" data-pane="notes"><div class="note-tag-nav-heading nav-heading"><button type="button" id="noteTagsNav" class="note-tag-nav" title="标签" aria-expanded="false" aria-controls="noteTagTree"><svg class="ri-icon" aria-hidden="true"><use href="#ri-tag"></use></svg><span class="nav-label">标签</span><span class="nav-twisty" data-nav-toggle="tags" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newNoteTagBtn" aria-label="新建标签" title="新建标签"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="noteTagTree" class="knowledge-tree note-tag-tree" hidden></div></div>
+        <button type="button" class="nav" data-pane="notes" id="sidebarFavoritesBtn" data-view="favorites" title="收藏的笔记和卡片"><svg class="nav-ui-icon ri-icon" aria-hidden="true"><use href="#ri-star"></use></svg><span class="nav-label">收藏</span></button>
+        <div class="nav-section" data-pane="memory" id="sidebarLearningHeading"><span>记忆</span></div>
+        <button class="nav" data-pane="memory" data-view="home" title="今日复习"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-sun"></use></svg><span class="nav-label">今天</span><span id="homeNavBadge" class="nav-count nav-count-due hidden" aria-label="待复习"></span></button>
+        <div class="card-nav-group tree-collapsed" data-pane="memory"><div class="card-nav-heading nav-heading"><button class="nav" data-view="cards" title="记忆卡片"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-layers"></use></svg><span class="nav-label">记忆卡片</span><span class="nav-twisty" data-nav-toggle="cards" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newCardFolderBtn" aria-label="新建卡片目录" title="新建卡片目录"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div class="card-tree-content"><div id="cardTree"></div></div></div>
+        <div class="plan-nav-group" data-pane="memory"><div class="plan-nav-heading nav-heading"><button class="nav" data-view="plans" title="计划" aria-expanded="false" aria-controls="planNavList"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-calendar-days"></use></svg><span class="nav-label">计划</span><span id="planNavMeta" class="plan-nav-meta" aria-hidden="true"></span><span class="nav-twisty" data-nav-toggle="plans" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newPlanBtn" aria-label="新建计划" title="新建计划"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="planNavList" class="plan-nav-list" aria-label="计划列表" hidden></div></div>
+        <button class="nav" data-pane="plugins" data-view="memos" title="备忘录"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="nav-label">备忘录</span><span id="memoNavBadge" class="nav-count hidden">0</span></button>
         <!-- edition:navigation -->
-        <div id="sidebarPluginGroup" class="sidebar-plugin-group" role="group" aria-labelledby="sidebarPluginHeading" hidden>
+        <div id="sidebarPluginGroup" data-pane="plugins" class="sidebar-plugin-group" role="group" aria-labelledby="sidebarPluginHeading" hidden>
           <div class="nav-section sidebar-plugin-heading"><span id="sidebarPluginHeading">插件</span><button type="button" id="sidebarPluginManage" data-plugin-manager="mine" aria-label="管理插件" title="管理插件"><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg><span>管理</span></button></div>
           <div id="sidebarPluginItems" class="sidebar-plugin-items"></div>
           <div id="sidebarPluginEmpty" class="sidebar-plugin-empty" hidden><span>暂时没有插件入口</span><button type="button" data-plugin-manager="market">去找插件 <span aria-hidden="true">→</span></button></div>
@@ -360,8 +399,22 @@
       </div>
     </header>
 
+    <!-- Page: 首页（打开应用后的起点：搜索、新建、最近打开） -->
+    <section id="startView" class="view" aria-labelledby="startHeading">
+      <div class="start-page">
+        <h1 id="startHeading" class="visually-hidden">首页</h1>
+        <button type="button" class="start-search" id="startSearchBtn" aria-haspopup="dialog" aria-controls="workspaceSearchDialog"><svg aria-hidden="true"><use href="#icon-search"></use></svg><span>搜索笔记，或输入标题新建</span><kbd>⌘ K</kbd></button>
+        <div class="start-actions">
+          <button type="button" id="startNewNoteBtn"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg>新建笔记</button>
+          <button type="button" id="startNewFolderBtn"><svg aria-hidden="true"><use href="#icon-folder"></use></svg>新建目录</button>
+          <button type="button" id="startImportBtn"><svg aria-hidden="true"><use href="#icon-file-import"></use></svg>导入 Markdown</button>
+        </div>
+        <section class="start-recent" aria-labelledby="startRecentHeading"><h2 id="startRecentHeading">最近打开</h2><div id="startRecentNotes" class="start-recent-list"></div></section>
+      </div>
+    </section>
+
     <!-- Page: 今日复习 -->
-    <section id="homeView" class="view">
+    <section id="homeView" class="view hidden">
       <div class="today-page">
         <div class="today-head"><div><time id="today"></time><h1 id="todayGreeting">今天</h1></div><button type="button" class="secondary" id="homeNewNoteBtn"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg>新建笔记</button></div>
         <p id="todaySummary" class="today-summary" aria-live="polite"></p>
@@ -490,6 +543,7 @@
           <button type="button" data-settings-panel="editor" aria-pressed="false">笔记编辑</button>
           <button type="button" data-settings-panel="reminders" aria-pressed="false">桌面伙伴与提醒</button>
           <button type="button" data-settings-panel="data" aria-pressed="false">数据与备份</button>
+          <button type="button" class="sidebar-workspace settings-workspace" id="settingsWorkspaceBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="sidebarMoreMenu"><span class="sidebar-workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="sidebar-workspace-text"><b>本地工作空间</b><small data-backup-status>还没有备份</small></span><svg class="sidebar-workspace-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5-5 5 5M7 15l5 5 5-5"/></svg></button>
         </nav>
         <div class="settings-content">
           <section class="settings-card vs-page" hidden data-settings-section="learning"><h2>学习与复习</h2>
@@ -823,6 +877,7 @@
   <script src="card-import.js"></script>
   <script src="sidebar-tools.js"></script>
   <script src="sidebar-layout.js"></script>
+  <script src="workspace-rail.js"></script>
   <script src="file-preview.js"></script>
   <script src="diagram-preview.js"></script>
   <script src="../modules/content/editor/image-format.js"></script>

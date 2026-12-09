@@ -1,6 +1,7 @@
 // 侧栏宽度拖动与滚动条显示时机（design/prototype/sidebar-tree-width-20261108.md）。
 (function sidebarLayout() {
-  const WIDTH_KEY = 'memokeep-sidebar-width', MIN = 180, MAX = 360, DEFAULT = 208, STEP = 8;
+  // 宽度包含左边 72px 的图标栏（workspace-rail.css），右边面板 180～320px。
+  const WIDTH_KEY = 'memokeep-sidebar-width', MIN = 252, MAX = 392, DEFAULT = 284, STEP = 8;
   const clamp = value => Math.round(Math.min(MAX, Math.max(MIN, value)));
   const read = () => {
     try { const value = Number(localStorage.getItem(WIDTH_KEY)); return value ? clamp(value) : DEFAULT; } catch { return DEFAULT; }
@@ -55,12 +56,14 @@
       let pendingX = startX, frame = 0;
       const tabsBar = document.querySelector('#librariesView.has-note-tabs:not(.hidden) #noteTabsBar');
       const pageTab = document.querySelector('.workspace-titlebar');
+      const toolbar = document.querySelector('.shell > .window-toolbar'); // 面板标题行和收起按钮跟着面板右边走
       const paint = () => {
         frame = 0;
         width = clamp(startWidth + pendingX - startX);
         shell.style.gridTemplateColumns = `${width}px minmax(0, 1fr)`;
         tabsBar?.style.setProperty('--workspace-sidebar-width', `${width}px`); // 第一个标签跟着编辑区左边走（note-tabs.css）
         pageTab?.style.setProperty('--workspace-sidebar-width', `${width}px`); // 页面标签也一样（workspace-design.css）
+        toolbar?.style.setProperty('--workspace-sidebar-width', `${width}px`);
         badge.textContent = `${width}px`;
         badge.hidden = false;
       };
@@ -74,6 +77,7 @@
         shell.style.gridTemplateColumns = '';
         tabsBar?.style.removeProperty('--workspace-sidebar-width');
         pageTab?.style.removeProperty('--workspace-sidebar-width');
+        toolbar?.style.removeProperty('--workspace-sidebar-width');
         apply(width);
         window.dispatchEvent(new Event('resize'));
       };

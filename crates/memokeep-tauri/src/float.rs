@@ -19,7 +19,7 @@ use tauri::{
 
 use crate::{
     background::{now, writer, BackgroundError},
-    Database, POMODORO_FLOAT,
+    Database, PET, POMODORO_FLOAT,
 };
 
 const EDGE: f64 = 16.0;
@@ -215,7 +215,9 @@ fn above_menu_bar<R: Runtime>(app: &AppHandle<R>, at: Point) {
 pub(crate) fn sync<R: Runtime>(app: &AppHandle<R>, state: &Value, event: Option<&Value>) {
     let settings = &state["settings"];
     let generation = SHRINK.fetch_add(1, Ordering::SeqCst) + 1;
-    if settings["pinned"] != true {
+    // 小久在桌面上时，计时挂在小久身上（design/prototype/pomodoro-pet-20261209.html 方案 A），
+    // 不再另开一个悬浮窗；小久隐藏后再按「固定在桌面」的设置打开。
+    if settings["pinned"] != true || app.get_webview_window(PET).is_some() {
         if let Some(window) = app.get_webview_window(POMODORO_FLOAT) {
             let _ = window.destroy();
         }
@@ -264,6 +266,19 @@ pub(crate) fn sync<R: Runtime>(app: &AppHandle<R>, state: &Value, event: Option<
     let at = clamp(origin, width, height, &areas(app));
     let _ = window.set_size(LogicalSize::new(width, height + HEADROOM));
     let _ = window.set_position(LogicalPosition::new(at.x, at.y - HEADROOM));
+}
+
+/// Re-reads the timer and opens or closes the pinned window, e.g. after the companion is shown or hidden.
+pub(crate) fn resync<R: Runtime>(app: &AppHandle<R>) {
+    let Some(path) = app.try_state::<Database>().map(|db| Arc::clone(&db.path)) else {
+        return;
+    };
+    let app = app.clone();
+    thread::spawn(move || {
+        // 小久的窗口刚销毁时还查得到，稍等一下再判断。
+        thread::sleep(Duration::from_millis(150));
+        sync_saved(&app, &path);
+    });
 }
 
 pub(crate) fn sync_saved<R: Runtime>(app: &AppHandle<R>, database: &std::path::Path) {
