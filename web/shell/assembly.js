@@ -256,7 +256,7 @@
           closeWorkspaceGroup: config.isNoteWindow ? null : (...args) => actions.closeWorkspaceTabGroup(...args),
           workspaceTabsPending: () => !config.isNoteWindow && Boolean(actions.workspaceTabActionPending?.()),
           closeGroup: (...args) => env.closeNoteTabGroup(...args), closeTab: (...args) => env.closeNoteTab(...args), activate: id => env.activateNoteTab(id),
-          requestNew: (...args) => env.requestNewNoteFile(...args), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) } } },
+          requestNew: (...args) => actions.quickNewNote ? actions.quickNewNote(...args) : env.requestNewNoteFile(...args), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) } } },
       storage: { desktop: config.desktop, localStorage: env.localStorage, storageKey: config.STORAGE_KEY, eventTarget: env.window },
       patches: { createDataPatch: (...args) => env.createDataPatch(...args), applyDataPatch: (...args) => env.applyDataPatch(...args), mergeWindowData: (...args) => env.mergeWindowData(...args) },
       normalize: input => actions.normalize(input),

@@ -1,0 +1,34 @@
+/* 首页：打开应用后的起点。只放搜索、三个常用操作和最近打开的笔记。 */
+html .shell > #startView { padding: 0; }
+.start-page { display: flex; flex-direction: column; width: min(620px, calc(100% - 64px)); margin: 0 auto; padding: max(64px, 15vh) 0 64px; }
+
+.start-search { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0 18px; border: 0; border-radius: 14px; background: var(--canvas); color: var(--text-secondary); font: inherit; font-size: var(--fs-lg); text-align: left; cursor: text; box-shadow: 0 0 0 1px var(--line), 0 10px 30px -18px color-mix(in srgb, var(--ink) 40%, transparent); transition: box-shadow var(--motion, .15s) ease; }
+.start-search:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 22%, var(--canvas)), 0 10px 30px -18px color-mix(in srgb, var(--ink) 40%, transparent); }
+.start-search:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--blue), 0 0 0 4px color-mix(in srgb, var(--blue) 16%, transparent); }
+.start-search > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.start-search > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-search kbd { padding: 1px 6px; border-radius: 5px; background: var(--hover); color: var(--text-secondary); font: 500 var(--fs-xs) / 18px inherit; }
+
+.start-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.start-actions button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--fs-sm); cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); }
+.start-actions button:hover { background: var(--hover); color: var(--ink); }
+.start-actions button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.start-actions svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+.start-recent { margin-top: 44px; }
+.start-recent h2 { margin: 0 0 6px; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; }
+.start-recent-list { border-top: 1px solid var(--line); }
+.start-recent-note { display: grid; grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr) auto; gap: 10px; align-items: center; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 0 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
+.start-recent-note:hover { background: var(--hover); }
+.start-recent-note:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 6px; }
+.start-recent-note svg { width: 16px; height: 16px; fill: none; stroke: var(--text-secondary); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.start-recent-note strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.start-recent-note span, .start-recent-note time { overflow: hidden; color: var(--text-secondary); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.start-recent-note time { font-variant-numeric: tabular-nums; }
+.start-empty { margin: 0; padding: 18px 0; color: var(--text-secondary); font-size: var(--fs-sm); }
+
+@media (max-width: 600px) {
+  .start-page { width: calc(100% - 36px); padding-top: 40px; }
+  .start-recent-note { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .start-recent-note span { display: none; }
+}

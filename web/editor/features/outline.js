@@ -168,6 +168,31 @@
       return true;
     };
 
+    // 大纲标题栏的「全部收起 / 全部展开」：有收起的就全部展开，否则把有子标题的都收起。
+    const outlineParents = headings => headings.filter((heading, index) => Number(headings[index + 1]?.tagName.slice(1)) > Number(heading.tagName.slice(1)));
+    const syncOutlineFold = headings => {
+      const fold = session.outlineFold;
+      if (!fold) return;
+      const parents = outlineParents(headings);
+      fold.hidden = !parents.length;
+      const anyCollapsed = parents.some(heading => session.collapsedOutlineHeadings.has(heading));
+      const label = anyCollapsed ? '全部展开' : '全部收起';
+      fold.setAttribute('aria-label', label); fold.title = label;
+      fold.setAttribute('aria-expanded', String(!anyCollapsed));
+      fold.innerHTML = anyCollapsed
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>';
+    };
+    const toggleAllOutline = () => {
+      if (!session.richEditor) return;
+      const headings = [...session.richEditor.root.querySelectorAll('h1, h2, h3, h4, h5, h6')].filter(heading => heading.textContent.trim());
+      const parents = outlineParents(headings);
+      if (parents.some(heading => session.collapsedOutlineHeadings.has(heading))) parents.forEach(heading => session.collapsedOutlineHeadings.delete(heading));
+      else parents.forEach(heading => session.collapsedOutlineHeadings.add(heading));
+      session.outlineList.scrollTop = 0;
+      features.renderNoteOutline();
+    };
+
     const renderNoteOutline = () => {
       if (!session.richEditor) return;
       const headings = [...session.richEditor.root.querySelectorAll('h1, h2, h3, h4, h5, h6')]
@@ -181,6 +206,7 @@
         return;
       }
       session.outlineRendered = { signature, nodes: headings };
+      syncOutlineFold(headings);
       session.outlineList.replaceChildren();
       if (!headings.length) {
         const empty = env.window.document.createElement('p');
@@ -234,7 +260,7 @@
       features.scheduleOutlineFromScroll();
     };
     return { setOutlinePreview, scheduleOutlineClose, positionOutlineHoverTarget, scheduleOutlineHoverTargetPosition, setOutlinePinned, updateActiveOutlineItem,
-      updateOutlineFromScroll, scheduleOutlineFromScroll, jumpToOutlineHeading, renderNoteOutline };
+      updateOutlineFromScroll, scheduleOutlineFromScroll, jumpToOutlineHeading, renderNoteOutline, toggleAllOutline };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createEditorOutline });
 })(globalThis);

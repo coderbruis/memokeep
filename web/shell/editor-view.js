@@ -189,9 +189,14 @@
               <span class="note-outline-title">
                 <strong>大纲</strong>
               </span>
+              <span class="note-outline-actions">
+              <button type="button" id="foldNoteOutline" class="note-outline-pin note-outline-fold" aria-controls="noteOutlineList" aria-label="全部收起" title="全部收起" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>
+              </button>
               <button type="button" id="pinNoteOutline" class="note-outline-pin${outlinePinned ? ' active' : ''}" aria-controls="noteOutlineList" aria-pressed="${outlinePinned}" aria-label="${outlinePinned ? '取消固定大纲' : '固定大纲'}" title="${outlinePinned ? '取消固定大纲' : '固定大纲'}">
                 <svg aria-hidden="true"><use href="#icon-eye"></use></svg>
               </button>
+              </span>
             </div>
             <nav id="noteOutlineList" class="note-outline-list" aria-label="标题目录"></nav>
           </aside>

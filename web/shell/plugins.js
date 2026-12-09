@@ -71,7 +71,7 @@
       });
       const current = config.$('.shell > .view:not(.hidden)')?.id.replace(/View$/, '');
       actions.syncEditionSettings?.();
-      if (current && !pluginViewAvailable(current)) actions.showView('home');
+      if (current && !pluginViewAvailable(current)) actions.showView('start');
       actions.renderPageTabs?.();
     }
 
@@ -104,7 +104,7 @@
       const container = config.$('#pluginsView');
       if (!container || !manifests().length) return;
       view ||= env.window.MemoKeepPluginsView.create({
-        container, manifests: manifests(), getSettings: () => state.persistence.data.settings,
+        container, manifests: manifests(), groups: env.window.MemoKeepPluginGroups || [], getSettings: () => state.persistence.data.settings,
         onSetState: setPluginState,
         onOpen: manifest => { if (manifest.nav && isPluginEnabled(manifest.feature)) actions.showView(manifest.nav.view); },
         showToast: (...args) => actions.showToast(...args), escapeHtml: actions.escapeHtml

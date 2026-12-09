@@ -134,7 +134,7 @@ function renderSidebarNoteTags() {
     const canExpand = docs.length > 0 || descendants.length > 0, expanded = canExpand && expandedNoteTagIds.has(tag.id);
     const toggle = canExpand ? `<button type="button" class="tree-library-toggle note-tag-expand${expanded ? '' : ' collapsed'}" data-expand-note-tag="${id}" aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'}${name}中的笔记和子标签">⌄</button>` : '<span class="note-tag-expand-placeholder" aria-hidden="true"></span>';
     const expansionAttributes = canExpand ? ` aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}"` : '';
-    return `<div class="tree-library-group note-tag-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row">${toggle}<button type="button" data-note-tag-directory="${id}" class="tree-library note-tag-directory" title="${noteDirectoryAttribute(noteTagPath(tag.id))}"${expansionAttributes}>${noteTagIcon('tag', 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(tag.name)}</span></button><button type="button" class="tree-more" data-tree-menu-button="note-tag" data-tree-menu-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${name}的更多操作">•••</button><div class="tree-item-menu" popover="auto" role="menu" aria-label="标签操作">${renderNoteTagDirectoryMenu(tag.id)}</div></div><div id="note-tag-documents-${id}" class="note-tag-documents"${expanded ? '' : ' hidden'}>${expanded ? descendants.map(child => render(child, depth + 1)).join('') : ''}${(expanded ? docs : []).map(doc => `<div class="tree-document-row"><button type="button" class="tree-document" data-note-tag-document="${noteDirectoryAttribute(doc.id)}" data-source-note-tag="${id}" title="${noteDirectoryAttribute(doc.title)}">${noteFileIcon(doc, 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(doc.title)}</span></button></div>`).join('')}</div></div>`;
+    return `<div class="tree-library-group note-tag-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row">${toggle}<button type="button" data-note-tag-directory="${id}" class="tree-library note-tag-directory" title="${noteDirectoryAttribute(noteTagPath(tag.id))}"${expansionAttributes}>${'<svg class="tree-kind-icon ri-icon" aria-hidden="true"><use href="#ri-tag"></use></svg>'}<span class="tree-label-text">${applicationShell.actions.escapeHtml(tag.name)}</span></button><button type="button" class="tree-more" data-tree-menu-button="note-tag" data-tree-menu-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${name}的更多操作">•••</button><div class="tree-item-menu" popover="auto" role="menu" aria-label="标签操作">${renderNoteTagDirectoryMenu(tag.id)}</div></div><div id="note-tag-documents-${id}" class="note-tag-documents"${expanded ? '' : ' hidden'}>${expanded ? descendants.map(child => render(child, depth + 1)).join('') : ''}${(expanded ? docs : []).map(doc => `<div class="tree-document-row"><button type="button" class="tree-document" data-note-tag-document="${noteDirectoryAttribute(doc.id)}" data-source-note-tag="${id}" title="${noteDirectoryAttribute(doc.title)}">${noteFileIcon(doc, 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(doc.title)}</span></button></div>`).join('')}</div></div>`;
   };
   const groups = (children.get(null) || []).map(tag => ({ id: tag.id, markup: render(tag) })).filter(group => group.markup);
   renderSidebarNoteTagGroups(tree, groups);
@@ -410,7 +410,7 @@ function renderNoteTagHome() {
   <div class="note-directory-scroll" role="region" aria-label="标签列表" tabindex="0"><div id="noteTagHomeResults" class="note-tag-home-grid"></div></div>
   <footer class="note-directory-footer"><p id="noteTagHomeStatus" class="note-directory-status" role="status" aria-live="polite" aria-atomic="true"></p><div class="note-directory-footer-controls"><span class="note-directory-page-size">每页 ${NOTE_TAG_PAGE_SIZE} 个标签</span><nav id="noteTagHomePagination" class="note-directory-pagination" aria-label="标签分页"></nav></div></footer></section><div id="noteTagHomeMenu" class="note-directory-menu" popover="auto" role="menu" aria-label="标签操作"></div>`;
   let resultKey, resultTags;
-  const update = () => {
+  const update = (resetScroll = true) => {
     const query = noteTagHomeSearch.trim().toLocaleLowerCase();
     const key = JSON.stringify([query, noteTagHomeSort]);
     if (key !== resultKey) {
@@ -430,7 +430,8 @@ function renderNoteTagHome() {
     }).join('') || `<div class="note-directory-empty">${noteDirectoryIcon(query ? 'search' : 'tag')}<h3>${query ? '没有找到标签' : '暂无标签'}</h3><button type="button" class="primary" ${query ? 'data-clear-tag-search' : 'data-new-note-tag'}>${query ? '清空搜索' : '新建标签'}</button></div>`;
     applicationShell.config.$('#noteTagHomeStatus').textContent = `${query ? `找到 ${tags.length} 个标签（共 ${applicationShell.state.persistence.data.noteTags.length} 个）` : `共 ${tags.length} 个标签`}${tags.length ? ` · 当前 ${offset + 1}–${offset + pageTags.length} 个` : ''}`;
     applicationShell.config.$('#noteTagHomePagination').innerHTML = renderNoteDirectoryPagination(noteTagHomePage, pageCount, 'note-tag-home', 'noteTagHomeResults');
-    applicationShell.config.$('.note-tag-home .note-directory-scroll').scrollTop = 0;
+    // 第一次画时列表是刚建的，本来就在顶部；这时再设 scrollTop 会让浏览器在脚本中途先排一次版。
+    if (resetScroll) applicationShell.config.$('.note-tag-home .note-directory-scroll').scrollTop = 0;
     applicationShell.config.$('[data-clear-tag-search]')?.addEventListener('click', () => { applicationShell.config.$('#noteTagHomeSearch').value = ''; applicationShell.config.$('#noteTagHomeSearch').dispatchEvent(new Event('input')); applicationShell.config.$('#noteTagHomeSearch').focus(); });
   };
   applicationShell.config.$('#noteTagHomeSearch').oninput = event => { noteTagHomeSearch = event.target.value; noteTagHomePage = 1; update(); };
@@ -469,7 +470,7 @@ function renderNoteTagHome() {
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
     buttons[next]?.focus();
   };
-  update();
+  update(false);
 }
 
 function renderTaggedNoteList(documents) {

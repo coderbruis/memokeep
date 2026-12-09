@@ -1,0 +1,6 @@
+/* 侧栏图标：Remix Icon（design/prototype/sidebar-icons-20261209.html，方案 C）。
+   图标本身是填充图形；平时显示线条版，选中项换成实心版（index.html 里的 symbol 用 --ri-line / --ri-fill 切换）。 */
+.ri-icon { stroke: none; }
+:is(.nav.active, #noteTagsNav.active, .tree-document.active, .tree-document[aria-current="page"], .note-tag-tree-row.active, .note-tag-tree-row .active) .ri-icon { --ri-line: none; --ri-fill: inline; }
+/* 笔记树里的文档图标原来是 20×24 的带字图形，换成方形图标。 */
+html .tree-document .note-file-icon.tree-kind-icon.ri-icon { width: 16px; height: 16px; flex-basis: 16px; }

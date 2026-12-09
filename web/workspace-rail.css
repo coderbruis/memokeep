@@ -1,0 +1,169 @@
+/* 侧栏 = 左边图标栏 + 右边面板（方案 C，design/prototype/sidebar-nav-c-20261208.html）。
+   图标栏放笔记、记忆两个分区和插件区；面板只显示当前分区的内容，标题行和标签栏同一行。
+   收起时只剩图标栏，宽度正好放下 macOS 红绿灯（72px）。 */
+:root { --workspace-rail-width: 72px; --workspace-sidebar-width: 284px; }
+.workspace-rail, .workspace-pane-head { display: none; }
+
+@media (min-width: 681px) {
+  html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header {
+    position: relative;
+    padding-left: calc(var(--workspace-rail-width) + 8px);
+    padding-right: 10px;
+  }
+  html:not(.note-window) .shell > header .workspace-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    width: var(--workspace-rail-width);
+    padding: 2px 0 12px;
+  }
+
+  .workspace-rail-logo { display: grid; place-items: center; flex: none; width: 44px; height: 40px; margin-bottom: 8px; border-radius: 9px; }
+  .workspace-rail-logo img { width: 30px; height: 30px; border-radius: 7px; -webkit-user-drag: none; user-select: none; }
+  .workspace-rail-logo:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
+
+  .workspace-rail-item {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    box-sizing: border-box;
+    width: 56px;
+    min-height: 50px;
+    margin: 0;
+    padding: 6px 0 5px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .workspace-rail-item[hidden] { display: none; }
+  .workspace-rail-item svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .workspace-rail-item > span { max-width: 52px; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+  .workspace-rail-item:hover { background: var(--hover); color: var(--ink); }
+  .workspace-rail-item.is-active { background: var(--selected); color: var(--blue); }
+  .workspace-rail-item:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  /* 收起后，当前分区在图标左边留一道竖条，提示面板收着的是哪一组。 */
+  .shell.sidebar-collapsed .workspace-rail-item.is-current::before { content: ''; position: absolute; top: 12px; bottom: 12px; left: -8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--blue); }
+  .shell.sidebar-collapsed .workspace-rail-item.is-current { color: var(--ink); }
+
+  .workspace-rail-badge { position: absolute; top: 3px; right: 5px; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: #b26a00; color: #fff; font-size: 10px; font-style: normal; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; text-align: center; box-shadow: 0 0 0 2px var(--sidebar); }
+  .workspace-rail-badge[hidden] { display: none; }
+  .workspace-rail-plugins .workspace-rail-badge { background: var(--blue); }
+
+  .workspace-rail-divider { flex: none; width: 40px; margin: 8px 0 2px; padding-top: 8px; border-top: 1px solid var(--line); color: color-mix(in srgb, var(--muted) 80%, transparent); font-size: 10px; line-height: 1.2; text-align: center; }
+  .workspace-rail-plugins { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 0 1 auto; overflow-y: auto; scrollbar-width: none; }
+  .workspace-rail-plugins::-webkit-scrollbar { display: none; }
+  .workspace-rail-spacer { flex: 1 1 0; min-height: 8px; }
+
+  /* 面板：只显示当前分区。没有标 data-pane 的（版本另加的入口）一直显示。 */
+  html:not(.note-window) .shell > header[data-pane="notes"] > nav > [data-pane]:not([data-pane="notes"]),
+  html:not(.note-window) .shell > header[data-pane="memory"] > nav > [data-pane]:not([data-pane="memory"]),
+  html:not(.note-window) .shell > header[data-pane="plugins"] > nav > [data-pane]:not([data-pane="plugins"]) { display: none !important; }
+  html:not(.note-window) .shell > header > .sidebar-topbar,
+  html:not(.note-window) .shell > header > nav > :is(#sidebarNotesHeading, #sidebarLearningHeading),
+  html:not(.note-window) .shell > header .sidebar-plugin-heading,
+  html:not(.note-window) .shell > header #sidebarFootSettings { display: none !important; }
+  html:not(.note-window) .shell:not(.sidebar-collapsed) > header .shell-search-button { margin-top: 2px; }
+  html:not(.note-window) .shell > header .sidebar-plugin-group { margin-top: 0; padding-top: 0; border-top: 0; }
+
+  /* 面板第一行：右边一组紧挨着的定位、展开全部，和右边内容区的上沿对齐（design/prototype/sidebar-head-20261208.html 方案 A）。
+     顶栏在面板上方只留红绿灯和收起按钮，其余用来拖动窗口；收起按钮展开、收起都在红绿灯右边，位置不变。 */
+  html:not(.note-window) .shell > header .workspace-pane-head { display: flex; flex: none; align-items: center; justify-content: flex-end; height: 34px; margin: 0 0 4px; padding: 0; }
+  /* 分区名只给读屏用：图标栏已经标明了当前分区，这里不再重复显示。 */
+  .workspace-pane-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html:not(.note-window) .shell > header .workspace-pane-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+  html:not(.note-window) .shell > header .workspace-pane-actions .sidebar-action-bar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 2px; width: auto; margin: 0; }
+  /* 新建笔记、目录走首页和知识库里的入口，这一行只留定位和展开全部。 */
+  html:not(.note-window) .shell > header .workspace-pane-actions :is(#sidebarQuickCreate, #sidebarQuickFolder),
+  html:not(.note-window) .shell > header .workspace-pane-actions [hidden] { display: none !important; }
+  html:not(.note-window) .shell > header .workspace-pane-actions button { display: grid; place-items: center; flex: 0 0 28px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+  html:not(.note-window) .shell > header .workspace-pane-actions button:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--hover); color: var(--ink); }
+  html:not(.note-window) .shell > header .workspace-pane-actions button:disabled { background: transparent; color: var(--muted); opacity: .4; cursor: default; }
+  html:not(.note-window) .shell > header .workspace-pane-actions button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  html:not(.note-window) .shell > header .workspace-pane-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+
+  /* 收起：面板整个藏起来，只留图标栏。 */
+  /* 收起后图标栏的名字直接写在图标下面，不再需要浮到内容区上的提示，层级放到顶栏下面，
+     免得盖住顶栏「展开侧栏 ⌘\」的提示。 */
+  html:not(.note-window) .shell.sidebar-collapsed > header { padding: 0 !important; overflow: visible; z-index: 150; }
+  /* 收起按钮的提示从按钮左边开始往右展开，不往红绿灯那边伸。 */
+  html:not(.note-window) .shell > .window-toolbar .sidebar-collapse-tooltip { left: 0; transform: none; }
+  html:not(.note-window) .shell > .window-toolbar .sidebar-collapse-tooltip::before { left: 18px; }
+  html:not(.note-window) .shell.sidebar-collapsed > header > :not(.workspace-rail):not([popover]) { display: none !important; }
+}
+
+@media (min-width: 681px) and (max-width: 900px) {
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
+}
+@media (min-width: 901px) {
+  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .workspace-rail-item { transition: none; } }
+
+/* 「全部」插件面板（design/prototype/plugin-overflow-20261208.html 方案 A）。 */
+.workspace-rail-item.is-temporary { opacity: .78; }
+.workspace-rail-dot { position: absolute; top: 9px; right: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--sidebar, var(--canvas)); }
+.workspace-rail-dot[hidden] { display: none; }
+.workspace-rail-launcher {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 272px; max-height: min(520px, calc(100vh - 16px)); padding: 10px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--ink); box-shadow: 0 16px 40px rgba(20, 30, 45, .2);
+}
+.workspace-rail-launcher:popover-open { display: flex; flex-direction: column; animation: workspace-rail-launcher-in .13s ease-out; }
+@keyframes workspace-rail-launcher-in { from { opacity: 0; transform: translateX(-4px) scale(.985); } }
+.workspace-rail-launcher-search { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; margin-bottom: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, var(--canvas)); color: var(--muted); }
+.workspace-rail-launcher-search:focus-within { border-color: color-mix(in srgb, var(--blue) 50%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); }
+.workspace-rail-launcher-search svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.workspace-rail-launcher-search input { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; box-shadow: none; }
+.workspace-rail-launcher-search input::-webkit-search-cancel-button { display: none; }
+.workspace-rail-launcher-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.workspace-rail-tile { position: relative; }
+.workspace-rail-tile-open { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; margin: 0; padding: 10px 4px 8px; border: 0; border-radius: 9px; background: none; color: var(--ink); font: inherit; font-size: 11.5px; cursor: pointer; }
+.workspace-rail-tile-open:hover, .workspace-rail-tile-open:focus-visible { background: color-mix(in srgb, var(--ink) 5%, transparent); outline: 0; }
+.workspace-rail-tile-open:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); }
+.workspace-rail-tile-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: color-mix(in srgb, var(--ink) 75%, transparent); }
+.workspace-rail-tile-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.workspace-rail-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-rail-tile .workspace-rail-badge { top: 5px; right: calc(50% - 26px); background: var(--blue); box-shadow: 0 0 0 2px var(--canvas); }
+.workspace-rail-tile.is-pinned .workspace-rail-tile-icon { background: color-mix(in srgb, var(--blue) 12%, var(--canvas)); color: var(--blue); }
+/* 固定标记：图标块右下角的小圆点。已固定是实心勾；没固定的平时不显示，移上去露出空心 ＋。 */
+.workspace-rail-tile-pin { position: absolute; top: 31px; left: calc(50% + 6px); display: grid; place-items: center; width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--canvas); color: var(--muted); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent), 0 0 0 3px var(--canvas); cursor: pointer; transform: scale(0); transition: transform .14s cubic-bezier(.2,.7,.2,1), background .12s, color .12s; }
+.workspace-rail-tile:is(:hover, :focus-within) .workspace-rail-tile-pin, .workspace-rail-tile.is-pinned .workspace-rail-tile-pin { transform: scale(1); }
+.workspace-rail-tile-pin svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.workspace-rail-tile-pin:hover { background: var(--blue); color: var(--canvas); box-shadow: 0 0 0 2px var(--canvas); }
+.workspace-rail-tile.is-pinned .workspace-rail-tile-pin { background: var(--blue); color: var(--canvas); box-shadow: 0 0 0 2px var(--canvas); }
+.workspace-rail-tile.is-pinned .workspace-rail-tile-pin:hover { background: #c63c3c; }
+.workspace-rail-tile-pin:focus-visible { transform: scale(1); outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .workspace-rail-tile-pin { transition: none; } }
+.workspace-rail-launcher-empty { grid-column: 1 / -1; margin: 0; padding: 18px 0; color: var(--muted); font-size: 12.5px; text-align: center; }
+.workspace-rail-launcher-foot { display: flex; flex: none; align-items: center; justify-content: space-between; margin-top: 8px; padding: 8px 2px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.workspace-rail-launcher-foot button { margin: 0; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
+.workspace-rail-launcher-foot button:hover { background: color-mix(in srgb, var(--blue) 10%, transparent); }
+@media (prefers-reduced-motion: reduce) { .workspace-rail-launcher:popover-open { animation: none; } }
+html .workspace-rail-launcher .workspace-rail-launcher-search input,
+html .workspace-rail-launcher .workspace-rail-launcher-search input:focus { min-height: 0; border: 0 !important; border-radius: 0; outline: 0 !important; background: transparent !important; box-shadow: none !important; }
+
+/* 插件分组只留图标栏：收起按钮没有意义，藏起来；当前分区的竖条也不画。 */
+html:not(.note-window) .shell.rail-only #sidebarCollapseBtn { visibility: hidden; }
+.shell.rail-only .workspace-rail-item.is-current::before { display: none; }
+
+/* 番茄钟挪到图标栏的插件区，侧栏底部那一条不再显示（窄屏仍用底部那条）。 */
+@media (min-width: 681px) {
+  html:not(.note-window) .shell > header > #pomodoroPill { display: none; }
+}
+.workspace-rail-item.is-running { color: var(--blue); }
+.workspace-rail-item.is-running.is-break { color: #2f9a6a; }
+.workspace-rail-item.is-running > span { font-variant-numeric: tabular-nums; font-weight: 600; }

@@ -55,15 +55,26 @@
         seen.add(info.id); tabs.push({ id: info.id, view: info.view });
       }
       state.shell.pageTabs = tabs;
+      ensurePinnedTab();
     }
 
+    // 首页是固定标签：始终在最左边，不能关闭，也不能拖走；关掉其他标签后总有地方可回。
+    const PINNED = 'start', PINNED_KEY = `page:${PINNED}`;
+    function ensurePinnedTab() {
+      if (state.shell.pageTabs.some(tab => tab.id === PINNED) || !pageTabInfo(PINNED)) return;
+      state.shell.pageTabs.unshift({ id: PINNED, view: PINNED });
+    }
+    const pinFirst = order => order.includes(PINNED_KEY) ? [PINNED_KEY, ...order.filter(key => key !== PINNED_KEY)] : order;
+
     function getWorkspaceTabOrder() {
+      ensurePinnedTab();
       const keys = [...state.shell.pageTabs.map(tab => `page:${tab.id}`), ...env.openNoteTabs.map(tab => `note:${tab.id}`)];
       const valid = new Set(keys), seen = new Set();
       state.shell.workspaceTabOrder = [...state.shell.workspaceTabOrder, ...keys].filter(key => {
         if (!valid.has(key) || seen.has(key)) return false;
         seen.add(key); return true;
       });
+      state.shell.workspaceTabOrder = pinFirst(state.shell.workspaceTabOrder);
       return [...state.shell.workspaceTabOrder];
     }
 
@@ -86,10 +97,11 @@
     const tabActionPending = () => Boolean(state.shell.pageTabPending || env.noteTabActionPending || env.noteTabBatchPending || state.persistence.dataSavePending);
 
     function reorderWorkspaceTabs(sourceKey, targetKey, after = false) {
-      if (tabActionPending() || sourceKey === targetKey) return false;
-      const order = getWorkspaceTabOrder(), from = order.indexOf(sourceKey);
+      if (tabActionPending() || sourceKey === targetKey || sourceKey === PINNED_KEY) return false;
+      let order = getWorkspaceTabOrder(); const from = order.indexOf(sourceKey);
       if (from < 0 || !order.includes(targetKey)) return false;
       order.splice(from, 1); order.splice(order.indexOf(targetKey) + (after ? 1 : 0), 0, sourceKey);
+      order = pinFirst(order);
       if (order.every((key, index) => key === state.shell.workspaceTabOrder[index])) return false;
       state.shell.workspaceTabOrder = order; syncTabModelOrder();
       renderPageTabs(); actions.rememberOpenNotes?.();
@@ -106,7 +118,9 @@
       const label = `${info.plugin ? '插件 › ' : ''}${info.label}`;
       const title = info.available ? label : `${label}（已停用，点击管理插件）`;
       const disabled = tabActionPending() ? ' disabled' : '';
-      return `<div class="workspace-page-tab${active === tab.id ? ' is-active' : ''}${info.available ? '' : ' is-unavailable'}" draggable="true" data-workspace-tab-key="page:${escape(tab.id)}" title="拖动排序；Alt + Shift + 左右方向键调整位置"><button type="button" class="workspace-page-tab-select" data-open-page-tab="${escape(tab.id)}" role="tab" aria-selected="${active === tab.id}" aria-controls="${escape(tab.view)}View" title="${escape(title)}"${disabled}><svg aria-hidden="true"><use href="#icon-${escape(info.icon)}"></use></svg><span class="workspace-page-tab-label">${escape(label)}</span>${info.available ? '' : '<small class="workspace-page-tab-state">已停用</small>'}</button><button type="button" class="workspace-page-tab-close" data-close-page-tab="${escape(tab.id)}" aria-label="关闭标签：${escape(label)}" title="关闭标签"${disabled}><svg aria-hidden="true"><use href="#icon-x"></use></svg></button></div>`;
+      const pinned = tab.id === PINNED;
+      const close = pinned ? '' : `<button type="button" class="workspace-page-tab-close" data-close-page-tab="${escape(tab.id)}" aria-label="关闭标签：${escape(label)}" title="关闭标签"${disabled}><svg aria-hidden="true"><use href="#icon-x"></use></svg></button>`;
+      return `<div class="workspace-page-tab${active === tab.id ? ' is-active' : ''}${info.available ? '' : ' is-unavailable'}${pinned ? ' is-pinned' : ''}" draggable="${!pinned}" data-workspace-tab-key="page:${escape(tab.id)}"${pinned ? '' : ' title="拖动排序；Alt + Shift + 左右方向键调整位置"'}><button type="button" class="workspace-page-tab-select" data-open-page-tab="${escape(tab.id)}" role="tab" aria-selected="${active === tab.id}" aria-controls="${escape(tab.view)}View" title="${escape(title)}"${disabled}><svg aria-hidden="true"><use href="#icon-${escape(info.icon)}"></use></svg><span class="workspace-page-tab-label">${escape(label)}</span>${info.available ? '' : '<small class="workspace-page-tab-state">已停用</small>'}</button>${close}</div>`;
     }
 
     function workspacePageTabItems() {
@@ -165,6 +179,7 @@
     }
 
     function closePageTab(id) {
+      if (id === PINNED && pageTabInfo(PINNED)) return Promise.resolve(false);
       return runPageTabAction(async () => {
         const tabs = state.shell.pageTabs, index = tabs.findIndex(tab => tab.id === id);
         if (index < 0) return false;
@@ -177,7 +192,7 @@
             : env.openNoteTabs.some(tab => `note:${tab.id}` === key && (tab.draftDocument || actions.documentById(tab.id))));
           if (next?.startsWith('page:')) actions.showView(tabs.find(tab => `page:${tab.id}` === next).view);
           else if (next) { if (!await env.activateNoteTab(next.slice(5))) return false; }
-          else actions.showView('home');
+          else actions.showView('start');
         }
         state.shell.pageTabs = tabs.filter(tab => tab.id !== id);
         return true;
@@ -202,8 +217,8 @@
         if (env.openNoteTabs.some(tab => tab.id !== keepNote)) return false;
       }
       const current = activePageTabId();
-      state.shell.pageTabs = state.shell.pageTabs.filter(tab => tab.id === keepPage || tab.id === current);
-      if (current && current !== keepPage && state.shell.pageTabs.some(tab => tab.id === current) && !await closePageTab(current)) { refreshTabs(); return false; }
+      state.shell.pageTabs = state.shell.pageTabs.filter(tab => tab.id === keepPage || tab.id === current || tab.id === PINNED);
+      if (current && current !== keepPage && current !== PINNED && state.shell.pageTabs.some(tab => tab.id === current) && !await closePageTab(current)) { refreshTabs(); return false; }
       if (keepPage && activePageTabId() !== keepPage) await openPageTab(keepPage);
       else if (keepNote && (currentView() !== 'libraries' || state.editor.editingMarkdownDocumentId !== keepNote)) await env.activateNoteTab(keepNote);
       refreshTabs();
@@ -213,10 +228,10 @@
     // 关闭左侧 / 右侧：按标签栏的实际顺序，笔记和页面标签一起算。正在看的标签被关掉时切到右键点的那个。
     async function closeWorkspaceTabSide(action, key, kind, id) {
       const order = getWorkspaceTabOrder(), at = order.indexOf(key);
-      const victims = action === 'left' ? order.slice(0, at) : order.slice(at + 1);
+      const victims = (action === 'left' ? order.slice(0, at) : order.slice(at + 1)).filter(item => item !== PINNED_KEY);
       if (!victims.length) return false;
       const noteIds = victims.filter(item => item.startsWith('note:')).map(item => item.slice(5));
-      const pageIds = victims.filter(item => item.startsWith('page:')).map(item => item.slice(5));
+      const pageIds = victims.filter(item => item.startsWith('page:') && item !== PINNED_KEY).map(item => item.slice(5));
       const view = currentView(), editing = state.editor.editingMarkdownDocumentId;
       const activeKey = view === 'libraries' && editing ? `note:${editing}` : activePageTabId() ? `page:${activePageTabId()}` : null;
       if (noteIds.length) {

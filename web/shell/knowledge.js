@@ -76,6 +76,10 @@
 
     function cardLibraryLabel(card) { return env.application.state.knowledge.libraryById(card.knowledgeBaseId)?.name || '未分类'; }
 
+    // 侧栏笔记树用 Remix 图标（sidebar-icons.css）；txt、csv 等仍用带后缀字样的图标，好区分类型。
+    const treeFileIcon = document => { const files = (env.window || globalThis).MemoKeepNoteFiles; return !files || files.of(document)?.id === 'md'
+      ? '<svg class="note-file-icon tree-kind-icon ri-icon" aria-hidden="true"><use href="#ri-doc"></use></svg>'
+      : env.noteFileIcon(document, "tree-kind-icon"); };
     function renderSidebarKnowledgeTree() {
       env.renderSidebarNoteTags();
       const group = config.$('.knowledge-nav-group');
@@ -85,17 +89,24 @@
       if (!state.knowledge.startCollapsedApplied && state.persistence.applicationDataReady) { state.knowledge.startCollapsedApplied = true; collapseAllDirectories(); }
       env.updateSidebarDirectoryToggle();
       if (state.knowledge.knowledgeTreeCollapsed) { tree.replaceChildren(); sidebarTreeKey = null; actions.syncSidebarSelection(); return; }
+      const drafts = (env.openNoteTabs || []).map(tab => tab.draftDocument).filter(doc => doc?.knowledgeBaseId && !state.persistence.data.documents.some(saved => saved.id === doc.id));
       // Body/history edits and selection changes do not change the directory's DOM.
       const treeKey = JSON.stringify([state.persistence.data.knowledgeBases,
         state.persistence.data.documents.map(doc => [doc.id, doc.knowledgeBaseId, doc.title, doc.sourceType, doc.sourceFileName, doc.metadata?.fileType, doc.metadata?.editorMode]),
-        [...state.knowledge.collapsedLibraryIds].sort(), state.knowledge.renamingTreeItem || null]);
+        [...state.knowledge.collapsedLibraryIds].sort(), state.knowledge.renamingTreeItem || null, state.knowledge.creatingFolder || null, drafts.map(doc => doc.id), state.knowledge.confirmingDelete || null]);
       if (sidebarTreeOwner === tree && sidebarTreeKey === treeKey) { actions.syncSidebarSelection(); return; }
       const documentsByLibrary = new Map();
+      // 刚新建、还没保存的笔记也排在所在目录最前面，灰字显示，标题跟着编辑器同步。
+      for (const doc of drafts) {
+        if (!documentsByLibrary.has(doc.knowledgeBaseId)) documentsByLibrary.set(doc.knowledgeBaseId, []);
+        documentsByLibrary.get(doc.knowledgeBaseId).push(doc);
+      }
       for (const doc of state.persistence.data.documents) {
         if (!documentsByLibrary.has(doc.knowledgeBaseId)) documentsByLibrary.set(doc.knowledgeBaseId, []);
         documentsByLibrary.get(doc.knowledgeBaseId).push(doc);
       }
-      tree.innerHTML = env.MemoKeepDirectoryTree.entries(state.persistence.data.knowledgeBases).map(({ item: library, depth, parents }) => {
+      const creating = state.knowledge.creatingFolder;
+      const rows = env.MemoKeepDirectoryTree.entries(state.persistence.data.knowledgeBases).map(({ item: library, depth, parents }) => {
         if (parents.some(parent => state.knowledge.collapsedLibraryIds.has(parent.id))) return '';
         const isCollapsed = state.knowledge.collapsedLibraryIds.has(library.id);
         const documents = isCollapsed ? [] : documentsByLibrary.get(library.id) || [];
@@ -106,31 +117,30 @@
           const isRenamingDocument = state.knowledge.renamingTreeItem?.type === 'document'
           && state.knowledge.renamingTreeItem.id === document.id;
           const documentLabel = isRenamingDocument
-          ? `<input class="tree-rename-input" data-tree-rename-type="document" data-tree-rename-id="${document.id}" maxlength="100" value="${actions.escapeHtml(document.title)}" aria-label="重命名笔记">`
-          : `<button class="tree-document" data-tree-document="${document.id}" title="笔记：${actions.escapeHtml(document.title)}">${env.noteFileIcon(document, "tree-kind-icon")}<span class="tree-label-text">${actions.escapeHtml(document.title)}</span></button>`;
+          ? `<span class="tree-rename-field">${treeFileIcon(document)}<input class="tree-rename-input" data-tree-rename-type="document" data-tree-rename-id="${document.id}" maxlength="100" spellcheck="false" autocomplete="off" value="${actions.escapeHtml(document.title)}" aria-label="重命名笔记"></span>`
+          : `<button class="tree-document${drafts.includes(document) ? ' is-draft' : ''}" data-tree-document="${document.id}" title="笔记：${actions.escapeHtml(document.title)}">${treeFileIcon(document)}<span class="tree-label-text">${actions.escapeHtml(document.title)}</span></button>`;
 
+          const confirmingDocument = isConfirmingDelete('document', document.id);
           return `
-        <div class="tree-document-row">
-          ${documentLabel}
+        <div class="tree-document-row${confirmingDocument ? ' is-confirm-delete' : ''}">
+          ${documentLabel}${confirmingDocument ? deleteConfirmHtml('document', document.id) : ''}
           <button class="tree-more" data-tree-menu-button="document" data-tree-menu-id="${document.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${actions.escapeHtml(document.title)}的更多操作">•••</button>
           <div class="tree-item-menu" data-document-menu popover="auto" role="menu" aria-label="笔记操作"></div>
         </div>`;
         }).join('');
 
         const libraryLabel = isRenamingLibrary
-        ? `<input class="tree-rename-input" data-tree-rename-type="library" data-tree-rename-id="${library.id}" maxlength="50" value="${actions.escapeHtml(library.name)}" aria-label="重命名知识库">`
+        ? `<input class="tree-rename-input" data-tree-rename-type="library" data-tree-rename-id="${library.id}" maxlength="50" spellcheck="false" autocomplete="off" value="${actions.escapeHtml(library.name)}" aria-label="重命名知识库">`
         : `<button class="tree-library" data-tree-library="${library.id}" aria-expanded="${!isCollapsed}" title="${actions.escapeHtml(library.name)}，点击${isCollapsed ? '展开' : '收起'}笔记"><span class="tree-label-text">${actions.escapeHtml(library.name)}</span></button>`;
 
         return `
       <div class="tree-library-group ${parents.some(parent => state.knowledge.collapsedLibraryIds.has(parent.id)) ? 'hidden' : ''}" data-tree-library-group="${library.id}" style="--tree-depth:${depth - 1}">
-        <div class="tree-library-row">
+        <div class="tree-library-row${isConfirmingDelete('library', library.id) ? ' is-confirm-delete' : ''}">
           <button class="tree-library-toggle ${isCollapsed ? 'collapsed' : ''}" data-tree-toggle-library="${library.id}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '展开' : '收起'}${actions.escapeHtml(library.name)}中的笔记">⌄</button>
           ${libraryLabel}
+          ${isConfirmingDelete('library', library.id) ? deleteConfirmHtml('library', library.id) : isRenamingLibrary ? '' : `<span class="tree-quick-add"><button type="button" data-tree-quick="folder" data-tree-target-id="${library.id}" ${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? 'disabled title="最多 5 层，已达上限"' : `title="在「${actions.escapeHtml(library.name)}」里新建目录"`} aria-label="在${actions.escapeHtml(library.name)}里新建目录"><svg aria-hidden="true"><use href="#icon-folder-plus"></use></svg></button><button type="button" data-tree-quick="note" data-tree-target-id="${library.id}" title="在「${actions.escapeHtml(library.name)}」里新建笔记" aria-label="在${actions.escapeHtml(library.name)}里新建笔记"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg></button></span>`}
           <button class="tree-more" data-tree-menu-button="library" data-tree-menu-id="${library.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${actions.escapeHtml(library.name)}的更多操作">•••</button>
           <div class="tree-item-menu" popover="auto" role="menu" aria-label="知识库操作">
-            <button data-tree-action="new-note" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg><span>新建笔记</span></button>
-            <button data-tree-action="new-folder" data-tree-target-type="library" data-tree-target-id="${library.id}" ${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? 'disabled' : ''}><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>新建子目录${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? '<small>最多 5 层，已达上限</small>' : ''}</span></button>
-            <div class="tree-menu-separator" role="separator"></div>
             <button data-tree-action="rename" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>
             <button role="menuitem" data-tree-action="copy" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>复制知识库</span></button>
             <button role="menuitem" data-tree-action="export" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><span>导出笔记</span><small class="tree-menu-hint">含子目录</small></button>
@@ -138,11 +148,19 @@
             <button class="danger" data-tree-action="delete" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-trash"></use></svg><span>删除目录</span></button>
           </div>
         </div>
-        <div class="tree-document-list ${isCollapsed ? 'hidden' : ''}">${documentRows || (state.persistence.data.knowledgeBases.some(child => child.parentId === library.id) ? '' : '<p class="tree-document-empty">还没有笔记</p>')}</div>
-      </div>`;
-      }).join('') || '<p class="knowledge-tree-empty">还没有知识库</p>';
+        <div class="tree-document-list ${isCollapsed ? 'hidden' : ''}">${documentRows}</div>
+      </div>${creating?.parentId === library.id ? inlineFolderRow(depth) : ''}`;
+      }).join('');
+      tree.innerHTML = (creating && !creating.parentId ? inlineFolderRow(0) : '') + (rows || (creating ? '' : '<p class="knowledge-tree-empty">还没有知识库</p>'));
       sidebarTreeOwner = tree; sidebarTreeKey = treeKey;
       actions.syncSidebarSelection();
+
+      if (state.knowledge.confirmingDelete) tree.querySelector('[data-tree-delete="confirm"]')?.focus({ preventScroll: true });
+
+      if (creating) {
+        const input = tree.querySelector('.tree-create-input');
+        if (input && env.document.activeElement !== input) { input.value = creating.draft; input.focus({ preventScroll: true }); if (creating.selectAll) { input.select(); creating.selectAll = false; } input.scrollIntoView?.({ block: 'nearest' }); }
+      }
 
       if (state.knowledge.renamingTreeItem) {
         env.queueMicrotask(() => {
@@ -246,8 +264,227 @@
       return `<div class="table-actions"><button class="primary small" id="addSelectedItemsBtn">将选中内容加入记忆</button><span class="hint">可批量选择单词或语句</span></div><table class="item-table"><thead><tr><th><input id="selectAllItems" type="checkbox"></th><th>原文 / 单词</th><th>释义 / 译文</th><th>例句</th><th>状态</th></tr></thead><tbody>${items.map(item => { const added = state.persistence.data.cards.some(card => card.knowledgeItemId === item.id); return `<tr><td><input class="item-check" type="checkbox" value="${item.id}" ${added ? 'disabled' : ''}></td><td>${actions.escapeHtml(item.frontText)}</td><td>${actions.escapeHtml(item.backText)}</td><td>${actions.escapeHtml(item.example || '—')}</td><td><span class="tag">${added ? '已加入' : '未加入'}</span></td></tr>`; }).join('')}</tbody></table>${items.length ? '' : '<div class="empty">当前知识库还没有结构化内容。</div>'}`;
     }
 
+    // 侧栏里直接起名新建目录（design/prototype/new-folder-a-20261208.html 方案 A）：
+    // 树里冒出一行输入框，名字先填好「未命名目录」并全选；回车或点别处建好，Esc 或名字为空取消；
+    // 手动输入重名时输入框描红并浮出提示。建好后留在原地，新目录轻闪一下。
+    const INLINE_FOLDER_NAME = '未命名目录';
+    function inlineFolderRow(depth) {
+      const error = state.knowledge.creatingFolder?.error || '';
+      return `
+      <div class="tree-library-group tree-create-group" style="--tree-depth:${depth}">
+        <div class="tree-library-row tree-create-row">
+          <span class="tree-create-spacer" aria-hidden="true"></span>
+          <span class="tree-create-field${error ? ' is-invalid' : ''}"><input class="tree-create-input" maxlength="50" spellcheck="false" autocomplete="off" aria-label="新目录名称"${error ? ' aria-invalid="true" aria-describedby="treeCreateError"' : ''}>${error ? `<span class="tree-create-error" id="treeCreateError" role="alert">${actions.escapeHtml(error)}</span>` : ''}</span>
+        </div>
+      </div>`;
+    }
+
+    function siblingLibraryNames(parentId) {
+      return new Set(state.persistence.data.knowledgeBases.filter(item => (item.parentId || null) === (parentId || null)).map(item => env.application.domain.comparableName(item.name)));
+    }
+
+    function canCreateInline() {
+      return !config.isNoteWindow && env.window.innerWidth > 680 && Boolean(config.$('#knowledgeTree'));
+    }
+
+    function startInlineFolder(parentId = null) {
+      if (typeof parentId !== 'string') parentId = null;
+      const error = env.MemoKeepDirectoryTree.creationError(state.persistence.data.knowledgeBases, parentId);
+      if (error) { actions.showToast(error, true); return; }
+      const taken = siblingLibraryNames(parentId), comparable = env.application.domain.comparableName;
+      let draft = INLINE_FOLDER_NAME, suffix = 2;
+      while (taken.has(comparable(draft))) draft = `${INLINE_FOLDER_NAME} ${suffix++}`;
+      state.knowledge.creatingFolder = { parentId, draft, error: '', selectAll: true };
+      // 目录行要看得见：展开侧栏、切到「笔记」分组、展开知识库和上级目录。
+      if (state.shell.sidebarCollapsed) {
+        state.shell.sidebarCollapsed = false;
+        env.localStorage.setItem(config.SIDEBAR_COLLAPSED_KEY, 'false');
+        actions.applySidebarCollapsedState();
+      }
+      env.window.MemoKeepWorkspaceRail?.showPane('notes');
+      state.knowledge.knowledgeTreeCollapsed = false;
+      env.localStorage.setItem('memokeep-knowledge-tree-collapsed', 'false');
+      if (parentId) [...env.MemoKeepDirectoryTree.ancestors(state.persistence.data.knowledgeBases, parentId), { id: parentId }].forEach(parent => state.knowledge.collapsedLibraryIds.delete(parent.id));
+      actions.saveCollapsedLibraryIds();
+      actions.renderSidebarKnowledgeTree();
+    }
+
+    function cancelInlineFolder() {
+      if (!state.knowledge.creatingFolder) return;
+      state.knowledge.creatingFolder = null;
+      actions.renderSidebarKnowledgeTree();
+    }
+
+    async function commitInlineFolder(input) {
+      const creating = state.knowledge.creatingFolder;
+      if (!creating || creating.saving) return;
+      const name = input.value.trim().slice(0, 50);
+      if (!name) { cancelInlineFolder(); return; }
+      if (siblingLibraryNames(creating.parentId).has(env.application.domain.comparableName(name))) {
+        creating.draft = input.value; creating.error = '已有同名目录';
+        actions.renderSidebarKnowledgeTree();
+        return;
+      }
+      creating.saving = true;
+      const library = createLibraryRecord(name, creating.parentId);
+      state.knowledge.creatingFolder = null;
+      actions.renderSidebarKnowledgeTree();
+      const row = [...config.$$('#knowledgeTree [data-tree-library]')].find(button => button.dataset.treeLibrary === library.id)?.closest('.tree-library-row');
+      row?.classList.add('is-just-created');
+      env.setTimeout(() => row?.classList.remove('is-just-created'), 1200);
+      actions.renderAll();
+      await env.application.persistence.save();
+    }
+
+    function handleInlineFolderKeydown(event) {
+      const input = event.target.closest('.tree-create-input');
+      if (!input) return false;
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void commitInlineFolder(input); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineFolder(); }
+      return true;
+    }
+
+    function handleInlineFolderInput(event) {
+      const input = event.target.closest('.tree-create-input'), creating = state.knowledge.creatingFolder;
+      if (!input || !creating) return;
+      creating.draft = input.value;
+      if (!creating.error) return;
+      creating.error = '';
+      const field = input.closest('.tree-create-field');
+      field.classList.remove('is-invalid'); field.querySelector('.tree-create-error')?.remove();
+      input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby');
+    }
+
+    // 点到别处：名字有效就建好；正提示重名时按取消处理，不留下一个红框。
+    function handleInlineFolderBlur(event) {
+      const input = event.target.closest('.tree-create-input');
+      if (!input) return;
+      env.setTimeout(() => {
+        const creating = state.knowledge.creatingFolder;
+        if (!creating || creating.saving || !input.isConnected || env.document.activeElement === input) return;
+        if (creating.error) cancelInlineFolder(); else void commitInlineFolder(input);
+      }, 0);
+    }
+
+    // 删除在树里原地确认（design/prototype/tree-delete-20261208.html 方案 C）：
+    // 这一行变淡红，行尾换成「取消」「删除」，下面浮出一句影响说明；回车删除，Esc 或点别处取消。
+    function isConfirmingDelete(type, id) {
+      const target = state.knowledge.confirmingDelete;
+      return Boolean(target && target.type === type && target.id === id);
+    }
+
+    function deleteImpact(type, id) {
+      const data = state.persistence.data;
+      if (type === 'document') {
+        const linked = new Set(data.items.filter(item => item.documentId === id).map(item => item.id));
+        const hasCards = data.cards.some(card => linked.has(card.knowledgeItemId) || card.source?.documentId === id);
+        return hasCards ? '移入回收站，关联卡片保留' : '移入回收站，可以恢复';
+      }
+      const notes = data.documents.filter(doc => doc.knowledgeBaseId === id).length;
+      const children = data.knowledgeBases.filter(item => item.parentId === id).length;
+      return [notes ? `${notes} 篇笔记进回收站` : '', children ? `${children} 个子目录移到上一级` : ''].filter(Boolean).join('，') || '空目录';
+    }
+
+    function deleteConfirmHtml(type, id) {
+      return `<span class="tree-delete-confirm"><button type="button" data-tree-delete="cancel">取消</button><button type="button" class="danger" data-tree-delete="confirm" data-tree-target-type="${type}" data-tree-target-id="${actions.escapeHtml(id)}">删除</button></span><span class="tree-delete-hint" role="status">${actions.escapeHtml(deleteImpact(type, id))}</span>`;
+    }
+
+    function requestTreeDelete(type, id) {
+      state.knowledge.confirmingDelete = { type, id };
+      actions.renderSidebarKnowledgeTree();
+    }
+
+    function cancelTreeDelete() {
+      if (!state.knowledge.confirmingDelete) return;
+      state.knowledge.confirmingDelete = null;
+      actions.renderSidebarKnowledgeTree();
+    }
+
+    async function confirmTreeDelete() {
+      const target = state.knowledge.confirmingDelete;
+      if (!target) return;
+      state.knowledge.confirmingDelete = null;
+      if (target.type === 'library') {
+        if (!env.application.state.knowledge.libraryById(target.id)) { actions.renderSidebarKnowledgeTree(); return; }
+        state.knowledge.collapsedLibraryIds.delete(target.id);
+        actions.saveCollapsedLibraryIds();
+        await actions.deleteLibrary(target.id);
+        actions.showToast('目录已删除');
+        return;
+      }
+      if (!actions.documentById(target.id)) { actions.renderSidebarKnowledgeTree(); return; }
+      // 有关联卡片时和原来弹框的默认勾选一致：卡片、快照与复习记录保留。
+      await actions.deleteDocument(target.id, { keepCards: true });
+    }
+
+    function createLibraryRecord(name, parentId) {
+      const timestamp = new Date().toISOString();
+      const library = { id: config.uid(), name, parentId: parentId || null, description: '', type: 'general', language: '', createdAt: timestamp, updatedAt: timestamp };
+      state.persistence.data.knowledgeBases.push(library);
+      env.MemoKeepDirectoryTree.ancestors(state.persistence.data.knowledgeBases, library.id).forEach(parent => state.knowledge.collapsedLibraryIds.delete(parent.id));
+      actions.saveCollapsedLibraryIds();
+      state.knowledge.knowledgeTreeCollapsed = false;
+      env.localStorage.setItem('memokeep-knowledge-tree-collapsed', 'false');
+      return library;
+    }
+
+    // 目录行上的「新建笔记」：不弹起名框，直接在这个目录里建一篇并打开，光标停在标题上。
+    async function createNoteInLibrary(libraryId, { tagId = null } = {}) {
+      if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+      const library = env.application.state.knowledge.libraryById(libraryId);
+      if (!library) { actions.showToast('所属目录已不存在', true); return; }
+      env.selectedNoteTagId = null;
+      state.knowledge.selectedLibraryId = library.id;
+      state.knowledge.collapsedLibraryIds.delete(library.id);
+      actions.saveCollapsedLibraryIds();
+      const created = await env.createNoteTab({ kind: 'knowledge', libraryId: library.id, tagId });
+      if (created) quickDraftId = created.id;
+      actions.renderSidebarKnowledgeTree();
+    }
+
+    // 从目录行新建、还一个字没写就切走的笔记，直接去掉，不留空笔记和空标签页。
+    let quickDraftId = null;
+    function dropAbandonedQuickDraft() {
+      if (!quickDraftId || state.editor.editingMarkdownDocumentId === quickDraftId) return;
+      const id = quickDraftId; quickDraftId = null;
+      const tab = (env.openNoteTabs || []).find(item => item.id === id);
+      const draft = tab?.draftDocument;
+      if (!draft || tab.dirty || state.persistence.data.documents.some(doc => doc.id === id)) return;
+      const visible = text => String(text || '').replace(/<(?!img|video|audio|iframe|table)[^>]*>/gi, '').replace(/&nbsp;|\u200b/g, '').trim();
+      if (visible(draft.content) || visible(draft.metadata?.noteContent)) return;
+      env.setTimeout(async () => { if (await env.closeNoteTab(id)) actions.renderSidebarKnowledgeTree(); }, 0);
+    }
+
+    // 标签栏的「+」：不弹起名框，直接在当前目录建一篇并打开（当前笔记所在目录 → 选中的目录 → 第一个目录）。
+    // 正在看某个标签时，新笔记带上这个标签；卡片笔记本里仍按原来的方式新建卡片笔记。
+    async function quickNewNote(destination = null, anchor = null) {
+      const cards = destination ? destination.kind === 'cards' : Boolean(state.editor.editingCardNotebookId || env.noteDraftTab?.()?.draftNotebook);
+      if (cards || config.isNoteWindow || env.window.innerWidth <= 680) return env.requestNewNoteFile(destination, anchor);
+      const knowledge = env.application.state.knowledge;
+      const library = knowledge.libraryById(destination?.libraryId) || knowledge.libraryById(state.editor.activeNoteEditorLibraryId)
+        || knowledge.libraryById(state.knowledge.selectedLibraryId) || state.persistence.data.knowledgeBases[0];
+      if (!library) {
+        if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+        actions.showToast('笔记要放在目录里，先给目录起个名字');
+        startInlineFolder(null);
+        return;
+      }
+      const tagId = destination ? destination.tagId : env.selectedNoteTagId;
+      await createNoteInLibrary(library.id, { tagId: tagId || null });
+    }
+
+    // 新笔记还没保存时，树里那一行的名字跟着标题输入框变。
+    function syncDraftTreeTitle(event) {
+      const input = event.target;
+      if (input?.id !== 'inlineMarkdownNoteTitle') return;
+      const row = [...config.$$('#knowledgeTree .tree-document.is-draft')].find(button => button.dataset.treeDocument === state.editor.editingMarkdownDocumentId);
+      const label = row?.querySelector('.tree-label-text');
+      if (label) label.textContent = input.value.trim() || '未命名笔记';
+    }
+
     function openLibraryDialog(parentId = null) {
       if (typeof parentId !== 'string') parentId = null; // Also used directly as a click handler.
+      if (canCreateInline()) { startInlineFolder(parentId); return; }
       const error = env.MemoKeepDirectoryTree.creationError(state.persistence.data.knowledgeBases, parentId);
       if (error) { actions.showToast(error, true); return; }
       config.$('#libraryForm').reset();
@@ -279,25 +516,9 @@
       const error = env.MemoKeepDirectoryTree.creationError(state.persistence.data.knowledgeBases, parentId);
       if (error) { actions.showToast(error, true); return; }
       const name = actions.availableLibraryName(requestedName, null, parentId);
-      const timestamp = new Date().toISOString();
-      const library = {
-        id: config.uid(),
-        name,
-        parentId,
-        description: '',
-        type: 'general',
-        language: '',
-        createdAt: timestamp,
-        updatedAt: timestamp
-      };
-
-      state.persistence.data.knowledgeBases.push(library);
+      const library = createLibraryRecord(name, parentId);
       env.selectedNoteTagId = null;
       state.knowledge.selectedLibraryId = library.id;
-      env.MemoKeepDirectoryTree.ancestors(state.persistence.data.knowledgeBases, library.id).forEach(parent => state.knowledge.collapsedLibraryIds.delete(parent.id));
-      actions.saveCollapsedLibraryIds();
-      state.knowledge.knowledgeTreeCollapsed = false;
-      env.localStorage.setItem('memokeep-knowledge-tree-collapsed', 'false');
       config.$('#libraryDialog').close();
       actions.renderAll();
       actions.showToast(name === requestedName ? '目录已创建' : `名称重复，已创建为“${name}”`);
@@ -467,27 +688,7 @@
         return;
       }
 
-      if (type === 'library') {
-        const library = env.application.state.knowledge.libraryById(id);
-        if (!library) return;
-        const confirmed = await actions.showConfirmDialog({
-          title: `删除知识库“${library.name}”？`,
-          message: '当前目录中的笔记和关联记忆卡片将移入回收站，可逐篇恢复。子目录将移到上一级，内容保留。',
-          confirmLabel: '删除知识库'
-        });
-        if (!confirmed) return;
-        state.knowledge.collapsedLibraryIds.delete(id);
-        actions.saveCollapsedLibraryIds();
-        await actions.deleteLibrary(id);
-        actions.showToast('知识库已删除');
-        return;
-      }
-
-      const document = actions.documentById(id);
-      if (!document) return;
-      const confirmed = actions.confirmLearningDeletion ? await actions.confirmLearningDeletion(document) : await actions.showConfirmDialog({ title: `删除笔记“${document.title}”？`, message: '笔记及关联记忆卡片将移入回收站，可随时恢复。', confirmLabel: '删除笔记' });
-      if (!confirmed) return;
-      await actions.deleteDocument(id, typeof confirmed === 'object' ? confirmed : {});
+      if (type === 'library' ? env.application.state.knowledge.libraryById(id) : actions.documentById(id)) requestTreeDelete(type, id);
     }
 
     function toggleSidebarLibrary(libraryId) {
@@ -497,7 +698,23 @@
     }
 
     async function handleKnowledgeTreeClick(event) {
-      if (event.target.closest('.tree-rename-input')) return;
+      if (event.target.closest('.tree-rename-input, .tree-create-row')) return;
+
+      const deleteButton = event.target.closest('[data-tree-delete]');
+      if (deleteButton) {
+        if (deleteButton.dataset.treeDelete === 'confirm') await confirmTreeDelete(); else cancelTreeDelete();
+        return;
+      }
+      if (state.knowledge.confirmingDelete) { cancelTreeDelete(); if (event.target.closest('.tree-more, [data-tree-quick]')) return; }
+
+      const quick = event.target.closest('[data-tree-quick]');
+      if (quick) {
+        if (quick.disabled) return;
+        if (quick.dataset.treeQuick === 'note') { await createNoteInLibrary(quick.dataset.treeTargetId); return; }
+        if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+        startInlineFolder(quick.dataset.treeTargetId);
+        return;
+      }
 
       const actionButton = event.target.closest('[data-tree-action]');
       if (actionButton) {
@@ -544,6 +761,8 @@
     }
 
     function handleKnowledgeTreeKeydown(event) {
+      if (handleInlineFolderKeydown(event)) return;
+      if (state.knowledge.confirmingDelete && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelTreeDelete(); return; }
       const input = event.target.closest('.tree-rename-input');
       if (!input) return;
       if (event.key === 'Enter') {
@@ -731,6 +950,15 @@
       env.bindLibrarySettings();
       // 侧栏「知识库」右侧悬停出现的「+」（design/prototype/sidebar-trailing-icons-20261111.md 方案 B）。
       config.$('#newLibraryBtn').onclick = async () => { if (await env.application.editor.session.leaveActiveNoteEditor()) actions.openLibraryDialog(); };
+      // 「知识库」右边的「新建笔记」：建在当前选中的目录里；还没有目录时先起一个目录名。
+      const rootNote = config.$('#newRootNoteBtn');
+      if (rootNote) rootNote.onclick = async () => {
+        const library = env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId) || state.persistence.data.knowledgeBases[0];
+        if (library) { await createNoteInLibrary(library.id); return; }
+        if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+        actions.showToast('笔记要放在目录里，先给目录起个名字');
+        startInlineFolder(null);
+      };
       config.$('#newNoteBtn').onclick = event => env.requestNewNoteFile({ kind: 'knowledge', libraryId: env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)?.id || state.persistence.data.knowledgeBases[0]?.id, tagId: env.selectedNoteTagId }, event.currentTarget);
       config.$('#libraryForm').onsubmit = actions.handleCreateLibrary;
       config.$('#newNoteNameForm').onsubmit = actions.handleNewNoteNameSubmit;
@@ -756,6 +984,15 @@
       env.window.addEventListener('resize', actions.closeTreeItemMenus);
       config.$('.shell > header > nav').addEventListener('scroll', actions.closeTreeItemMenus, { passive: true });
       config.$('#knowledgeTree').onkeydown = actions.handleKnowledgeTreeKeydown;
+      config.$('#knowledgeTree').addEventListener('input', handleInlineFolderInput);
+      env.window.document.addEventListener('input', syncDraftTreeTitle);
+      env.window.document.addEventListener('pointerdown', event => {
+        if (state.knowledge.confirmingDelete && !event.target.closest?.('.is-confirm-delete')) cancelTreeDelete();
+      }, true);
+      env.window.document.addEventListener('keydown', event => {
+        if (state.knowledge.confirmingDelete && event.key === 'Escape' && !event.defaultPrevented) cancelTreeDelete();
+      });
+      config.$('#knowledgeTree').addEventListener('focusout', handleInlineFolderBlur);
       config.$('#knowledgeTree').onfocusout = event => {
         const input = event.target.closest('.tree-rename-input');
         if (!input) return;
@@ -783,7 +1020,7 @@
       config.$('#libraryContent').onkeydown = actions.handleLibraryContentKeydown;
       config.$('#createFromSelectionBtn').onclick = actions.handleCreateCardFromSelection;
     }
-    return { locateCurrentNote, syncLocateCurrentNoteButton, loadCollapsedLibraryIds, saveCollapsedLibraryIds, collapseAllDirectories, cardLibraryLabel, renderSidebarKnowledgeTree, renderLibraries, startDocumentListRename, renderItemTable, openLibraryDialog, openDocument, addSelectedItems, handleCreateLibrary, renderTreeDocumentMenu, closeTreeItemMenus, openTreeItemMenu, startTreeRename, commitTreeRename, cancelTreeRename, handleTreeItemAction, toggleSidebarLibrary, handleKnowledgeTreeClick, handleKnowledgeTreeKeydown, moveKnowledgeDocument, openMoveKnowledgeDocument, copyKnowledgeLibrary, deleteDocument, deleteLibrary, handleLibraryContentClick, handleLibraryContentKeydown, bindKnowledgeEvents };
+    return { quickNewNote, dropAbandonedQuickDraft, startInlineFolder, cancelInlineFolder, createNoteInLibrary, locateCurrentNote, syncLocateCurrentNoteButton, loadCollapsedLibraryIds, saveCollapsedLibraryIds, collapseAllDirectories, cardLibraryLabel, renderSidebarKnowledgeTree, renderLibraries, startDocumentListRename, renderItemTable, openLibraryDialog, openDocument, addSelectedItems, handleCreateLibrary, renderTreeDocumentMenu, closeTreeItemMenus, openTreeItemMenu, startTreeRename, commitTreeRename, cancelTreeRename, handleTreeItemAction, toggleSidebarLibrary, handleKnowledgeTreeClick, handleKnowledgeTreeKeydown, moveKnowledgeDocument, openMoveKnowledgeDocument, copyKnowledgeLibrary, deleteDocument, deleteLibrary, handleLibraryContentClick, handleLibraryContentKeydown, bindKnowledgeEvents };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createKnowledge });
 })(globalThis);

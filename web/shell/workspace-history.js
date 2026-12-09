@@ -14,7 +14,7 @@
       const pageTabs = state.shell?.pageTabs || [], validKeys = new Set([...tabs.map(tab => `note:${tab.id}`), ...pageTabs.map(tab => `page:${tab.id}`)]);
       const tabOrder = (actions.getWorkspaceTabOrder?.() || [...validKeys]).filter(key => validKeys.has(key));
       try {
-        const serialized = JSON.stringify({ version: 1, tabs, pageTabs, tabOrder, activeId: tabs.some(tab => tab.id === state.editor.editingMarkdownDocumentId) ? state.editor.editingMarkdownDocumentId : null, view: current?.replace(/View$/, '') || 'home' });
+        const serialized = JSON.stringify({ version: 1, tabs, pageTabs, tabOrder, activeId: tabs.some(tab => tab.id === state.editor.editingMarkdownDocumentId) ? state.editor.editingMarkdownDocumentId : null, view: current?.replace(/View$/, '') || 'start' });
         if (savedWorkspace === serialized && env.localStorage.getItem(workspaceKey) === serialized) return;
         env.localStorage.setItem(workspaceKey, serialized);
         savedWorkspace = serialized;
@@ -42,8 +42,8 @@
         actions.restorePageTabs?.(saved.pageTabs);
         actions.restoreWorkspaceTabOrder?.(saved.tabOrder);
         env.application.views.tabs.renderNoteTabs();
-        if (saved.view === 'libraries' && tabs.some(tab => tab.id === saved.activeId)) await env.activateNoteTab(saved.activeId);
-        else if (actions.pageTabInfo?.(saved.view)?.available && state.shell.pageTabs.some(tab => tab.id === actions.pageTabInfo(saved.view).id)) actions.showView(saved.view);
+        // 上次打开的笔记和页面标签都保留，但每次打开应用都先停在首页。
+        actions.showView('start');
       } finally { restoring = false; restorationPending = false; }
     }
     function versionMarkup(snapshot) {

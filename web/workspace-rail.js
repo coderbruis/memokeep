@@ -1,0 +1,324 @@
+// 侧栏左边的图标栏：笔记 / 记忆两个分区，下面是插件区（内置的提醒 + 已启用的插件）。
+// 原型 design/prototype/sidebar-nav-c-20261208.html（方案 C）。
+// 图标栏只负责切换右边面板显示哪一组；打开页面仍交给面板里原来的按钮，事件和状态不另写一套。
+(function workspaceRail() {
+  const PANE_KEY = 'memokeep-sidebar-pane';
+  // 插件多了以后图标栏只放固定的几个，其余收进「全部」面板（design/prototype/plugin-overflow-20261208.html 方案 A）。
+  const PINNED_KEY = 'memokeep-rail-pinned';
+  const DEFAULT_PINNED = 4;
+  const PANES = { notes: '笔记', memory: '记忆', plugins: '插件' };
+  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', growth: 'memory', memos: 'plugins' };
+
+  function init() {
+    if (document.documentElement.classList.contains('note-window')) return;
+    const shell = document.querySelector('.shell'), header = shell?.querySelector(':scope > header'), rail = header?.querySelector('#workspaceRail');
+    if (!rail) return;
+    const title = document.querySelector('#workspacePaneTitle'), actions = document.querySelector('#workspacePaneActions');
+    const pluginList = rail.querySelector('#workspaceRailPlugins'), more = rail.querySelector('#workspaceRailMore');
+    const collapseButton = document.querySelector('#sidebarCollapseBtn');
+    const collapsed = () => shell.classList.contains('sidebar-collapsed');
+    // 用户自己收起了侧栏（不算插件分组临时只留图标栏的情况）。
+    const userCollapsed = () => typeof applicationShell !== 'undefined' ? Boolean(applicationShell.state.shell.sidebarCollapsed) : collapsed() && !shell.classList.contains('rail-only');
+    function applyRailOnly(on) {
+      if (shell.classList.contains('rail-only') === on) return;
+      shell.classList.toggle('rail-only', on);
+      if (typeof applicationShell !== 'undefined') applicationShell.actions.applySidebarCollapsedState();
+      else shell.classList.toggle('sidebar-collapsed', on);
+    }
+
+    // 面板第一行：定位当前笔记、展开全部目录（design/prototype/sidebar-head-20261208.html 方案 A）。
+    // 按钮就是原来「笔记」标题右边那一组，挪到这一行，事件和状态不变；新建按钮隐藏，新建走首页和知识库里的入口。
+    const noteActions = header.querySelector('#sidebarNotesHeading .sidebar-action-bar');
+    if (noteActions && actions) { noteActions.dataset.paneActions = 'notes'; actions.prepend(noteActions); }
+
+    let pane = 'notes';
+    try { if (PANES[localStorage.getItem(PANE_KEY)]) pane = localStorage.getItem(PANE_KEY); } catch {}
+
+    const pluginButtons = () => [...header.querySelectorAll('#sidebarPluginItems .nav[data-view]')];
+    const isPluginView = view => pluginButtons().some(button => button.dataset.view === view);
+    const pluginsOff = () => (document.documentElement.dataset.pluginsOff || '').split(/\s+/).filter(Boolean);
+
+    function setPane(next, { save = true } = {}) {
+      if (!PANES[next]) return;
+      pane = next;
+      header.dataset.pane = next;
+      applyRailOnly(next === 'plugins');
+      if (title) title.textContent = PANES[next];
+      actions?.querySelectorAll('[data-pane-actions]').forEach(node => { node.hidden = node.dataset.paneActions !== next; });
+      const manage = actions?.querySelector('#workspacePaneManage');
+      if (manage) manage.hidden = next !== 'plugins' || header.querySelector('#sidebarPluginGroup')?.hidden !== false;
+      syncActive();
+      if (save) { try { localStorage.setItem(PANE_KEY, next); } catch {} }
+    }
+
+    function currentViews() { return (shell.dataset.view || '').split(/\s+/).filter(Boolean); }
+
+    function syncActive() {
+      const views = currentViews();
+      rail.querySelectorAll('[data-rail-pane]').forEach(button => {
+        const on = button.dataset.railPane === pane;
+        button.classList.toggle('is-active', on && !collapsed());
+        button.classList.toggle('is-current', on);
+        button.setAttribute('aria-pressed', String(on && !collapsed()));
+      });
+      rail.querySelectorAll('[data-rail-view]:not([data-rail-pomodoro])').forEach(button => {
+        const on = views.includes(button.dataset.railView);
+        button.classList.toggle('is-active', on);
+        if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+      });
+    }
+
+    // 已启用的插件各占一个图标，图标和名字取自面板里插件自己的按钮；停用的插件不显示。
+    function syncPlugins() {
+      const off = pluginsOff();
+      const sources = pluginButtons();
+      const wanted = new Set(sources.map(button => button.dataset.view));
+      pluginList.querySelectorAll('[data-rail-plugin]').forEach(node => { if (!wanted.has(node.dataset.railView)) node.remove(); });
+      for (const source of sources) {
+        let item = pluginList.querySelector(`[data-rail-plugin][data-rail-view="${source.dataset.view}"]`);
+        if (!item) {
+          item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'workspace-rail-item';
+          item.dataset.railPlugin = source.dataset.plugin || '';
+          item.dataset.railView = source.dataset.view;
+          const icon = source.querySelector('svg')?.cloneNode(true);
+          if (icon) { icon.removeAttribute('class'); item.append(icon); }
+          const label = document.createElement('span');
+          label.textContent = source.querySelector('.nav-label')?.textContent.trim() || source.dataset.view;
+          item.append(label);
+          item.title = `${label.textContent} · 插件`;
+          pluginList.append(item);
+        }
+        item.hidden = off.includes(source.dataset.plugin);
+      }
+      if (more) more.hidden = !sources.length;
+      setPane(pane, { save: false });
+      layoutPinned();
+    }
+
+    // ---- 固定到图标栏的插件 ----
+    const launcher = document.querySelector('#workspaceRailLauncher');
+    const launcherGrid = launcher?.querySelector('#workspaceRailLauncherGrid');
+    const launcherSearch = launcher?.querySelector('#workspaceRailLauncherSearch');
+    const launcherCount = launcher?.querySelector('#workspaceRailLauncherCount');
+    const dot = more?.querySelector('.workspace-rail-dot');
+    const railItems = () => [...pluginList.querySelectorAll('[data-rail-view]')];
+    const enabledItems = () => railItems().filter(item => !item.dataset.railPlugin || !pluginsOff().includes(item.dataset.railPlugin));
+
+    function pinnedViews() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(PINNED_KEY) || 'null');
+        // 番茄钟后来才挪进插件区：已经自己调过固定项的，补一次放在「提醒」后面。
+        if (Array.isArray(saved) && !saved.includes('pomodoro') && !localStorage.getItem(`${PINNED_KEY}-pomodoro`)) {
+          localStorage.setItem(`${PINNED_KEY}-pomodoro`, '1');
+          const at = saved.indexOf('memos');
+          saved.splice(at < 0 ? 0 : at + 1, 0, 'pomodoro');
+          savePinned(saved);
+        }
+        if (Array.isArray(saved)) return saved;
+      } catch {}
+      return enabledItems().slice(0, DEFAULT_PINNED).map(item => item.dataset.railView);
+    }
+    function savePinned(views) { try { localStorage.setItem(PINNED_KEY, JSON.stringify(views)); } catch {} }
+    function togglePinned(view) {
+      const current = pinnedViews().filter(id => enabledItems().some(item => item.dataset.railView === id));
+      savePinned(current.includes(view) ? current.filter(id => id !== view) : [...current, view]);
+      layoutPinned();
+      renderLauncher();
+    }
+
+    const badgeText = item => {
+      const badge = item.querySelector('.workspace-rail-badge');
+      return badge && !badge.hidden ? badge.textContent.trim() : '';
+    };
+
+    // 只显示固定的；窗口太矮放不下时，从后往前收进「全部」。正在看的插件即使没固定也临时显示，方便知道自己在哪。
+    function layoutPinned() {
+      if (!more) return;
+      const pinned = new Set(pinnedViews()), views = currentViews();
+      const enabled = enabledItems();
+      for (const item of railItems()) {
+        const show = enabled.includes(item) && (pinned.has(item.dataset.railView) || views.includes(item.dataset.railView));
+        item.hidden = !show;
+        item.classList.toggle('is-temporary', show && !pinned.has(item.dataset.railView));
+      }
+      const visible = () => railItems().filter(item => !item.hidden);
+      let shown = visible();
+      while (shown.length && pluginList.scrollHeight > pluginList.clientHeight + 1) {
+        const last = [...shown].reverse().find(item => !views.includes(item.dataset.railView)) || shown[shown.length - 1];
+        last.hidden = true;
+        shown = visible();
+      }
+      const hidden = enabled.filter(item => item.hidden);
+      more.hidden = !pluginButtons().length && !hidden.length;
+      if (dot) dot.hidden = !hidden.some(badgeText);
+      more.title = hidden.length ? `全部插件（另有 ${hidden.length} 个没显示）` : '全部插件';
+    }
+
+    function renderLauncher() {
+      if (!launcherGrid) return;
+      const query = (launcherSearch?.value || '').trim().toLowerCase();
+      const pinned = new Set(pinnedViews());
+      const items = enabledItems().filter(item => !query || `${item.dataset.railName || ''} ${item.textContent}`.toLowerCase().includes(query));
+      launcherGrid.replaceChildren(...items.map(item => {
+        const view = item.dataset.railView, name = item.dataset.railName || item.querySelector('span')?.textContent.trim() || view;
+        const tile = document.createElement('div');
+        tile.className = 'workspace-rail-tile';
+        tile.dataset.launchView = view;
+        tile.classList.toggle('is-pinned', pinned.has(view));
+        const open = document.createElement('button');
+        open.type = 'button'; open.className = 'workspace-rail-tile-open'; open.dataset.launchOpen = view;
+        const icon = document.createElement('span'); icon.className = 'workspace-rail-tile-icon';
+        const svg = item.querySelector('svg')?.cloneNode(true); if (svg) icon.append(svg);
+        const label = document.createElement('span'); label.className = 'workspace-rail-tile-name'; label.textContent = name;
+        open.append(icon, label);
+        const count = badgeText(item);
+        if (count) { const badge = document.createElement('em'); badge.className = 'workspace-rail-badge'; badge.textContent = count; open.append(badge); }
+        const pin = document.createElement('button');
+        pin.type = 'button'; pin.className = 'workspace-rail-tile-pin'; pin.dataset.launchPin = view;
+        pin.title = pinned.has(view) ? `从图标栏取消固定「${name}」` : `把「${name}」固定到图标栏`;
+        pin.setAttribute('aria-label', pin.title); pin.setAttribute('aria-pressed', String(pinned.has(view)));
+        // 方案 B（design/prototype/plugin-pin-20261209.html）：图标右下角的小圆点，已固定是实心勾，没固定的移上去露出 ＋。
+        pin.innerHTML = pinned.has(view) ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>';
+        tile.append(open, pin);
+        return tile;
+      }));
+      if (!items.length) { const empty = document.createElement('p'); empty.className = 'workspace-rail-launcher-empty'; empty.textContent = '没有找到插件'; launcherGrid.append(empty); }
+      if (launcherCount) launcherCount.textContent = `已固定 ${enabledItems().filter(item => pinned.has(item.dataset.railView)).length} 个`;
+    }
+
+    function placeLauncher() {
+      const box = more.getBoundingClientRect(), rect = rail.getBoundingClientRect();
+      launcher.style.left = `${Math.round(rect.right + 6)}px`;
+      const height = launcher.offsetHeight;
+      launcher.style.top = `${Math.round(Math.max(8, Math.min(box.bottom - height, innerHeight - height - 8)))}px`;
+    }
+
+    if (launcher && more) {
+      more.addEventListener('click', event => {
+        event.stopPropagation();
+        if (launcher.matches(':popover-open')) { launcher.hidePopover(); return; }
+        if (launcherSearch) launcherSearch.value = '';
+        renderLauncher();
+        launcher.showPopover();
+        placeLauncher();
+        launcherSearch?.focus({ preventScroll: true });
+      });
+      launcher.addEventListener('toggle', event => { more.setAttribute('aria-expanded', String(event.newState === 'open')); more.classList.toggle('is-active', event.newState === 'open'); });
+      launcherSearch?.addEventListener('input', () => { renderLauncher(); placeLauncher(); });
+      launcherSearch?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        const first = launcherGrid.querySelector('[data-launch-open]');
+        if (first) { event.preventDefault(); first.click(); }
+      });
+      launcher.addEventListener('click', event => {
+        const pin = event.target.closest('[data-launch-pin]');
+        if (pin) { togglePinned(pin.dataset.launchPin); return; }
+        const open = event.target.closest('[data-launch-open]');
+        if (open && open.dataset.launchOpen === 'pomodoro') { launcher.hidePopover(); togglePomodoro(more); return; }
+        if (open) {
+          launcher.hidePopover();
+          header.querySelector(`nav .nav[data-view="${open.dataset.launchOpen}"]`)?.click();
+          return;
+        }
+        if (event.target.closest('[data-plugin-manager]')) launcher.hidePopover();
+      });
+      new ResizeObserver(() => layoutPinned()).observe(rail);
+    }
+
+    function mirrorBadges() {
+      rail.querySelectorAll('[data-rail-badge-of]').forEach(badge => {
+        const source = document.getElementById(badge.dataset.railBadgeOf);
+        const text = source?.textContent.trim() || '';
+        badge.textContent = text;
+        badge.hidden = !source || source.classList.contains('hidden') || source.hidden || !text || text === '0';
+      });
+      layoutPinned?.();
+    }
+
+    function toggleCollapsed() { collapseButton?.click(); }
+
+    // 番茄钟放在插件区，和「提醒」一样是内置的：点开还是原来那个番茄钟面板，计时中图标下面显示剩余时间。
+    const pomodoroItem = pluginList.querySelector('[data-rail-pomodoro]');
+    const pomodoroPanel = document.querySelector('#pomodoroPanel'), pomodoroPill = document.querySelector('#pomodoroPill');
+    function togglePomodoro() {
+      if (!pomodoroPanel) return;
+      if (pomodoroPanel.matches(':popover-open')) pomodoroPanel.hidePopover(); else pomodoroPanel.showPopover();
+    }
+    function mirrorPomodoro() {
+      if (!pomodoroItem || !pomodoroPill) return;
+      const running = pomodoroPill.classList.contains('active');
+      const label = pomodoroItem.querySelector('span');
+      const clock = pomodoroPill.querySelector('b')?.textContent.trim();
+      const text = running && clock ? clock : '番茄钟';
+      if (label.textContent !== text) label.textContent = text;
+      pomodoroItem.classList.toggle('is-running', running);
+      pomodoroItem.classList.toggle('is-break', pomodoroPill.classList.contains('break'));
+      pomodoroItem.title = pomodoroPill.title || '番茄钟';
+    }
+    if (pomodoroPill) new MutationObserver(mirrorPomodoro).observe(pomodoroPill, { attributes: true, attributeFilter: ['class', 'title'], childList: true, subtree: true, characterData: true });
+    pomodoroPanel?.addEventListener('toggle', event => {
+      const open = event.newState === 'open';
+      pomodoroItem?.setAttribute('aria-expanded', String(open));
+      pomodoroItem?.classList.toggle('is-active', open);
+    });
+
+    rail.addEventListener('click', event => {
+      const paneButton = event.target.closest('[data-rail-pane]');
+      if (paneButton) {
+        const next = paneButton.dataset.railPane;
+        if (userCollapsed()) { setPane(next); toggleCollapsed(); return; }
+        if (shell.classList.contains('rail-only')) { setPane(next); return; }
+        // 已经在这一组时再点一次，就收起面板，和标题行右边的收起按钮一样。
+        if (next === pane) { toggleCollapsed(); return; }
+        setPane(next);
+        return;
+      }
+      const viewButton = event.target.closest('[data-rail-view]');
+      if (!viewButton) return;
+      if (viewButton.dataset.railView === 'pomodoro') { togglePomodoro(viewButton); return; }
+      const source = header.querySelector(`nav .nav[data-view="${viewButton.dataset.railView}"]`);
+      source?.click();
+    });
+
+    // 打开某个页面时，面板自动切到它所在的那一组；设置、回收站这类公共页面保持原来的分组。
+    // 只在打开的页面真的变了时才切分组；侧栏收起、展开这类 class 变化只刷新高亮。
+    let lastViews = shell.dataset.view || '';
+    new MutationObserver(() => {
+      const views = currentViews(), changed = (shell.dataset.view || '') !== lastViews;
+      lastViews = shell.dataset.view || '';
+      const next = changed ? views.map(view => VIEW_PANES[view] || (isPluginView(view) ? 'plugins' : '')).find(Boolean) : null;
+      if (next && next !== pane) setPane(next);
+      else syncActive();
+      layoutPinned();
+    }).observe(shell, { attributes: true, attributeFilter: ['data-view', 'class'] });
+
+    const items = header.querySelector('#sidebarPluginItems');
+    if (items) new MutationObserver(syncPlugins).observe(items, { childList: true });
+    new MutationObserver(syncPlugins).observe(document.documentElement, { attributes: true, attributeFilter: ['data-plugins-off'] });
+    const group = header.querySelector('#sidebarPluginGroup');
+    if (group) new MutationObserver(() => setPane(pane, { save: false })).observe(group, { attributes: true, attributeFilter: ['hidden'] });
+    const badgeObserver = new MutationObserver(mirrorBadges);
+    rail.querySelectorAll('[data-rail-badge-of]').forEach(badge => {
+      const source = document.getElementById(badge.dataset.railBadgeOf);
+      if (source) badgeObserver.observe(source, { attributes: true, attributeFilter: ['class', 'hidden'], childList: true, characterData: true, subtree: true });
+    });
+
+    // ⌘\（Windows 上 Ctrl+\）收起 / 展开侧栏。
+    document.addEventListener('keydown', event => {
+      if (event.code !== 'Backslash' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.defaultPrevented) return;
+      event.preventDefault();
+      toggleCollapsed();
+    });
+
+    syncPlugins();
+    mirrorBadges();
+    mirrorPomodoro();
+    // 其他模块要让某一组露出来时用（比如侧栏里新建目录前切回「笔记」）。
+    window.MemoKeepWorkspaceRail = { showPane: next => setPane(next) };
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
+})();

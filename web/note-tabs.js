@@ -47,7 +47,9 @@ async function closeNoteTab(id, batch = false) {
     }
   }
   if (applicationShell.state.editor.editingMarkdownDocumentId !== id) {
-    openNoteTabs.splice(index, 1); application.views.tabs.renderNoteTabs(); return true;
+    openNoteTabs.splice(index, 1); application.views.tabs.renderNoteTabs();
+    // 没保存过的新笔记只活在标签里；标签关掉后侧栏那一行也要去掉，否则留下一个点不开、删不掉的「未命名笔记」。
+    applicationShell.actions.renderSidebarKnowledgeTree(); return true;
   }
   noteTabActionPending = true;
   const immersive = applicationShell.config.$('#librariesView').classList.contains('card-editor-immersive');
@@ -63,6 +65,7 @@ async function closeNoteTab(id, batch = false) {
     applicationShell.config.$('#librariesView').classList.toggle('card-editor-immersive', immersive);
     await activateNoteTab(next.id);
     applicationShell.config.$('#noteTabsBar [aria-selected="true"]')?.focus({ preventScroll: true });
+    applicationShell.actions.renderSidebarKnowledgeTree();
   }
   else { applicationShell.actions.renderLibraries(); applicationShell.actions.renderSidebarKnowledgeTree(); applicationShell.actions.updateNoteWindowTitle(); }
   return true;
