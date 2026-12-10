@@ -5,6 +5,9 @@ const expandedNoteTagIds = new Set();
 let noteTagDialogTarget = null;
 let noteTagCreated = null;
 let noteTagOperationPending = false;
+let creatingNoteTag = null;
+let renamingNoteTagId = null;
+const INLINE_NOTE_TAG_NAME = '未命名标签';
 const noteTagTreeRenderings = new WeakMap();
 const NOTE_TAG_PAGE_SIZE = 10;
 let noteTagHomePage = 1;
@@ -116,7 +119,7 @@ function renderSidebarNoteTags() {
   applicationShell.config.$('#noteTagsNav').setAttribute('aria-expanded', String(noteTagTreeExpanded));
   if (!noteTagTreeExpanded) { noteTagTreeRenderings.delete(tree); tree.replaceChildren(); syncNoteTagSelection(); return; }
   const tags = applicationShell.state.persistence.data.noteTags, documents = applicationShell.state.persistence.data.documents, seen = new Set();
-  if (!tags.length) { renderSidebarNoteTagGroups(tree, []); syncNoteTagSelection(); return; }
+  if (!tags.length && !creatingNoteTag) { renderSidebarNoteTagGroups(tree, []); syncNoteTagSelection(); return; }
   const lookup = noteTagsById(), children = new Map(), documentsByTag = new Map();
   tags.forEach(tag => { const parent = tag.parentId && lookup.has(tag.parentId) ? tag.parentId : null; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(tag); });
   for (const doc of documents) {
@@ -131,34 +134,81 @@ function renderSidebarNoteTags() {
     if (seen.has(tag.id)) return ''; seen.add(tag.id);
     const id = noteDirectoryAttribute(tag.id), name = noteDirectoryAttribute(tag.name), descendants = children.get(tag.id) || [];
     const docs = documentsByTag.get(tag.id) || [];
-    const canExpand = docs.length > 0 || descendants.length > 0, expanded = canExpand && expandedNoteTagIds.has(tag.id);
+    const creatingHere = creatingNoteTag?.parentId === tag.id;
+    const renamingHere = renamingNoteTagId === tag.id;
+    const canExpand = docs.length > 0 || descendants.length > 0 || creatingHere, expanded = canExpand && (expandedNoteTagIds.has(tag.id) || creatingHere);
     const toggle = canExpand ? `<button type="button" class="tree-library-toggle note-tag-expand${expanded ? '' : ' collapsed'}" data-expand-note-tag="${id}" aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'}${name}中的笔记和子标签">⌄</button>` : '<span class="note-tag-expand-placeholder" aria-hidden="true"></span>';
     const expansionAttributes = canExpand ? ` aria-controls="note-tag-documents-${id}" aria-expanded="${expanded}"` : '';
-    return `<div class="tree-library-group note-tag-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row">${toggle}<button type="button" data-note-tag-directory="${id}" class="tree-library note-tag-directory" title="${noteDirectoryAttribute(noteTagPath(tag.id))}"${expansionAttributes}>${'<svg class="tree-kind-icon ri-icon" aria-hidden="true"><use href="#ri-tag"></use></svg>'}<span class="tree-label-text">${applicationShell.actions.escapeHtml(tag.name)}</span></button><button type="button" class="tree-more" data-tree-menu-button="note-tag" data-tree-menu-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${name}的更多操作">•••</button><div class="tree-item-menu" popover="auto" role="menu" aria-label="标签操作">${renderNoteTagDirectoryMenu(tag.id)}</div></div><div id="note-tag-documents-${id}" class="note-tag-documents"${expanded ? '' : ' hidden'}>${expanded ? descendants.map(child => render(child, depth + 1)).join('') : ''}${(expanded ? docs : []).map(doc => `<div class="tree-document-row"><button type="button" class="tree-document" data-note-tag-document="${noteDirectoryAttribute(doc.id)}" data-source-note-tag="${id}" title="${noteDirectoryAttribute(doc.title)}">${noteFileIcon(doc, 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(doc.title)}</span></button></div>`).join('')}</div></div>`;
+    const labelHtml = renamingHere
+      ? `<span class="tree-rename-field"><svg class="tree-kind-icon ri-icon" aria-hidden="true"><use href="#ri-tag"></use></svg><input class="tree-rename-input" data-note-tag-rename-id="${id}" maxlength="40" spellcheck="false" autocomplete="off" value="${name}" aria-label="重命名标签"></span>`
+      : `<button type="button" data-note-tag-directory="${id}" class="tree-library note-tag-directory"${depth ? ` title="${noteDirectoryAttribute(noteTagPath(tag.id))}"` : ''}${expansionAttributes}>${'<svg class="tree-kind-icon ri-icon" aria-hidden="true"><use href="#ri-tag"></use></svg>'}<span class="tree-label-text">${applicationShell.actions.escapeHtml(tag.name)}</span></button>`;
+    return `<div class="tree-library-group note-tag-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row">${toggle}${labelHtml}<button type="button" class="tree-more" data-tree-menu-button="note-tag" data-tree-menu-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${name}的更多操作">•••</button><div class="tree-item-menu" popover="auto" role="menu" aria-label="标签操作">${renderNoteTagDirectoryMenu(tag.id)}</div></div><div id="note-tag-documents-${id}" class="note-tag-documents"${expanded ? '' : ' hidden'}>${creatingHere ? inlineNoteTagRow(depth + 1) : ''}${expanded ? descendants.map(child => render(child, depth + 1)).join('') : ''}${(expanded ? docs : []).map(doc => `<div class="tree-document-row"><button type="button" class="tree-document" data-note-tag-document="${noteDirectoryAttribute(doc.id)}" data-source-note-tag="${id}" title="${noteDirectoryAttribute(doc.title)}">${noteFileIcon(doc, 'tree-kind-icon')}<span class="tree-label-text">${applicationShell.actions.escapeHtml(doc.title)}</span></button></div>`).join('')}</div></div>`;
   };
-  const groups = (children.get(null) || []).map(tag => ({ id: tag.id, markup: render(tag) })).filter(group => group.markup);
+  if (renamingNoteTagId && !noteTagById(renamingNoteTagId)) renamingNoteTagId = null;
+  const groups = [
+    ...(creatingNoteTag && !creatingNoteTag.parentId ? [{ id: '__creating_note_tag__', markup: inlineNoteTagRow(0) }] : []),
+    ...(children.get(null) || []).map(tag => ({ id: tag.id, markup: render(tag) })).filter(group => group.markup)
+  ];
   renderSidebarNoteTagGroups(tree, groups);
   syncNoteTagSelection();
+  if (renamingNoteTagId) {
+    queueMicrotask(() => {
+      const input = tree.querySelector('.tree-rename-input');
+      input?.scrollIntoView?.({ block: 'nearest' });
+      input?.focus({ preventScroll: true });
+      input?.select();
+    });
+  }
+  if (creatingNoteTag) {
+    const input = tree.querySelector('.tree-create-input');
+    if (input && document.activeElement !== input) {
+      input.value = creatingNoteTag.draft;
+      input.focus({ preventScroll: true });
+      if (creatingNoteTag.selectAll) { input.select(); creatingNoteTag.selectAll = false; }
+      input.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
 }
 
 function syncNoteTagSelection(section = applicationShell.config.$('.shell > .view:not(.hidden)')?.id.replace(/View$/, '')) {
+  const editingDocId = applicationShell.state.editor.editingMarkdownDocumentId;
   const selected = section === 'libraries' && Boolean(selectedNoteTagId) && !applicationShell.state.editor.editingCardNotebookId;
   applicationShell.config.$('#noteTagsNav')?.classList.toggle('active', selected);
-  applicationShell.config.$$('#noteTagTree [data-note-tag-directory]').forEach(button => {
-    const active = selected && button.dataset.noteTagDirectory === selectedNoteTagId;
-    button.classList.toggle('active', active);
-    if (active && !applicationShell.state.editor.editingMarkdownDocumentId) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  });
+  let hasTagChild = false;
+  let hasActiveTagDoc = false;
+  applicationShell.config.$$('#noteTagTree .tree-library-group').forEach(group => group.classList.remove('has-active-doc'));
   applicationShell.config.$$('#noteTagTree [data-note-tag-document]').forEach(button => {
-    const active = section === 'libraries' && button.dataset.noteTagDocument === applicationShell.state.editor.editingMarkdownDocumentId;
+    const active = section === 'libraries' && !applicationShell.state.editor.editingCardNotebookId && Boolean(editingDocId) && button.dataset.noteTagDocument === editingDocId;
     button.classList.toggle('active', active);
-    if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+    button.closest('.tree-document-row')?.classList.toggle('is-row-active', active);
+    if (active) {
+      hasTagChild = true;
+      hasActiveTagDoc = true;
+      for (let group = button.closest('.tree-library-group'); group; group = group.parentElement?.closest('.tree-library-group')) {
+        group.classList.add('has-active-doc');
+      }
+      button.setAttribute('aria-current', 'page');
+    } else {
+      button.removeAttribute('aria-current');
+    }
   });
+  applicationShell.config.$$('#noteTagTree [data-note-tag-directory]').forEach(button => {
+    // 正在编辑该标签下的具体笔记时，只高亮笔记本身，父级标签通过 .has-active-doc 柔和标示路径，避免上下两条同时出现紫色胶囊。
+    const active = selected && !hasActiveTagDoc && button.dataset.noteTagDirectory === selectedNoteTagId;
+    button.classList.toggle('active', active);
+    button.closest('.tree-library-row')?.classList.toggle('is-row-active', active);
+    if (active) {
+      hasTagChild = true;
+      button.setAttribute('aria-current', 'page');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+  });
+  applicationShell.config.$('.note-tag-nav-group')?.classList.toggle('has-active-child', hasTagChild);
   if (selected) applicationShell.config.$$('.nav[data-view="libraries"]').forEach(button => { button.classList.remove('active'); button.removeAttribute('aria-current'); });
 }
 
-async function openNoteTagDirectory(id = 'all', { toggleExpanded = false } = {}) {
+async function openNoteTagDirectory(id = 'all', { toggleExpanded = false, expandTree = true } = {}) {
   if (!await application.editor.session.leaveActiveNoteEditor()) return false;
   selectedNoteTagId = ['all', 'untagged'].includes(id) || noteTagById(id) ? id : 'all';
   const descendants = toggleExpanded && noteTagById(selectedNoteTagId) ? noteTagDescendantIds(selectedNoteTagId) : null;
@@ -167,7 +217,7 @@ async function openNoteTagDirectory(id = 'all', { toggleExpanded = false } = {})
     else expandedNoteTagIds.add(selectedNoteTagId);
   }
   noteTagAncestorIds(selectedNoteTagId).slice(0, -1).forEach(id => expandedNoteTagIds.add(id));
-  noteTagTreeExpanded = true;
+  if (expandTree) noteTagTreeExpanded = true;
   applicationShell.actions.showView('libraries');
   renderSidebarNoteTags();
   return true;
@@ -188,7 +238,7 @@ function renderNoteTagDirectory(newNoteButton) {
 }
 
 function renderNoteTagDirectoryMenu(id) {
-  return `<button type="button" role="menuitem" data-new-note-tag>${noteTagIcon('plus')}新建标签</button>${id ? `<button type="button" role="menuitem" data-rename-note-tag="${noteDirectoryAttribute(id)}">${noteTagIcon('pencil')}重命名标签</button><button type="button" class="danger" role="menuitem" data-delete-note-tag="${noteDirectoryAttribute(id)}">${noteTagIcon('trash')}删除标签</button>` : ''}`;
+  return `<button type="button" role="menuitem" data-new-note-tag="${id ? noteDirectoryAttribute(id) : ''}">${noteTagIcon('plus')}${id ? '新建子标签' : '新建标签'}</button>${id ? `<button type="button" role="menuitem" data-rename-note-tag="${noteDirectoryAttribute(id)}">${noteTagIcon('pencil')}重命名标签</button><button type="button" class="danger" role="menuitem" data-delete-note-tag="${noteDirectoryAttribute(id)}">${noteTagIcon('trash')}删除标签</button>` : ''}`;
 }
 
 function handleNoteTagDirectoryClick(event) {
@@ -215,13 +265,141 @@ function handleNoteTagDirectoryClick(event) {
   const button = event.target.closest('[data-new-note-tag], [data-rename-note-tag], [data-delete-note-tag]');
   if (!button) return false;
   button.closest('[popover]')?.hidePopover();
-  if (button.hasAttribute('data-delete-note-tag')) void deleteNoteTag(button.dataset.deleteNoteTag);
-  else openNoteTagDialog(button.dataset.renameNoteTag || null);
+  if (button.hasAttribute('data-delete-note-tag')) requestNoteTagDelete(button.dataset.deleteNoteTag);
+  else if (button.hasAttribute('data-new-note-tag')) openNoteTagDialog(null, null, '', button.dataset.newNoteTag || null);
+  else startInlineNoteTagRename(button.dataset.renameNoteTag || null);
   return true;
 }
 
-function openNoteTagDialog(id = null, onCreated = null, initialName = '') {
+// 侧栏里直接起名新建标签（与新建目录一致）：
+// 树里冒出一行输入框，名字先填好「未命名标签」并全选；回车或点别处建好，Esc 或名字为空取消；重名时描红并浮出提示。
+function inlineNoteTagRow(depth = 0) {
+  const error = creatingNoteTag?.error || '';
+  return `<div class="tree-library-group note-tag-group tree-create-group" data-note-tag-depth="${depth}"><div class="tree-library-row note-tag-tree-row tree-create-row"><span class="tree-create-spacer" aria-hidden="true"></span><span class="tree-create-field${error ? ' is-invalid' : ''}"><input class="tree-create-input" maxlength="40" spellcheck="false" autocomplete="off" aria-label="新标签名称"${error ? ' aria-invalid="true" aria-describedby="noteTagCreateError"' : ''}>${error ? `<span class="tree-create-error" id="noteTagCreateError" role="alert">${applicationShell.actions.escapeHtml(error)}</span>` : ''}</span></div></div>`;
+}
+
+function canCreateNoteTagInline() {
+  return !applicationShell.config.isNoteWindow && window.innerWidth > 680 && Boolean(applicationShell.config.$('#noteTagTree'));
+}
+
+function startInlineNoteTag(parentId = null) {
   if (noteTagOperationPending || !applicationShell.state.persistence.applicationDataReady) return;
+  if (typeof parentId !== 'string' || !noteTagById(parentId)) parentId = null;
+  const taken = new Set(applicationShell.state.persistence.data.noteTags.map(tag => tag.name.trim().toLocaleLowerCase()));
+  let draft = INLINE_NOTE_TAG_NAME, suffix = 2;
+  while (taken.has(draft.toLocaleLowerCase())) draft = `${INLINE_NOTE_TAG_NAME} ${suffix++}`;
+  creatingNoteTag = { parentId, draft, error: '', selectAll: true };
+  if (applicationShell.state.shell.sidebarCollapsed) {
+    applicationShell.state.shell.sidebarCollapsed = false;
+    localStorage.setItem(applicationShell.config.SIDEBAR_COLLAPSED_KEY, 'false');
+    applicationShell.actions.applySidebarCollapsedState();
+  }
+  window.MemoKeepWorkspaceRail?.showPane('notes');
+  noteTagTreeExpanded = true;
+  if (parentId) [...noteTagAncestorIds(parentId), parentId].forEach(id => expandedNoteTagIds.add(id));
+  renderSidebarNoteTags();
+}
+
+function cancelInlineNoteTag() {
+  if (!creatingNoteTag) return;
+  creatingNoteTag = null;
+  renderSidebarNoteTags();
+}
+
+async function commitInlineNoteTag(input) {
+  const creating = creatingNoteTag;
+  if (!creating || creating.saving || noteTagOperationPending || applicationShell.state.persistence.dataSavePending) return;
+  const name = input.value.trim().slice(0, 40);
+  if (!name) { cancelInlineNoteTag(); return; }
+  if (applicationShell.state.persistence.data.noteTags.some(tag => tag.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    creating.draft = input.value; creating.error = '已有同名标签';
+    renderSidebarNoteTags();
+    return;
+  }
+  creating.saving = true;
+  noteTagOperationPending = true;
+  const before = structuredClone(applicationShell.state.persistence.data.noteTags);
+  const timestamp = new Date().toISOString();
+  const id = applicationShell.config.uid();
+  applicationShell.state.persistence.data.noteTags.push({ id, name, ...(creating.parentId ? { parentId: creating.parentId } : {}), createdAt: timestamp, updatedAt: timestamp });
+  creatingNoteTag = null;
+  renderSidebarNoteTags();
+  const row = [...applicationShell.config.$$('#noteTagTree [data-note-tag-directory]')].find(button => button.dataset.noteTagDirectory === id)?.closest('.tree-library-row');
+  row?.classList.add('is-just-created');
+  setTimeout(() => row?.classList.remove('is-just-created'), 1200);
+  try {
+    await application.persistence.save();
+    if (!applicationShell.state.editor.editingMarkdownDocumentId && !applicationShell.config.$('#librariesView').classList.contains('hidden')) applicationShell.actions.renderLibraries();
+  } catch {
+    applicationShell.state.persistence.data.noteTags = before;
+    renderSidebarNoteTags();
+    applicationShell.actions.showToast('保存失败，请重试', true);
+  } finally { noteTagOperationPending = false; }
+}
+
+// 侧栏原地重命名标签（与知识库目录/笔记重命名一致，不弹框）。
+function startInlineNoteTagRename(id) {
+  if (!id || noteTagOperationPending || !applicationShell.state.persistence.applicationDataReady) return;
+  if (!noteTagById(id)) return;
+  if (!canCreateNoteTagInline()) { openNoteTagDialog(id); return; }
+  if (applicationShell.state.shell.sidebarCollapsed) {
+    applicationShell.state.shell.sidebarCollapsed = false;
+    localStorage.setItem(applicationShell.config.SIDEBAR_COLLAPSED_KEY, 'false');
+    applicationShell.actions.applySidebarCollapsedState();
+  }
+  window.MemoKeepWorkspaceRail?.showPane('notes');
+  noteTagTreeExpanded = true;
+  noteTagAncestorIds(id).slice(0, -1).forEach(ancestorId => expandedNoteTagIds.add(ancestorId));
+  renamingNoteTagId = id;
+  renderSidebarNoteTags();
+}
+
+function cancelInlineNoteTagRename() {
+  if (!renamingNoteTagId) return;
+  renamingNoteTagId = null;
+  renderSidebarNoteTags();
+}
+
+async function commitInlineNoteTagRename(input) {
+  const id = input.dataset.noteTagRenameId;
+  if (!id || renamingNoteTagId !== id || noteTagOperationPending || applicationShell.state.persistence.dataSavePending) return;
+  const tag = noteTagById(id);
+  if (!tag) { cancelInlineNoteTagRename(); return; }
+  const nextName = input.value.trim().slice(0, 40);
+  if (!nextName) {
+    applicationShell.actions.showToast('标签名称不能为空', true);
+    input.focus();
+    return;
+  }
+  if (nextName === tag.name) { cancelInlineNoteTagRename(); return; }
+  if (applicationShell.state.persistence.data.noteTags.some(other => other.id !== id && other.name.trim().toLocaleLowerCase() === nextName.toLocaleLowerCase())) {
+    applicationShell.actions.showToast('这个标签已存在，请使用其他名称', true);
+    input.focus();
+    input.select();
+    return;
+  }
+  renamingNoteTagId = null;
+  noteTagOperationPending = true;
+  const before = structuredClone(applicationShell.state.persistence.data.noteTags);
+  const timestamp = new Date().toISOString();
+  try {
+    tag.name = nextName;
+    tag.updatedAt = timestamp;
+    await application.persistence.save();
+    renderSidebarNoteTags();
+    if (!applicationShell.state.editor.editingMarkdownDocumentId && !applicationShell.config.$('#librariesView').classList.contains('hidden')) applicationShell.actions.renderLibraries();
+    applicationShell.actions.showToast('标签已重命名');
+  } catch {
+    applicationShell.state.persistence.data.noteTags = before;
+    renderSidebarNoteTags();
+    applicationShell.actions.showToast('保存失败，请重试', true);
+  } finally { noteTagOperationPending = false; }
+}
+
+function openNoteTagDialog(id = null, onCreated = null, initialName = '', parentId = null) {
+  if (noteTagOperationPending || !applicationShell.state.persistence.applicationDataReady) return;
+  const resolvedParentId = !id && typeof parentId === 'string' && noteTagById(parentId) ? parentId : null;
+  if (!id && !onCreated && !initialName && canCreateNoteTagInline()) { startInlineNoteTag(resolvedParentId); return; }
   noteTagDialogTarget = id;
   noteTagCreated = onCreated;
   applicationShell.config.$('#noteTagForm').reset();
@@ -232,7 +410,7 @@ function openNoteTagDialog(id = null, onCreated = null, initialName = '') {
   const parent = form.querySelector('#noteTagParent');
   const excluded = id ? noteTagDescendantIds(id) : new Set();
   parent.innerHTML = '<option value="">无</option>' + applicationShell.state.persistence.data.noteTags.filter(tag => !excluded.has(tag.id)).map(tag => `<option value="${noteDirectoryAttribute(tag.id)}">${applicationShell.actions.escapeHtml(noteTagPath(tag.id))}</option>`).join('');
-  parent.value = noteTagById(id)?.parentId || ''; parent.removeAttribute('aria-invalid');
+  parent.value = noteTagById(id)?.parentId || resolvedParentId || ''; parent.removeAttribute('aria-invalid');
   applicationShell.config.$('#noteTagError').textContent = '';
   applicationShell.config.$('#noteTagName').removeAttribute('aria-invalid');
   applicationShell.config.$('#noteTagDialog').showModal();
@@ -267,10 +445,33 @@ async function submitNoteTag(event) {
   } finally { noteTagOperationPending = false; applicationShell.config.$('#noteTagSubmit').disabled = false; }
 }
 
+// 删除标签使用统一的右侧锚定轻气泡（与删除目录、笔记保持一致）。
+function noteTagDeleteImpact(id) {
+  const data = applicationShell.state.persistence.data;
+  const notes = data.documents.filter(doc => doc.tagIds?.includes(id)).length;
+  const children = data.noteTags.filter(child => child.parentId === id).length;
+  return [notes ? `${notes} 篇笔记保留，仅移除标签` : '笔记保留，仅移除此标签', children ? `${children} 个子标签移到上一级` : ''].filter(Boolean).join('，');
+}
+
+function requestNoteTagDelete(id) {
+  if (noteTagOperationPending || applicationShell.state.persistence.dataSavePending) return;
+  const tag = noteTagById(id); if (!tag) return;
+  const tree = applicationShell.config.$('#noteTagTree');
+  let anchor = tree && [...tree.querySelectorAll('[data-note-tag-directory]')].find(btn => btn.dataset.noteTagDirectory === id)?.closest('.note-tag-tree-row');
+  if (!anchor) {
+    anchor = [...document.querySelectorAll('[data-note-tag-card]')].find(card => card.dataset.noteTagCard === id) || null;
+  }
+  applicationShell.actions.openTreeDeletePopover({
+    anchor,
+    title: `删除标签「${tag.name}」？`,
+    description: noteTagDeleteImpact(id),
+    onConfirm: () => deleteNoteTag(id)
+  });
+}
+
 async function deleteNoteTag(id) {
   if (noteTagOperationPending || applicationShell.state.persistence.dataSavePending || !await application.editor.session.leaveActiveNoteEditor()) return;
   const tag = noteTagById(id); if (!tag) return;
-  if (!await applicationShell.actions.showConfirmDialog({ title: `删除标签“${tag.name}”？`, message: '笔记会保留，并移除与此标签的关联。子标签会移到此标签的上级。', confirmLabel: '删除标签' })) return;
   noteTagOperationPending = true;
   try {
     await application.persistence.transact(data => {
@@ -349,11 +550,13 @@ function bindNoteTagEvents() {
     renderSidebarNoteTags();
   });
   applicationShell.config.$('#noteTagsNav').onclick = async () => {
-    const wasSelected = selectedNoteTagId === 'all' && !applicationShell.config.$('#librariesView').classList.contains('hidden') && !applicationShell.state.editor.editingMarkdownDocumentId;
-    if (wasSelected) { noteTagTreeExpanded = !noteTagTreeExpanded; renderSidebarNoteTags(); }
-    else await openNoteTagDirectory();
+    const nextExpanded = !noteTagTreeExpanded;
+    if (!await openNoteTagDirectory('all', { expandTree: false })) return;
+    noteTagTreeExpanded = nextExpanded;
+    renderSidebarNoteTags();
   };
   applicationShell.config.$('#noteTagTree').onclick = async event => {
+    if (event.target.closest('.tree-create-row, .tree-rename-input')) return;
     const menuButton = event.target.closest('[data-tree-menu-button="note-tag"]');
     if (menuButton) { applicationShell.actions.openTreeItemMenu(menuButton); return; }
     if (handleNoteTagDirectoryClick(event)) return;
@@ -385,6 +588,18 @@ function bindNoteTagEvents() {
       ? { button, open: button.parentElement.querySelector('.tree-item-menu').matches(':popover-open') } : null;
   };
   applicationShell.config.$('#noteTagTree').onkeydown = event => {
+    const renameInput = event.target.closest('.tree-rename-input');
+    if (renameInput) {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void commitInlineNoteTagRename(renameInput); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineNoteTagRename(); }
+      return;
+    }
+    const createInput = event.target.closest('.tree-create-input');
+    if (createInput) {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void commitInlineNoteTag(createInput); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineNoteTag(); }
+      return;
+    }
     const menu = event.target.closest('.tree-item-menu');
     if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) return;
     event.preventDefault();
@@ -397,6 +612,39 @@ function bindNoteTagEvents() {
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
     buttons[next]?.focus();
   };
+  applicationShell.config.$('#noteTagTree').oninput = event => {
+    const input = event.target.closest('.tree-create-input');
+    if (!input || !creatingNoteTag) return;
+    creatingNoteTag.draft = input.value;
+    if (!creatingNoteTag.error) return;
+    creatingNoteTag.error = '';
+    const field = input.closest('.tree-create-field');
+    field?.classList.remove('is-invalid');
+    field?.querySelector('.tree-create-error')?.remove();
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  };
+  applicationShell.config.$('#noteTagTree').onfocusout = event => {
+    const renameInput = event.target.closest('.tree-rename-input');
+    if (renameInput) {
+      const row = renameInput.closest('.note-tag-tree-row');
+      if (row?.contains(event.relatedTarget)) return;
+      cancelInlineNoteTagRename();
+      return;
+    }
+    const input = event.target.closest('.tree-create-input');
+    if (!input) return;
+    setTimeout(() => {
+      if (!creatingNoteTag || creatingNoteTag.saving || !input.isConnected || document.activeElement === input) return;
+      if (creatingNoteTag.error) cancelInlineNoteTag(); else void commitInlineNoteTag(input);
+    }, 0);
+  };
+  document.addEventListener('pointerdown', event => {
+    if (!renamingNoteTagId) return;
+    const renameRow = applicationShell.config.$('#noteTagTree .tree-rename-input')?.closest('.note-tag-tree-row');
+    if (renameRow?.contains(event.target)) return;
+    cancelInlineNoteTagRename();
+  }, true);
 }
 
 function noteTagLastUsed(tag, index = noteTagIndex()) { return index.byTag.get(tag.id)?.lastUsed || 0; }

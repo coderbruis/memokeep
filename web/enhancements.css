@@ -780,18 +780,18 @@ button, a, input, select, textarea, dialog {
 .tree-document.active { font-weight: 600; }
 .tree-library-row:hover:not(:has(.tree-rename-input)),
 .tree-document-row:hover:not(:has(.tree-rename-input)) { background: var(--hover); }
-.tree-library-row:has(> .tree-library.active),
-.tree-document-row:has(> .tree-document.active) { background: var(--selected); }
-.tree-library-row:has(> .tree-library.active) > .tree-library-toggle::before { border-color: #5c8fc6; }
-.tree-library-row:has(> .tree-library.active) > .tree-more,
-.tree-document-row:has(> .tree-document.active) > .tree-more {
+.tree-library-row.is-row-active,
+.tree-document-row.is-row-active { background: var(--selected); }
+.tree-library-row.is-row-active > .tree-library-toggle::before { border-color: #5c8fc6; }
+.tree-library-row.is-row-active > .tree-more,
+.tree-document-row.is-row-active > .tree-more {
   opacity: 1;
   color: #7b8490;
 }
-.tree-library-row:has(> .tree-library.active) > .tree-more:hover,
-.tree-library-row:has(> .tree-library.active) > .tree-more.menu-open,
-.tree-document-row:has(> .tree-document.active) > .tree-more:hover,
-.tree-document-row:has(> .tree-document.active) > .tree-more.menu-open { background: rgba(47,141,245,.18); }
+.tree-library-row.is-row-active > .tree-more:hover,
+.tree-library-row.is-row-active > .tree-more.menu-open,
+.tree-document-row.is-row-active > .tree-more:hover,
+.tree-document-row.is-row-active > .tree-more.menu-open { background: rgba(47,141,245,.18); }
 .tree-document-empty { margin: 4px 7px 6px 35px; color: #858c94; font-size: 11px; }
 .tree-more { width: 30px; height: var(--tree-row-height); padding: 0; border-radius: 5px; opacity: 0; font-size: 11px; line-height: 1; letter-spacing: -2px; }
 .tree-library-row:hover > .tree-more,
@@ -2145,8 +2145,8 @@ button, a, input, select, textarea, dialog {
   height: 34px;
   margin: 0;
   border-radius: 9px;
-  background: #eef5fc;
-  color: #397cbd;
+  background: var(--selected, #eef5fc);
+  color: var(--blue, #397cbd);
 }
 .unsaved-note-dialog .app-confirm-icon svg { width: 17px; height: 17px; }
 .unsaved-note-dialog .app-confirm-copy { padding: 0 22px 0 0; }
@@ -2167,10 +2167,11 @@ button, a, input, select, textarea, dialog {
   font-size: 10px;
 }
 .unsaved-note-dialog .app-confirm-submit {
-  background: #347fca;
-  box-shadow: 0 1px 3px rgba(39, 102, 166, .16);
+  background: var(--ts-accent-fill, var(--blue, #347fca));
+  color: var(--ts-accent-ink, var(--on-accent, #fff));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--blue, #2766a6) 22%, transparent);
 }
-.unsaved-note-dialog .app-confirm-submit:hover { background: #286fb7; }
+.unsaved-note-dialog .app-confirm-submit:hover { background: var(--ts-accent-fill-hover, color-mix(in srgb, var(--blue, #286fb7) 88%, #000)); }
 .note-editor-canvas {
   --note-editor-padding-x: 24px;
   position: relative;
@@ -3719,4 +3720,4 @@ a.note-link-card img.note-link-cover { flex:0 0 80px; width:80px!important; heig
 /* Reserve a clickable gutter even in narrow layouts beside the sidebar edge. */
 #noteRichEditor .ql-editor { padding-left: max(40px, var(--note-editor-gutter)); }
 #noteRichEditor .ql-editor.ql-blank::before { left: max(40px, var(--note-editor-gutter)); }
-.clean-note-editor[data-editor-mode="note"] .note-document-heading { padding-left: max(40px, var(--note-editor-gutter)); }
+.clean-note-editor[data-editor-mode="note"] .note-document-heading { padding-left: max(40px, var(--note-editor-gutter)); padding-right: max(48px, var(--note-editor-gutter)); }

@@ -252,14 +252,14 @@ function renderCardWorkspace(sidebarOnly = false) {
     || application.cards.runtime.cardScope.type === 'folder' && !applicationShell.state.persistence.data.cardFolders.some(folder => folder.id === application.cards.runtime.cardScope.id)) application.cards.runtime.cardScope = { type: 'all', id: '' };
   const row = (type, id, name, count, icon, indent = 0) => `<div class="card-tree-row ${indent ? 'nested' : ''}" style="margin-left:${15 + indent}px">
     ${type === 'folder' ? `<button class="card-tree-chevron" data-folder-toggle="${applicationShell.actions.escapeHtml(id)}" aria-label="展开或收起${applicationShell.actions.escapeHtml(name)}" aria-expanded="${!application.cards.runtime.closedCardFolders.has(id)}"></button>` : ''}
-    <button class="card-tree-label" data-card-scope="${type}" data-scope-id="${applicationShell.actions.escapeHtml(id)}" title="${applicationShell.actions.escapeHtml(name)}"><svg class="tree-kind-icon" aria-hidden="true"><use href="#icon-${type === 'notebook' ? 'layers' : icon}"></use></svg><span>${applicationShell.actions.escapeHtml(name)}</span>${['folder', 'notebook'].includes(type) ? '' : `<small>${count}</small>`}</button>
+    <button class="card-tree-label" data-card-scope="${type}" data-scope-id="${applicationShell.actions.escapeHtml(id)}"><svg class="tree-kind-icon" aria-hidden="true"><use href="#icon-${type === 'notebook' ? 'layers' : icon}"></use></svg><span>${applicationShell.actions.escapeHtml(name)}</span>${['folder', 'notebook'].includes(type) ? '' : `<small>${count}</small>`}</button>
     ${['folder', 'notebook'].includes(type) ? `<button class="card-tree-more" data-card-organize="${type}" data-organize-id="${applicationShell.actions.escapeHtml(id)}" title="更多操作" aria-label="${applicationShell.actions.escapeHtml(name)}的更多操作" aria-haspopup="menu" aria-expanded="false">•••</button>` : ''}</div>`;
   const notebookRow = (note, indent = 0) => row('notebook', note.id, note.name, 0, 'book-open-text', indent);
   const foldersById = new Set(applicationShell.state.persistence.data.cardFolders.map(folder => folder.id));
   const notesByFolder = new Map();
   for (const note of notebooks) { if (!notesByFolder.has(note.folderId)) notesByFolder.set(note.folderId, []); notesByFolder.get(note.folderId).push(note); }
-  // 没有卡片目录时不能展开：不显示箭头，图标保持原样。
-  applicationShell.config.$('.card-nav-group').classList.toggle('is-empty', !applicationShell.state.persistence.data.cardFolders.length);
+  // 没有卡片目录和根目录卡片笔记本时不能展开：不显示箭头，图标保持原样。
+  applicationShell.config.$('.card-nav-group').classList.toggle('is-empty', !applicationShell.state.persistence.data.cardFolders.length && !notebooks.length);
   applicationShell.config.$('#cardTree').innerHTML = applicationShell.config.$('.card-nav-group').classList.contains('tree-collapsed') ? '' : MemoKeepDirectoryTree.entries(applicationShell.state.persistence.data.cardFolders).map(({ item: folder, depth, parents }) => {
       if (parents.some(parent => application.cards.runtime.closedCardFolders.has(parent.id))) return '';
       const notes = notesByFolder.get(folder.id) || [];

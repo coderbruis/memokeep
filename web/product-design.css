@@ -145,12 +145,22 @@ html #homeView .home-plan-actions .home-start-review { margin-top: 0; }
 .product-page-chrome button { padding: 7px 9px; border: 0; background: transparent; color: var(--muted); min-height: 34px; border-radius: 6px; }
 .product-page-chrome button:hover { color: var(--ink); background: var(--hover); }
 .product-page-chrome svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; }
-.shell-search-button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); color: var(--muted); text-align: left; }
-.shell-search-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.shell-search-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; margin: 0 0 10px; padding: 0 10px; border: 1.25px solid color-mix(in srgb, var(--blue) 28%, var(--line)); border-radius: 10px; background: var(--canvas); box-shadow: 0 2px 6px color-mix(in srgb, var(--blue) 6%, transparent); color: var(--blue); text-align: left; cursor: text; transition: border-color 140ms, box-shadow 140ms; }
+.shell-search-button:hover { border-color: color-mix(in srgb, var(--blue) 48%, var(--line)); }
+.shell-search-button:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent); color: var(--blue); }
+.shell-search-button > svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.shell-search-button input { flex: 1; min-width: 0; height: 34px; min-height: 0; margin: 0; padding: 0; border: 0 !important; border-radius: 0; outline: 0 !important; box-shadow: none !important; background: transparent !important; color: var(--ink); font: inherit; font-size: 13px; }
+.shell-search-button input::placeholder { color: var(--muted); opacity: .82; }
+.shell-search-button input::-webkit-search-cancel-button { display: none; }
+.shell-search-clear { display: grid; place-items: center; flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--hover); color: var(--muted); cursor: pointer; }
+.shell-search-clear[hidden] { display: none; }
+.shell-search-clear:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
+.shell-search-clear svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; }
 .shell-search-button span { flex: 1; }
-.shell-search-button kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--product-soft); color: var(--muted); font: inherit; font-size: 11px; }
-.shell.sidebar-collapsed .shell-search-button { justify-content: center; width: 36px; padding: 8px; margin-inline: auto; }
-.shell.sidebar-collapsed .shell-search-button :is(span, kbd) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.shell-search-button kbd { flex: none; padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--product-soft); color: var(--muted); font: inherit; font-size: 11px; }
+.shell-search-button kbd[hidden] { display: none; }
+.shell.sidebar-collapsed .shell-search-button { justify-content: center; width: 36px; padding: 8px; margin-inline: auto; cursor: pointer; }
+.shell.sidebar-collapsed .shell-search-button :is(span, input, .shell-search-clear, kbd) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .product-search-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 20px 24px; margin: 0; border-bottom: 1px solid var(--line); }
 .product-search-heading h2 { font-size: 21px; line-height: 1.45; margin: 0; font-weight: 600; }
 .product-search-heading button { min-width: 32px; min-height: 32px; padding: 0; font-size: 23px; border: 0; background: transparent; color: var(--muted); }
@@ -165,10 +175,14 @@ html #homeView .home-plan-actions .home-start-review { margin-top: 0; }
 .workspace-history-dialog .product-search-list strong { font-size: 14px; font-weight: 500; }
 .workspace-history-dialog .product-search-list small { margin-top: 5px; color: var(--muted); font-size: 12px; }
 
-/* 全局搜索（⌘K）：顶部固定、只向下伸展；焦点始终在输入框。 */
+/* 全局搜索（方案 B：侧栏紧贴轻下拉浮层，无全屏遮罩；侧栏收起时退为顶部轻浮层）。 */
 .product-search-dialog[open] { display: flex; }
-.product-search-dialog { flex-direction: column; position: fixed; inset: 12vh auto auto 50%; translate: -50% 0; margin: 0; width: min(640px, calc(100vw - 32px)); max-width: none; max-height: min(560px, 76dvh); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--ink); }
-.product-search-dialog[open] { animation: product-search-in 160ms cubic-bezier(.2, .8, .2, 1); }
+.product-search-dialog { flex-direction: column; position: fixed; inset: 10vh auto auto 50%; translate: -50% 0; z-index: 320; margin: 0; width: min(560px, calc(100vw - 32px)); max-width: none; max-height: min(540px, 76dvh); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: var(--ts-stage, var(--canvas)); color: var(--ink); box-shadow: 0 18px 46px rgba(20, 26, 46, .16), 0 0 0 1px color-mix(in srgb, var(--ink) 4%, transparent); }
+.product-search-dialog[data-anchored="sidebar"] { inset: auto; translate: none; border-radius: 13px; }
+.product-search-dialog[data-anchored="sidebar"] .product-search-field { display: none; }
+.product-search-dialog[data-anchored="sidebar"] .product-search-scopes { padding: 10px 12px 8px; }
+.product-search-dialog[data-anchored="sidebar"] .product-search-scopes[hidden] + .product-search-list { border-top: 0; }
+.product-search-dialog[open] { animation: product-search-in 150ms cubic-bezier(.2, .8, .2, 1); }
 /* 压过 `html dialog:not(...)` 的全局最大高度，保证底栏始终可见。 */
 html dialog#workspaceSearchDialog { max-height: min(560px, 76dvh); }
 @media (max-width: 680px) { html dialog#workspaceSearchDialog { max-height: 86dvh; } }
@@ -449,14 +463,16 @@ html .toast { max-width: min(520px, calc(100vw - 32px)); padding: 12px 18px; bor
   html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) 40px auto; height: auto; min-height: 0; padding: 10px 12px 5px; border-right: 0; border-bottom: 1px solid var(--line); position: relative; gap: 8px; }
   html:not(.note-window) .shell > header .sidebar-topbar { min-width: 0; grid-column: 1; grid-row: 1; padding: 0; }
   html:not(.note-window) .shell > header .brand { padding: 3px 7px; font-size: 19px; min-height: 34px; }
-  html:not(.note-window) .shell > header > nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: row; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; gap: 5px; width: 100%; min-width: 0; margin: 0; padding: 0 0 4px; scrollbar-width: thin; }
+  html:not(.note-window) .shell > header > nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: row; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; gap: 5px; width: 100%; min-width: 0; margin: 0; padding: 0 0 4px; scrollbar-width: none; }
+  html:not(.note-window) .shell > header > nav::-webkit-scrollbar { display: none; }
+  html:not(.note-window) .shell > header :is(#knowledgeTree, #noteTagTree, #planTree) { display: none !important; }
   html:not(.note-window) .shell > header > nav > * { flex: 0 0 64px; width: 64px; min-width: 0; }
   html:not(.note-window) .shell > header :is(.nav, .note-tag-nav) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 64px; min-width: 0; min-height: 54px; height: auto; padding: 6px 3px; font-size: 11px; line-height: 1.4; white-space: nowrap; }
   html:not(.note-window) .shell > header .nav-label { display: inline; }
   html:not(.note-window) .shell > header .nav-ui-icon { position: static; width: 17px; height: 17px; flex-shrink: 0; }
   html:not(.note-window) .shell > header .sidebar-footer { grid-column: 3; grid-row: 1; display: block; margin: 0; padding: 0; border: 0; }
   html:not(.note-window) .shell > header .shell-search-button { grid-column: 2; grid-row: 1; justify-content: center; width: 40px; min-height: 38px; margin: 0; padding: 9px; }
-  html:not(.note-window) .shell > header .shell-search-button :is(span, kbd) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html:not(.note-window) .shell > header .shell-search-button :is(span, input, .shell-search-clear, kbd) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   html:not(.note-window) .shell > header .sidebar-quick-tools { display: none; }
   html:not(.note-window) .shell > header .sidebar-more-button { min-width: 50px; min-height: 36px; margin: 0; padding: 6px 8px; }
   html:not(.note-window) .shell > .view { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; }

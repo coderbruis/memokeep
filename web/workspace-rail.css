@@ -7,7 +7,7 @@
 @media (min-width: 681px) {
   html:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header {
     position: relative;
-    padding-left: calc(var(--workspace-rail-width) + 8px);
+    padding-left: calc(var(--workspace-rail-width) + 12px);
     padding-right: 10px;
   }
   html:not(.note-window) .shell > header .workspace-rail {
@@ -21,6 +21,17 @@
     box-sizing: border-box;
     width: var(--workspace-rail-width);
     padding: 2px 0 12px;
+  }
+  /* 版本 4：图标栏与目录面板之间用上下渐变淡出的 1px 呼吸细线自然分隔（收起时隐藏）。 */
+  html:not(.note-window) .shell:not(.sidebar-collapsed) > header .workspace-rail::after {
+    content: '';
+    position: absolute;
+    top: 18px;
+    right: 0;
+    bottom: 18px;
+    width: 1px;
+    pointer-events: none;
+    background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--ink) 13%, transparent) 14%, color-mix(in srgb, var(--ink) 13%, transparent) 86%, transparent 100%);
   }
 
   .workspace-rail-logo { display: grid; place-items: center; flex: none; width: 44px; height: 40px; margin-bottom: 8px; border-radius: 9px; }
@@ -61,7 +72,7 @@
 
   .workspace-rail-badge { position: absolute; top: 3px; right: 5px; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: #b26a00; color: #fff; font-size: 10px; font-style: normal; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; text-align: center; box-shadow: 0 0 0 2px var(--sidebar); }
   .workspace-rail-badge[hidden] { display: none; }
-  .workspace-rail-plugins .workspace-rail-badge { background: var(--blue); }
+  .workspace-rail-plugins .workspace-rail-badge { background: var(--blue); color: var(--on-accent, #fff); }
 
   .workspace-rail-divider { flex: none; width: 40px; margin: 8px 0 2px; padding-top: 8px; border-top: 1px solid var(--line); color: color-mix(in srgb, var(--muted) 80%, transparent); font-size: 10px; line-height: 1.2; text-align: center; }
   .workspace-rail-plugins { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 0; flex: 0 1 auto; overflow-y: auto; scrollbar-width: none; }
@@ -79,11 +90,12 @@
   html:not(.note-window) .shell:not(.sidebar-collapsed) > header .shell-search-button { margin-top: 2px; }
   html:not(.note-window) .shell > header .sidebar-plugin-group { margin-top: 0; padding-top: 0; border-top: 0; }
 
-  /* 面板第一行：右边一组紧挨着的定位、展开全部，和右边内容区的上沿对齐（design/prototype/sidebar-head-20261208.html 方案 A）。
-     顶栏在面板上方只留红绿灯和收起按钮，其余用来拖动窗口；收起按钮展开、收起都在红绿灯右边，位置不变。 */
+  /* 面板第一行：插件分区时在左侧显示当前分区/插件名，右侧放操作按钮；其他分区只留右侧按钮。 */
   html:not(.note-window) .shell > header .workspace-pane-head { display: flex; flex: none; align-items: center; justify-content: flex-end; height: 34px; margin: 0 0 4px; padding: 0; }
-  /* 分区名只给读屏用：图标栏已经标明了当前分区，这里不再重复显示。 */
+  html:not(.note-window) .shell > header[data-pane="plugins"] .workspace-pane-head { justify-content: space-between; padding-left: 4px; }
+  /* 非插件分区名只给读屏用；插件分区（恒定二级面板）在顶行显示清晰标题。 */
   .workspace-pane-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html:not(.note-window) .shell > header[data-pane="plugins"] .workspace-pane-title { position: static; width: auto; height: auto; overflow: hidden; clip-path: none; text-overflow: ellipsis; color: var(--ink); font-size: 13.5px; font-weight: 650; }
   html:not(.note-window) .shell > header .workspace-pane-actions { display: flex; flex: none; align-items: center; gap: 2px; }
   html:not(.note-window) .shell > header .workspace-pane-actions .sidebar-action-bar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 2px; width: auto; margin: 0; }
   /* 新建笔记、目录走首页和知识库里的入口，这一行只留定位和展开全部。 */
@@ -137,7 +149,7 @@
 .workspace-rail-tile-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: color-mix(in srgb, var(--ink) 75%, transparent); }
 .workspace-rail-tile-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .workspace-rail-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-rail-tile .workspace-rail-badge { top: 5px; right: calc(50% - 26px); background: var(--blue); box-shadow: 0 0 0 2px var(--canvas); }
+.workspace-rail-tile .workspace-rail-badge { top: 5px; right: calc(50% - 26px); background: var(--blue); color: var(--on-accent, #fff); box-shadow: 0 0 0 2px var(--canvas); }
 .workspace-rail-tile.is-pinned .workspace-rail-tile-icon { background: color-mix(in srgb, var(--blue) 12%, var(--canvas)); color: var(--blue); }
 /* 固定标记：图标块右下角的小圆点。已固定是实心勾；没固定的平时不显示，移上去露出空心 ＋。 */
 .workspace-rail-tile-pin { position: absolute; top: 31px; left: calc(50% + 6px); display: grid; place-items: center; width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--canvas); color: var(--muted); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent), 0 0 0 3px var(--canvas); cursor: pointer; transform: scale(0); transition: transform .14s cubic-bezier(.2,.7,.2,1), background .12s, color .12s; }
@@ -156,8 +168,18 @@
 html .workspace-rail-launcher .workspace-rail-launcher-search input,
 html .workspace-rail-launcher .workspace-rail-launcher-search input:focus { min-height: 0; border: 0 !important; border-radius: 0; outline: 0 !important; background: transparent !important; box-shadow: none !important; }
 
-/* 插件分组只留图标栏：收起按钮没有意义，藏起来；当前分区的竖条也不画。 */
-html:not(.note-window) .shell.rail-only #sidebarCollapseBtn { visibility: hidden; }
+/* 插件（含内置「提醒」）有子菜单时，二级面板只显示当前插件的子菜单；其余插件按钮隐藏避免重复。 */
+@media (min-width: 681px) {
+  html:not(.note-window) .shell > header:not([data-plugin-submenu]) [data-nav-submenu] { display: none !important; }
+  html:not(.note-window) .shell > header[data-plugin-submenu] > nav > [data-pane="plugins"]:not(.is-current-submenu):not(#sidebarPluginGroup),
+  html:not(.note-window) .shell > header[data-plugin-submenu] #sidebarPluginGroup > :not(#sidebarPluginItems),
+  html:not(.note-window) .shell > header[data-plugin-submenu] #sidebarPluginItems > :not(.is-current-submenu) { display: none !important; }
+  html:not(.note-window) .shell > header[data-plugin-submenu] > nav > .is-current-submenu,
+  html:not(.note-window) .shell > header[data-plugin-submenu] #sidebarPluginItems > .is-current-submenu { display: flex !important; }
+  html:not(.note-window) .shell > header[data-plugin-submenu] #sidebarPluginGroup:not(.has-current-submenu) { display: none !important; }
+}
+
+/* 没有子菜单的插件只留图标栏：当前分区的竖条不画；顶部侧栏按钮保留，用于按需浮层展开知识库目录。 */
 .shell.rail-only .workspace-rail-item.is-current::before { display: none; }
 
 /* 番茄钟挪到图标栏的插件区，侧栏底部那一条不再显示（窄屏仍用底部那条）。 */

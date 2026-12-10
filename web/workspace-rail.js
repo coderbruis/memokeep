@@ -7,7 +7,7 @@
   const PINNED_KEY = 'memokeep-rail-pinned';
   const DEFAULT_PINNED = 4;
   const PANES = { notes: '笔记', memory: '记忆', plugins: '插件' };
-  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', growth: 'memory', memos: 'plugins' };
+  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins' };
 
   function init() {
     if (document.documentElement.classList.contains('note-window')) return;
@@ -15,15 +15,23 @@
     if (!rail) return;
     const title = document.querySelector('#workspacePaneTitle'), actions = document.querySelector('#workspacePaneActions');
     const pluginList = rail.querySelector('#workspaceRailPlugins'), more = rail.querySelector('#workspaceRailMore');
+    const launcher = document.querySelector('#workspaceRailLauncher');
+    const pomodoroItem = pluginList.querySelector('[data-rail-pomodoro]');
+    const pomodoroPanel = document.querySelector('#pomodoroPanel'), pomodoroPill = document.querySelector('#pomodoroPill');
     const collapseButton = document.querySelector('#sidebarCollapseBtn');
     const collapsed = () => shell.classList.contains('sidebar-collapsed');
-    // 用户自己收起了侧栏（不算插件分组临时只留图标栏的情况）。
-    const userCollapsed = () => typeof applicationShell !== 'undefined' ? Boolean(applicationShell.state.shell.sidebarCollapsed) : collapsed() && !shell.classList.contains('rail-only');
-    function applyRailOnly(on) {
-      if (shell.classList.contains('rail-only') === on) return;
-      shell.classList.toggle('rail-only', on);
+    // 用户自己收起了侧栏。
+    const userCollapsed = () => typeof applicationShell !== 'undefined' ? Boolean(applicationShell.state.shell.sidebarCollapsed) : collapsed();
+    function syncPaneActions(targetPane) {
+      actions?.querySelectorAll('[data-pane-actions]').forEach(node => { node.hidden = node.dataset.paneActions !== targetPane; });
+      const manage = actions?.querySelector('#workspacePaneManage');
+      if (manage) manage.hidden = targetPane !== 'plugins' || header.querySelector('#sidebarPluginGroup')?.hidden !== false;
+    }
+    // 方案 3（恒定二级面板）：不再对无子菜单插件自动收起为 rail-only，保持侧栏宽度始终稳定不跳动。
+    if (shell.classList.contains('rail-only')) {
+      shell.classList.remove('rail-only');
       if (typeof applicationShell !== 'undefined') applicationShell.actions.applySidebarCollapsedState();
-      else shell.classList.toggle('sidebar-collapsed', on);
+      else shell.classList.remove('sidebar-collapsed');
     }
 
     // 面板第一行：定位当前笔记、展开全部目录（design/prototype/sidebar-head-20261208.html 方案 A）。
@@ -37,34 +45,114 @@
     const pluginButtons = () => [...header.querySelectorAll('#sidebarPluginItems .nav[data-view]')];
     const isPluginView = view => pluginButtons().some(button => button.dataset.view === view);
     const pluginsOff = () => (document.documentElement.dataset.pluginsOff || '').split(/\s+/).filter(Boolean);
+    const isCardNotebookView = () => (shell.dataset.libraries || '').split(/\s+/).includes('editing-card-note');
+    const resolvedView = view => {
+      if (view === 'libraries' && isCardNotebookView()) return 'cards';
+      const mapped = typeof applicationShell !== 'undefined' ? applicationShell.actions?.editionNavigationSection?.(view) : null;
+      return mapped || view;
+    };
+    const paneForViews = (views = currentViews()) => views.map(raw => {
+      const view = resolvedView(raw);
+      return isPluginView(view) ? 'plugins' : (VIEW_PANES[view] || '');
+    }).find(Boolean) || '';
+    const isUtilityView = (views = currentViews()) => views.length > 0 && !paneForViews(views);
+    const lastPaneView = { notes: 'start', memory: 'home' };
+    let lastNoteTabId = null;
+    function rememberActiveTarget(views = currentViews()) {
+      for (const raw of views) {
+        const view = resolvedView(raw);
+        if (isPluginView(view)) return;
+        const owner = VIEW_PANES[view];
+        if (owner === 'notes') {
+          lastPaneView.notes = view;
+          const activeDocId = typeof applicationShell !== 'undefined' ? applicationShell.state?.editor?.editingMarkdownDocumentId : null;
+          if (view === 'libraries' && activeDocId) lastNoteTabId = String(activeDocId);
+          else if (view !== 'libraries') lastNoteTabId = null;
+          return;
+        }
+        if (owner === 'memory') {
+          lastPaneView.memory = view;
+          return;
+        }
+      }
+    }
+    function openPaneView(targetPane) {
+      if (targetPane === 'notes') {
+        if (lastNoteTabId) {
+          const tabButton = [...document.querySelectorAll('#workspaceOpenTabs [data-open-tab], #noteTabsBar .note-tab-select[data-note-tab]')].find(btn => (btn.dataset.openTab || btn.dataset.noteTab) === lastNoteTabId);
+          if (tabButton) { tabButton.click(); return; }
+        }
+        const preferred = lastPaneView.notes === 'libraries' ? 'start' : lastPaneView.notes;
+        (header.querySelector(`nav .nav[data-view="${preferred}"]`) || header.querySelector('nav .nav[data-view="start"]'))?.click();
+        return;
+      }
+      if (targetPane === 'memory') {
+        (header.querySelector(`nav .nav[data-view="${lastPaneView.memory}"]`) || header.querySelector('nav .nav[data-view="home"]'))?.click();
+      }
+    }
 
     function setPane(next, { save = true } = {}) {
       if (!PANES[next]) return;
       pane = next;
       header.dataset.pane = next;
-      applyRailOnly(next === 'plugins');
-      if (title) title.textContent = PANES[next];
-      actions?.querySelectorAll('[data-pane-actions]').forEach(node => { node.hidden = node.dataset.paneActions !== next; });
-      const manage = actions?.querySelector('#workspacePaneManage');
-      if (manage) manage.hidden = next !== 'plugins' || header.querySelector('#sidebarPluginGroup')?.hidden !== false;
+      syncSubmenu();
+      syncPaneActions(next);
       syncActive();
       if (save) { try { localStorage.setItem(PANE_KEY, next); } catch {} }
+    }
+
+    // 插件（含内置「提醒」）可在 nav 或 #sidebarPluginItems 中声明子菜单（data-nav-submenu="页面名"）。
+    // 打开这样的页面时，恒定二级面板显示它的子菜单；没有子菜单的插件保持恒定二级面板展示插件列表。
+    const submenuOf = view => [...header.querySelectorAll('[data-nav-submenu]')].find(node => node.dataset.navSubmenu === view && node.childElementCount);
+    function syncSubmenu() {
+      const view = pane === 'plugins' ? currentViews().map(resolvedView).find(submenuOf) : '';
+      let insidePluginGroup = false;
+      header.querySelectorAll('[data-nav-submenu]').forEach(node => {
+        const active = Boolean(view) && node.dataset.navSubmenu === view;
+        node.classList.toggle('is-current-submenu', active);
+        if (active && node.closest('#sidebarPluginGroup')) insidePluginGroup = true;
+      });
+      header.querySelector('#sidebarPluginGroup')?.classList.toggle('has-current-submenu', insidePluginGroup);
+      header.toggleAttribute('data-plugin-submenu', Boolean(view));
+      if (title) {
+        const navBtn = view ? header.querySelector(`nav .nav[data-view="${view}"]`) : null;
+        const text = (navBtn?.querySelector('.nav-label')?.textContent.trim()) || PANES[pane];
+        if (title.textContent !== text) title.textContent = text;
+      }
     }
 
     function currentViews() { return (shell.dataset.view || '').split(/\s+/).filter(Boolean); }
 
     function syncActive() {
       const views = currentViews();
+      const effectiveViews = views.map(resolvedView);
+      const pomodoroOpen = Boolean(pomodoroPanel?.matches(':popover-open'));
+      const launcherOpen = Boolean(launcher?.matches(':popover-open'));
+      const popoverOpen = pomodoroOpen || launcherOpen;
+      pomodoroItem?.classList.toggle('is-active', pomodoroOpen);
+      more?.classList.toggle('is-active', launcherOpen && !pomodoroOpen);
+
+      let onRailLink = false;
+      rail.querySelectorAll('.workspace-rail-item[data-view-link]').forEach(button => {
+        const on = !popoverOpen && views.includes(button.dataset.viewLink);
+        if (on) onRailLink = true;
+        button.classList.toggle('is-active', on);
+        if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+      });
+      let onPluginView = paneForViews(views) === 'plugins';
+      rail.querySelectorAll('[data-rail-view]:not([data-rail-pomodoro])').forEach(button => {
+        const on = !popoverOpen && (views.includes(button.dataset.railView) || effectiveViews.includes(button.dataset.railView));
+        if (on) onPluginView = true;
+        button.classList.toggle('is-active', on);
+        if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+      });
+      const onUtilityView = isUtilityView(views);
+      // 方案 A：单一焦点。当前主画布在插件、设置/回收站/插件管理/文件预览页，或番茄钟/全部弹层打开时，笔记 / 记忆不同时高亮。
       rail.querySelectorAll('[data-rail-pane]').forEach(button => {
-        const on = button.dataset.railPane === pane;
+        const on = !popoverOpen && button.dataset.railPane === pane && !onRailLink && !onPluginView && !onUtilityView;
         button.classList.toggle('is-active', on && !collapsed());
         button.classList.toggle('is-current', on);
         button.setAttribute('aria-pressed', String(on && !collapsed()));
-      });
-      rail.querySelectorAll('[data-rail-view]:not([data-rail-pomodoro])').forEach(button => {
-        const on = views.includes(button.dataset.railView);
-        button.classList.toggle('is-active', on);
-        if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
       });
     }
 
@@ -93,12 +181,12 @@
         item.hidden = off.includes(source.dataset.plugin);
       }
       if (more) more.hidden = !sources.length;
-      setPane(pane, { save: false });
+      const viewPane = paneForViews();
+      setPane(viewPane || pane, { save: false });
       layoutPinned();
     }
 
     // ---- 固定到图标栏的插件 ----
-    const launcher = document.querySelector('#workspaceRailLauncher');
     const launcherGrid = launcher?.querySelector('#workspaceRailLauncherGrid');
     const launcherSearch = launcher?.querySelector('#workspaceRailLauncherSearch');
     const launcherCount = launcher?.querySelector('#workspaceRailLauncherCount');
@@ -134,6 +222,15 @@
     };
 
     // 只显示固定的；窗口太矮放不下时，从后往前收进「全部」。正在看的插件即使没固定也临时显示，方便知道自己在哪。
+    // 合并到下一帧执行，避免在切换标签的 MutationObserver 里读 scrollHeight/clientHeight 触发同步强制回流。
+    let layoutRaf = 0;
+    function scheduleLayoutPinned() {
+      if (layoutRaf) return;
+      layoutRaf = requestAnimationFrame(() => {
+        layoutRaf = 0;
+        layoutPinned();
+      });
+    }
     function layoutPinned() {
       if (!more) return;
       const pinned = new Set(pinnedViews()), views = currentViews();
@@ -205,7 +302,7 @@
         placeLauncher();
         launcherSearch?.focus({ preventScroll: true });
       });
-      launcher.addEventListener('toggle', event => { more.setAttribute('aria-expanded', String(event.newState === 'open')); more.classList.toggle('is-active', event.newState === 'open'); });
+      launcher.addEventListener('toggle', event => { more.setAttribute('aria-expanded', String(event.newState === 'open')); syncActive(); });
       launcherSearch?.addEventListener('input', () => { renderLauncher(); placeLauncher(); });
       launcherSearch?.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || event.isComposing) return;
@@ -240,8 +337,6 @@
     function toggleCollapsed() { collapseButton?.click(); }
 
     // 番茄钟放在插件区，和「提醒」一样是内置的：点开还是原来那个番茄钟面板，计时中图标下面显示剩余时间。
-    const pomodoroItem = pluginList.querySelector('[data-rail-pomodoro]');
-    const pomodoroPanel = document.querySelector('#pomodoroPanel'), pomodoroPill = document.querySelector('#pomodoroPill');
     function togglePomodoro() {
       if (!pomodoroPanel) return;
       if (pomodoroPanel.matches(':popover-open')) pomodoroPanel.hidePopover(); else pomodoroPanel.showPopover();
@@ -261,15 +356,24 @@
     pomodoroPanel?.addEventListener('toggle', event => {
       const open = event.newState === 'open';
       pomodoroItem?.setAttribute('aria-expanded', String(open));
-      pomodoroItem?.classList.toggle('is-active', open);
+      syncActive();
     });
 
     rail.addEventListener('click', event => {
       const paneButton = event.target.closest('[data-rail-pane]');
       if (paneButton) {
         const next = paneButton.dataset.railPane;
+        const onRailLink = Boolean(rail.querySelector('.workspace-rail-item[data-view-link].is-active'));
+        const onPluginView = paneForViews() === 'plugins';
+        const onUtilityView = isUtilityView();
+        // 当前在插件、设置、回收站、插件管理或文件预览等页面时，点「笔记 / 记忆」直接切回对应分区主视图，保持单一焦点且侧栏宽度不跳动。
+        if (onPluginView || onRailLink || onUtilityView) {
+          setPane(next);
+          if (userCollapsed()) toggleCollapsed();
+          openPaneView(next);
+          return;
+        }
         if (userCollapsed()) { setPane(next); toggleCollapsed(); return; }
-        if (shell.classList.contains('rail-only')) { setPane(next); return; }
         // 已经在这一组时再点一次，就收起面板，和标题行右边的收起按钮一样。
         if (next === pane) { toggleCollapsed(); return; }
         setPane(next);
@@ -278,6 +382,8 @@
       const viewButton = event.target.closest('[data-rail-view]');
       if (!viewButton) return;
       if (viewButton.dataset.railView === 'pomodoro') { togglePomodoro(viewButton); return; }
+      // 已经在这个插件里时再点一次，收起 / 展开二级面板，和「笔记」「记忆」保持统一。
+      if (currentViews().includes(viewButton.dataset.railView)) { toggleCollapsed(); return; }
       const source = header.querySelector(`nav .nav[data-view="${viewButton.dataset.railView}"]`);
       source?.click();
     });
@@ -285,17 +391,35 @@
     // 打开某个页面时，面板自动切到它所在的那一组；设置、回收站这类公共页面保持原来的分组。
     // 只在打开的页面真的变了时才切分组；侧栏收起、展开这类 class 变化只刷新高亮。
     let lastViews = shell.dataset.view || '';
+    let lastLibraries = shell.dataset.libraries || '';
+    let handlingShellMutation = false;
+    rememberActiveTarget(currentViews());
     new MutationObserver(() => {
-      const views = currentViews(), changed = (shell.dataset.view || '') !== lastViews;
-      lastViews = shell.dataset.view || '';
-      const next = changed ? views.map(view => VIEW_PANES[view] || (isPluginView(view) ? 'plugins' : '')).find(Boolean) : null;
-      if (next && next !== pane) setPane(next);
-      else syncActive();
-      layoutPinned();
-    }).observe(shell, { attributes: true, attributeFilter: ['data-view', 'class'] });
+      if (handlingShellMutation) return;
+      handlingShellMutation = true;
+      try {
+        const views = currentViews();
+        const nextViews = shell.dataset.view || '', nextLibraries = shell.dataset.libraries || '';
+        const changed = nextViews !== lastViews || nextLibraries !== lastLibraries;
+        lastViews = nextViews;
+        lastLibraries = nextLibraries;
+        if (changed) rememberActiveTarget(views);
+        const next = changed ? paneForViews(views) : null;
+        if (next && next !== pane) setPane(next);
+        else {
+          if (changed) syncSubmenu();
+          syncActive();
+        }
+        if (changed) scheduleLayoutPinned();
+      } finally {
+        handlingShellMutation = false;
+      }
+    }).observe(shell, { attributes: true, attributeFilter: ['data-view', 'data-libraries', 'class'] });
 
     const items = header.querySelector('#sidebarPluginItems');
     if (items) new MutationObserver(syncPlugins).observe(items, { childList: true });
+    // 子菜单由插件自己画，内容出现或清空时重新决定面板要不要展开。
+    if (items) new MutationObserver(syncSubmenu).observe(items, { childList: true, subtree: true });
     new MutationObserver(syncPlugins).observe(document.documentElement, { attributes: true, attributeFilter: ['data-plugins-off'] });
     const group = header.querySelector('#sidebarPluginGroup');
     if (group) new MutationObserver(() => setPane(pane, { save: false })).observe(group, { attributes: true, attributeFilter: ['hidden'] });

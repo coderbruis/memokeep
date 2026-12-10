@@ -18,7 +18,6 @@
     Object.assign(actions, root.MemoKeepShell.createWorkspaceHistory?.(dependencies));
     Object.assign(actions, root.MemoKeepShell.createNoteNavigation?.(dependencies));
     Object.assign(actions, root.MemoKeepShell.createPageTabFeatures?.(dependencies));
-    Object.assign(actions, root.MemoKeepShell.createEngagementFeatures?.(dependencies));
     Object.assign(actions, root.MemoKeepShell.createSourceLearningFeatures?.(dependencies));
     Object.assign(actions, root.MemoKeepShell.createPlanFeatures?.(dependencies));
     Object.assign(actions, root.MemoKeepShell.createPomodoroFeatures?.(dependencies));

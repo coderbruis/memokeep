@@ -35,7 +35,6 @@
   <link rel="stylesheet" href="note-split.css">
   <link rel="stylesheet" href="product-design.css">
   <link rel="stylesheet" href="card-formats-editor.css">
-  <link rel="stylesheet" href="engagement.css">
   <link rel="stylesheet" href="workspace-history.css">
   <link rel="stylesheet" href="source-learning.css">
   <link rel="stylesheet" href="workspace-design.css">
@@ -65,6 +64,7 @@
   <link rel="stylesheet" href="workspace-rail.css">
   <link rel="stylesheet" href="tree-create.css">
   <link rel="stylesheet" href="sidebar-icons.css">
+  <link rel="stylesheet" href="themes.css">
   <!-- edition:styles -->
   <script src="appearance.js"></script>
   <link rel="stylesheet" href="../modules/editions/current/community.css">
@@ -80,14 +80,14 @@
   <!-- Lucide icons (ISC): https://lucide.dev -->
   <svg class="ui-icon-sprite" aria-hidden="true">
     <!-- Remix Icon 4.9.1（Remix Icon License v1.0，见 assets/icons/REMIXICON_LICENSE.txt，https://remixicon.com）：侧栏用。线条和实心两层，选中时用 --ri-line / --ri-fill 切换。 -->
-    <symbol id="ri-home" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 19H19V9.97815L12 4.53371L5 9.97815V19H11V13H13V19ZM21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20ZM11 13V19H13V13H11Z"></path></g></symbol>
-    <symbol id="ri-book" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 21V23H11V21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H9C10.1947 3 11.2671 3.52375 12 4.35418C12.7329 3.52375 13.8053 3 15 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21H13ZM20 19V5H15C13.8954 5 13 5.89543 13 7V19H20ZM11 19V7C11 5.89543 10.1046 5 9 5H4V19H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 21H13V6C13 4.34315 14.3431 3 16 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21ZM11 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H8C9.65685 3 11 4.34315 11 6V21ZM11 21H13V23H11V21Z"></path></g></symbol>
-    <symbol id="ri-doc" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M21 8V20.9932C21 21.5501 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.4487 2 4.00221 2H14.9968L21 8ZM19 9H14V4H5V20H19V9ZM8 7H11V9H8V7ZM8 11H16V13H8V11ZM8 15H16V17H8V15Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M21 9V20.9925C21 21.5511 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.44694 2 3.99826 2H14V8C14 8.55228 14.4477 9 15 9H21ZM21 7H16V2.00318L21 7ZM8 7V9H11V7H8ZM8 11V13H16V11H8ZM8 15V17H16V15H8Z"></path></g></symbol>
-    <symbol id="ri-tag" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM11.6113 4.22157L3.83316 11.9997L12.3184 20.485L20.0966 12.7069L19.036 5.28223L11.6113 4.22157ZM13.7327 10.5855C12.9516 9.80448 12.9516 8.53815 13.7327 7.7571C14.5137 6.97606 15.78 6.97606 16.5611 7.7571C17.3421 8.53815 17.3421 9.80448 16.5611 10.5855C15.78 11.3666 14.5137 11.3666 13.7327 10.5855Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM13.7327 10.5855C14.5137 11.3666 15.78 11.3666 16.5611 10.5855C17.3421 9.80448 17.3421 8.53815 16.5611 7.7571C15.78 6.97606 14.5137 6.97606 13.7327 7.7571C12.9516 8.53815 12.9516 9.80448 13.7327 10.5855Z"></path></g></symbol>
-    <symbol id="ri-star" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26ZM12.0006 15.968L16.2473 18.3451L15.2988 13.5717L18.8719 10.2674L14.039 9.69434L12.0006 5.27502L9.96214 9.69434L5.12921 10.2674L8.70231 13.5717L7.75383 18.3451L12.0006 15.968Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26Z"></path></g></symbol>
-    <symbol id="ri-folder-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM4 5V19H20V7H11.5858L9.58579 5H4ZM11 12V9H13V12H16V14H13V17H11V14H8V12H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM11 12H8V14H11V17H13V14H16V12H13V9H11V12Z"></path></g></symbol>
-    <symbol id="ri-doc-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M15 4H5V20H19V8H15V4ZM3 2.9918C3 2.44405 3.44749 2 3.9985 2H16L20.9997 7L21 20.9925C21 21.5489 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918ZM11 11V8H13V11H16V13H13V16H11V13H8V11H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M16 2L21 7V21.0082C21 21.556 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918C3 2.44405 3.44495 2 3.9934 2H16ZM11 11H8V13H11V16H13V13H16V11H13V8H11V11Z"></path></g></symbol>
-    <symbol id="ri-search" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168ZM16.0247 15.8748C17.2475 14.6146 18 12.8956 18 11C18 7.1325 14.8675 4 11 4C7.1325 4 4 7.1325 4 11C4 14.8675 7.1325 18 11 18C12.8956 18 14.6146 17.2475 15.8748 16.0247L16.0247 15.8748Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168Z"></path></g></symbol>
+    <symbol id="ri-home" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 19H19V9.97815L12 4.53371L5 9.97815V19H11V13H13V19ZM21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M21 20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.48907C3 9.18048 3.14247 8.88917 3.38606 8.69972L11.3861 2.47749C11.7472 2.19663 12.2528 2.19663 12.6139 2.47749L20.6139 8.69972C20.8575 8.88917 21 9.18048 21 9.48907V20ZM11 13V19H13V13H11Z"></path></g></symbol>
+    <symbol id="ri-book" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M13 21V23H11V21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H9C10.1947 3 11.2671 3.52375 12 4.35418C12.7329 3.52375 13.8053 3 15 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21H13ZM20 19V5H15C13.8954 5 13 5.89543 13 7V19H20ZM11 19V7C11 5.89543 10.1046 5 9 5H4V19H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M21 21H13V6C13 4.34315 14.3431 3 16 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21ZM11 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H8C9.65685 3 11 4.34315 11 6V21ZM11 21H13V23H11V21Z"></path></g></symbol>
+    <symbol id="ri-doc" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M21 8V20.9932C21 21.5501 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.4487 2 4.00221 2H14.9968L21 8ZM19 9H14V4H5V20H19V9ZM8 7H11V9H8V7ZM8 11H16V13H8V11ZM8 15H16V17H8V15Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M21 9V20.9925C21 21.5511 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.44694 2 3.99826 2H14V8C14 8.55228 14.4477 9 15 9H21ZM21 7H16V2.00318L21 7ZM8 7V9H11V7H8ZM8 11V13H16V11H8ZM8 15V17H16V15H8Z"></path></g></symbol>
+    <symbol id="ri-tag" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM11.6113 4.22157L3.83316 11.9997L12.3184 20.485L20.0966 12.7069L19.036 5.28223L11.6113 4.22157ZM13.7327 10.5855C12.9516 9.80448 12.9516 8.53815 13.7327 7.7571C14.5137 6.97606 15.78 6.97606 16.5611 7.7571C17.3421 8.53815 17.3421 9.80448 16.5611 10.5855C15.78 11.3666 14.5137 11.3666 13.7327 10.5855Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M10.9042 2.10025L20.8037 3.51446L22.2179 13.414L13.0255 22.6063C12.635 22.9969 12.0019 22.9969 11.6113 22.6063L1.71184 12.7069C1.32131 12.3163 1.32131 11.6832 1.71184 11.2926L10.9042 2.10025ZM13.7327 10.5855C14.5137 11.3666 15.78 11.3666 16.5611 10.5855C17.3421 9.80448 17.3421 8.53815 16.5611 7.7571C15.78 6.97606 14.5137 6.97606 13.7327 7.7571C12.9516 8.53815 12.9516 9.80448 13.7327 10.5855Z"></path></g></symbol>
+    <symbol id="ri-star" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26ZM12.0006 15.968L16.2473 18.3451L15.2988 13.5717L18.8719 10.2674L14.039 9.69434L12.0006 5.27502L9.96214 9.69434L5.12921 10.2674L8.70231 13.5717L7.75383 18.3451L12.0006 15.968Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26Z"></path></g></symbol>
+    <symbol id="ri-folder-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM4 5V19H20V7H11.5858L9.58579 5H4ZM11 12V9H13V12H16V14H13V17H11V14H8V12H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M12.4142 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5ZM11 12H8V14H11V17H13V14H16V12H13V9H11V12Z"></path></g></symbol>
+    <symbol id="ri-doc-add" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M15 4H5V20H19V8H15V4ZM3 2.9918C3 2.44405 3.44749 2 3.9985 2H16L20.9997 7L21 20.9925C21 21.5489 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918ZM11 11V8H13V11H16V13H13V16H11V13H8V11H11Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M16 2L21 7V21.0082C21 21.556 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918C3 2.44405 3.44495 2 3.9934 2H16ZM11 11H8V13H11V16H13V13H16V11H13V8H11V11Z"></path></g></symbol>
+    <symbol id="ri-search" viewBox="0 0 24 24"><g fill="currentColor" stroke="none" style="display:var(--ri-line, inline)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168ZM16.0247 15.8748C17.2475 14.6146 18 12.8956 18 11C18 7.1325 14.8675 4 11 4C7.1325 4 4 7.1325 4 11C4 14.8675 7.1325 18 11 18C12.8956 18 14.6146 17.2475 15.8748 16.0247L16.0247 15.8748Z"></path></g><g fill="currentColor" stroke="none" style="display:var(--ri-fill, none);opacity:var(--ri-fill-opacity, 1)"><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168Z"></path></g></symbol>
     <symbol id="icon-home" viewBox="0 0 24 24">
       <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9"/>
     </symbol>
@@ -314,7 +314,6 @@
         <span class="workspace-title-page" data-workspace-page="favorites" aria-current="page"><svg aria-hidden="true"><use href="#icon-star"></use></svg>收藏</span>
         <span class="workspace-title-page" data-workspace-page="plans" aria-current="page"><svg aria-hidden="true"><use href="#icon-calendar-days"></use></svg>计划</span>
         <span class="workspace-title-page" data-workspace-page="learning" aria-current="page"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>卡片整理</span>
-        <span class="workspace-title-page" data-workspace-page="growth" aria-current="page"><svg aria-hidden="true"><use href="#icon-sprout"></use></svg>学习成长</span>
         <!-- edition:workspace-pages -->
         <span class="workspace-title-page" data-workspace-page="plugins" aria-current="page"><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg>插件</span>
         <span class="workspace-title-page" data-workspace-page="settings" aria-current="page"><svg aria-hidden="true"><use href="#icon-settings"></use></svg>设置与偏好</span>
@@ -346,7 +345,7 @@
       <div class="sidebar-topbar">
         <a class="brand" href="#" data-view-link="start" title="回到首页" aria-label="MemoKeep，回到首页"><span class="brand-full"><img class="workspace-brand-mark workspace-brand-logo" src="assets/app-mark.png" width="30" height="30" alt="" draggable="false">MemoKeep</span><img class="brand-compact workspace-brand-mark workspace-brand-logo" src="assets/app-mark.png" width="32" height="32" alt="" draggable="false"></a>
       </div>
-      <button type="button" class="shell-search-button" id="workspaceSearchButton"><svg class="ri-icon" aria-hidden="true"><use href="#ri-search"></use></svg><span>搜索内容</span><kbd>⌘ K</kbd></button>
+      <div class="shell-search-button" id="workspaceSearchButton" role="search"><svg class="ri-icon" aria-hidden="true"><use href="#ri-search"></use></svg><input type="search" id="workspaceSearchInlineQuery" placeholder="搜索内容" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="workspaceSearchResults" aria-autocomplete="list" aria-label="搜索内容"><button type="button" class="shell-search-clear" id="workspaceSearchInlineClear" aria-label="清空搜索内容" hidden><svg aria-hidden="true"><use href="#icon-x"></use></svg></button><kbd id="workspaceSearchKbd">⌘ K</kbd></div>
       <nav>
         <button class="nav active" data-pane="notes" data-view="start" title="首页"><svg class="nav-ui-icon ri-icon" aria-hidden="true"><use href="#ri-home"></use></svg><span class="nav-label">首页</span></button>
         <div class="nav-section" data-pane="notes" id="sidebarNotesHeading"><span>笔记</span><div class="sidebar-action-bar">
@@ -362,7 +361,13 @@
         <button class="nav" data-pane="memory" data-view="home" title="今日复习"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-sun"></use></svg><span class="nav-label">今天</span><span id="homeNavBadge" class="nav-count nav-count-due hidden" aria-label="待复习"></span></button>
         <div class="card-nav-group tree-collapsed" data-pane="memory"><div class="card-nav-heading nav-heading"><button class="nav" data-view="cards" title="记忆卡片"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-layers"></use></svg><span class="nav-label">记忆卡片</span><span class="nav-twisty" data-nav-toggle="cards" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newCardFolderBtn" aria-label="新建卡片目录" title="新建卡片目录"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div class="card-tree-content"><div id="cardTree"></div></div></div>
         <div class="plan-nav-group" data-pane="memory"><div class="plan-nav-heading nav-heading"><button class="nav" data-view="plans" title="计划" aria-expanded="false" aria-controls="planNavList"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-calendar-days"></use></svg><span class="nav-label">计划</span><span id="planNavMeta" class="plan-nav-meta" aria-hidden="true"></span><span class="nav-twisty" data-nav-toggle="plans" aria-hidden="true"><svg><use href="#icon-chevron-right"></use></svg></span></button><button type="button" class="nav-add" id="newPlanBtn" aria-label="新建计划" title="新建计划"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button></div><div id="planNavList" class="plan-nav-list" aria-label="计划列表" hidden></div></div>
-        <button class="nav" data-pane="plugins" data-view="memos" title="备忘录"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="nav-label">备忘录</span><span id="memoNavBadge" class="nav-count hidden">0</span></button>
+        <button class="nav" data-pane="plugins" data-view="memos" title="备忘录"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="nav-label">提醒</span><span id="memoNavBadge" class="nav-count hidden">0</span></button>
+        <div id="memoSidebarSubmenu" class="memo-sidebar-submenu" data-pane="plugins" data-nav-submenu="memos" role="navigation" aria-label="提醒视图">
+          <button type="button" class="memo-sub-item" data-memo-filter="today" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-sun"></use></svg><span class="memo-sub-label">今天</span><span class="memo-sub-count" data-memo-count="today" hidden></span></button>
+          <button type="button" class="memo-sub-item" data-memo-filter="upcoming" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-calendar-days"></use></svg><span class="memo-sub-label">计划</span><span class="memo-sub-count" data-memo-count="upcoming" hidden></span></button>
+          <button type="button" class="memo-sub-item active" data-memo-filter="all" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="memo-sub-label">全部</span><span class="memo-sub-count" data-memo-count="all" hidden></span></button>
+          <button type="button" class="memo-sub-item" data-memo-filter="completed" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-check"></use></svg><span class="memo-sub-label">已完成</span><span class="memo-sub-count" data-memo-count="completed" hidden></span></button>
+        </div>
         <!-- edition:navigation -->
         <div id="sidebarPluginGroup" data-pane="plugins" class="sidebar-plugin-group" role="group" aria-labelledby="sidebarPluginHeading" hidden>
           <div class="nav-section sidebar-plugin-heading"><span id="sidebarPluginHeading">插件</span><button type="button" id="sidebarPluginManage" data-plugin-manager="mine" aria-label="管理插件" title="管理插件"><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg><span>管理</span></button></div>
@@ -399,17 +404,21 @@
       </div>
     </header>
 
-    <!-- Page: 首页（打开应用后的起点：搜索、新建、最近打开） -->
+    <!-- Page: 首页（风格 1：Notion 轻卡片 · 极简问候 + 三个快捷动作 + 最近访问卡片） -->
     <section id="startView" class="view" aria-labelledby="startHeading">
       <div class="start-page">
-        <h1 id="startHeading" class="visually-hidden">首页</h1>
-        <button type="button" class="start-search" id="startSearchBtn" aria-haspopup="dialog" aria-controls="workspaceSearchDialog"><svg aria-hidden="true"><use href="#icon-search"></use></svg><span>搜索笔记，或输入标题新建</span><kbd>⌘ K</kbd></button>
-        <div class="start-actions">
-          <button type="button" id="startNewNoteBtn"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg>新建笔记</button>
-          <button type="button" id="startNewFolderBtn"><svg aria-hidden="true"><use href="#icon-folder"></use></svg>新建目录</button>
-          <button type="button" id="startImportBtn"><svg aria-hidden="true"><use href="#icon-file-import"></use></svg>导入 Markdown</button>
+        <div class="start-greet">
+          <h1 id="startHeading">首页</h1>
+          <div class="start-actions">
+            <button type="button" class="primary" id="startNewNoteBtn"><svg aria-hidden="true"><use href="#icon-plus"></use></svg>新建笔记</button>
+            <button type="button" id="startNewFolderBtn"><svg aria-hidden="true"><use href="#icon-folder"></use></svg>新建目录</button>
+            <button type="button" id="startImportBtn"><svg aria-hidden="true"><use href="#icon-file-import"></use></svg>导入</button>
+          </div>
         </div>
-        <section class="start-recent" aria-labelledby="startRecentHeading"><h2 id="startRecentHeading">最近打开</h2><div id="startRecentNotes" class="start-recent-list"></div></section>
+        <section class="start-recent" aria-labelledby="startRecentHeading">
+          <h2 id="startRecentHeading"><svg aria-hidden="true"><use href="#icon-history"></use></svg>最近访问</h2>
+          <div id="startRecentNotes" class="start-recent-grid"></div>
+        </section>
       </div>
     </section>
 
@@ -417,14 +426,12 @@
     <section id="homeView" class="view hidden">
       <div class="today-page">
         <div class="today-head"><div><time id="today"></time><h1 id="todayGreeting">今天</h1></div><button type="button" class="secondary" id="homeNewNoteBtn"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg>新建笔记</button></div>
-        <p id="todaySummary" class="today-summary" aria-live="polite"></p>
-        <div id="todayMeter" class="today-meter" hidden><div class="today-bar" role="img"><i data-part="review"></i><i data-part="plan"></i></div><span id="todayMeterText"></span></div>
-        <div id="todayStart" class="today-start" aria-label="开始使用" hidden></div>
-        <div id="todayDone" class="today-done" hidden></div>
-        <div class="today-grid">
-          <div class="today-col">
-            <section id="homeReviewPanel" class="today-block home-review-panel" aria-labelledby="homePlanHeading">
+        <div class="today-dash">
+          <div id="todayStart" class="today-start today-hero" aria-label="开始使用" hidden></div>
+          <div id="todayDone" class="today-done today-hero" hidden></div>
+            <section id="homeReviewPanel" class="today-block home-review-panel today-hero" aria-labelledby="homePlanHeading">
               <div class="today-block-head"><h2 id="homePlanHeading"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>复习</h2><button id="todayBedtimeBtn" type="button" class="text-btn today-bedtime" data-today-bedtime hidden><svg aria-hidden="true"><use href="#icon-moon"></use></svg><span></span></button><button type="button" class="text-btn" data-view-link="cards" id="homeAllDue" title="超出今天时长或新卡上限的卡片，明天优先安排">全部卡片</button></div>
+              <div class="today-hero-tile" aria-hidden="true"><b id="todayHeroStreak">0</b><span>连续学习天数</span></div>
               <div class="today-review">
                 <div class="today-review-count"><strong id="homePlanCount">0</strong><small>张今天复习</small></div>
                 <div class="today-review-mix"><div id="homePlanDetail" class="today-review-detail"></div>
@@ -433,25 +440,25 @@
                 <button id="startReviewBtn" type="button" class="primary today-start-review"><svg aria-hidden="true"><use href="#icon-play"></use></svg><span>开始复习</span></button>
               </div>
             </section>
-            <section id="todayEdition" class="today-block today-edition" hidden></section>
-            <section id="todayPlans" class="today-block" aria-label="计划 · 今天的任务"></section>
-          </div>
-          <aside class="today-col">
-            <section id="todayFocus" class="today-block" aria-label="专注"></section>
-            <section class="today-block home-week-panel" aria-labelledby="homeWeekHeading">
-              <div class="today-block-head"><h2 id="homeWeekHeading"><svg aria-hidden="true"><use href="#icon-chart"></use></svg>本周</h2><!-- edition:home-actions --></div>
+          <section id="todayProgress" class="today-block today-card today-progress" aria-labelledby="todayProgressHeading">
+            <div class="today-block-head"><h2 id="todayProgressHeading">今天的进度</h2></div>
+            <div id="todayMeter" class="today-meter" hidden><div class="today-meter-num"><b id="todayMeterDone">0</b><small id="todayMeterTotal"></small></div><div class="today-bar" role="img"><i data-part="review"></i><i data-part="plan"></i></div><span id="todayMeterText"></span></div>
+            <p id="todaySummary" class="today-summary" aria-live="polite"></p>
+          </section>
+          <section id="todayFocus" class="today-block today-card" aria-label="专注"></section>
+          <section id="todayPlans" class="today-block today-card today-wide" aria-label="计划 · 今天的任务"></section>
+            <section class="today-block today-card today-wide home-week-panel" aria-labelledby="homeWeekHeading">
+              <div class="today-block-head"><h2 id="homeWeekHeading"><svg aria-hidden="true"><use href="#icon-chart"></use></svg>本周</h2><span id="homeWeekSummary" class="today-week-summary"></span><!-- edition:home-actions --></div>
               <div id="homeWeekChart" class="today-week" role="img" aria-label="最近七天的学习"></div>
               <div class="today-streak"><span id="homeStreak"></span><span class="home-pet-panel"><h2>小久</h2><span id="petSpeech" class="visually-hidden"></span></span></div>
-              <p id="homeWeekSummary" class="visually-hidden"></p>
             </section>
-            <section class="today-block panel home-recent-notes"><div class="panel-head today-block-head"><h2>继续写</h2><button class="text-btn" data-view-link="libraries">知识库</button></div><div id="homeRecentNotes"></div></section>
-          </aside>
+            <section class="today-block today-card today-wide panel home-recent-notes"><div class="panel-head today-block-head"><h2>最近的笔记</h2><button class="text-btn" data-view-link="libraries">知识库</button></div><div id="homeRecentNotes"></div></section>
+          <section id="todayEdition" class="today-block today-card today-wide today-edition" hidden></section>
         </div>
       </div>
     </section>
 
     <section id="learningView" class="view hidden"><div id="learningContent"></div></section>
-    <section id="growthView" class="view hidden"><!-- edition:growth-navigation --><div id="growthContent"></div></section>
 
     <!-- Page: 知识库 -->
     <section id="librariesView" class="view hidden">
@@ -463,19 +470,31 @@
     <!-- Page: 备忘录 -->
     <section id="plansView" class="view hidden plan-view" aria-label="计划"><div id="plansContent"></div></section>
 
-    <section id="memosView" class="view hidden memo-view">
-      <div class="memo-page-head">
-        <h1>备忘录</h1>
-        <button id="newMemoBtn" class="primary memo-new-button"><svg aria-hidden="true"><use href="#icon-plus"></use></svg><span>新建</span></button>
-      </div>
-      <div class="memo-controls">
-        <div id="memoFilterChips" class="memo-filter-chips" aria-label="筛选备忘录">
-          <button class="active" data-memo-filter="all" aria-pressed="true">全部<span data-memo-count="all" hidden></span></button><button data-memo-filter="today" aria-pressed="false">今天<span data-memo-count="today" hidden></span></button><button data-memo-filter="upcoming" aria-pressed="false">计划<span data-memo-count="upcoming" hidden></span></button><button data-memo-filter="completed" aria-pressed="false">已完成<span data-memo-count="completed" hidden></span></button>
+    <section id="memosView" class="view hidden memo-view memo-split-view">
+      <div class="memo-main-col">
+        <div class="memo-page-head">
+          <h1 id="memoViewHeading">全部</h1>
+          <div class="memo-head-right">
+            <label class="memo-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input id="memoSearch" type="search" placeholder="搜索提醒" aria-label="搜索备忘录"></label>
+            <button id="newMemoBtn" class="primary memo-new-button" title="打开完整编辑器新建"><svg aria-hidden="true"><use href="#icon-plus"></use></svg><span>新建</span></button>
+          </div>
         </div>
-        <label class="memo-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input id="memoSearch" type="search" placeholder="搜索备忘录" aria-label="搜索备忘录"></label>
+        <div class="memo-controls memo-mobile-filters">
+          <div id="memoFilterChips" class="memo-filter-chips" aria-label="筛选备忘录">
+            <button class="active" data-memo-filter="all" aria-pressed="true">全部<span data-memo-count="all" hidden></span></button><button data-memo-filter="today" aria-pressed="false">今天<span data-memo-count="today" hidden></span></button><button data-memo-filter="upcoming" aria-pressed="false">计划<span data-memo-count="upcoming" hidden></span></button><button data-memo-filter="completed" aria-pressed="false">已完成<span data-memo-count="completed" hidden></span></button>
+          </div>
+        </div>
+        <div class="memo-quick-add" id="memoQuickAdd" role="group" aria-label="快捷添加提醒">
+          <svg aria-hidden="true"><use href="#icon-plus"></use></svg>
+          <input id="memoQuickTitle" type="text" placeholder="添加提醒，回车保存…" maxlength="120" autocomplete="off" spellcheck="false" aria-label="快捷添加提醒标题">
+          <button type="button" class="memo-qa-chip" data-memo-qa-when="today" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-sun"></use></svg>今天</button>
+          <button type="button" class="memo-qa-chip" data-memo-qa-when="tomorrow" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-calendar-days"></use></svg>明天</button>
+          <button type="button" class="memo-qa-chip" data-memo-qa-priority="high" aria-pressed="false" title="设为高优先级"><svg aria-hidden="true"><use href="#icon-flag"></use></svg></button>
+        </div>
+        <div id="memoList" class="memo-list"></div>
       </div>
-      <div id="memoList" class="memo-list"></div>
-      <div id="memoRowMenu" class="memo-row-menu" popover="auto" aria-label="备忘录操作"><button type="button" data-memo-action="edit">编辑</button><button type="button" data-memo-action="snooze">延后 10 分钟</button><button type="button" data-memo-action="delete" class="delete">删除</button></div>
+      <aside class="memo-detail-pane" id="memoDetailPane" aria-label="提醒详情"></aside>
+      <div id="memoRowMenu" class="memo-row-menu" popover="auto" aria-label="备忘录操作"><button type="button" data-memo-action="dialog">富文本编辑</button><button type="button" data-memo-action="snooze">延后 10 分钟</button><button type="button" data-memo-action="delete" class="delete">删除</button></div>
     </section>
 
     <!-- Page: 记忆卡片 -->
@@ -537,24 +556,34 @@
     <section id="settingsView" class="view hidden">
       <div class="settings-layout appearance-layout">
         <nav class="settings-navigation" aria-label="设置分类"><h1>设置</h1>
-          <button type="button" data-settings-panel="appearance" aria-pressed="true">外观</button>
-          <button type="button" data-settings-panel="learning" aria-pressed="false">学习与复习</button>
-          <button type="button" data-settings-panel="voice" aria-pressed="false">语音作答</button>
-          <button type="button" data-settings-panel="editor" aria-pressed="false">笔记编辑</button>
-          <button type="button" data-settings-panel="reminders" aria-pressed="false">桌面伙伴与提醒</button>
-          <button type="button" data-settings-panel="data" aria-pressed="false">数据与备份</button>
-          <button type="button" class="sidebar-workspace settings-workspace" id="settingsWorkspaceBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="sidebarMoreMenu"><span class="sidebar-workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="sidebar-workspace-text"><b>本地工作空间</b><small data-backup-status>还没有备份</small></span><svg class="sidebar-workspace-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5-5 5 5M7 15l5 5 5-5"/></svg></button>
+          <button type="button" data-settings-panel="general" aria-pressed="true">通用</button>
+          <button type="button" data-settings-panel="review" aria-pressed="false">复习</button>
+          <button type="button" data-settings-panel="data" aria-pressed="false">数据</button>
+          <!-- 旧的分区名留作跳转入口（其他代码会点它们），不显示：点了切到所在的分区并滚到那一块。 -->
+          <button type="button" data-settings-panel="appearance" data-settings-alias hidden tabindex="-1">外观</button>
+          <button type="button" data-settings-panel="editor" data-settings-alias hidden tabindex="-1">编辑</button>
+          <button type="button" data-settings-panel="reminders" data-settings-alias hidden tabindex="-1">桌面伙伴与提醒</button>
+          <button type="button" data-settings-panel="learning" data-settings-alias hidden tabindex="-1">复习</button>
+          <button type="button" data-settings-panel="voice" data-settings-alias hidden tabindex="-1">语音作答</button>
         </nav>
         <div class="settings-content">
-          <section class="settings-card vs-page" hidden data-settings-section="learning"><h2>学习与复习</h2>
+          <section class="settings-card vs-page" hidden data-settings-section="learning"><h2 class="settings-page-title">复习</h2>
             <div class="vs-box">
-              <div class="vs-row"><div><b>学习计划</b><small>每天复习多少、什么时候开始，在学习计划里设置。</small></div><button type="button" class="vs-btn" id="settingsStudyPlanBtn">学习计划</button></div>
+              <div class="vs-row"><div><b>复习节奏</b><small id="reviewPaceHint"></small></div><div class="vs-seg" role="radiogroup" aria-label="复习节奏" id="reviewRetention"><button type="button" role="radio" data-value="0.85" aria-checked="false">轻松</button><button type="button" role="radio" data-value="0.9" aria-checked="false">标准</button><button type="button" role="radio" data-value="0.95" aria-checked="false">密集</button></div></div>
               <label class="vs-row"><div><b>复习时先作答</b><small>看到题目先写或说出答案，再对照参考答案。关掉后直接显示答案。</small></div><input type="checkbox" class="vs-switch" role="switch" id="answerFirstEnabled"></label>
-              <label class="vs-row"><div><b>评分后自动切换</b><small>评分后直接进入下一张，不停在本张的结果上。</small></div><input type="checkbox" class="vs-switch" role="switch" id="fastReviewEnabled"></label>
-              <label class="vs-row"><div><b>混合章节</b><small>同一轮里按知识库、笔记轮流出题，更接近真实考试和面试。</small></div><input type="checkbox" class="vs-switch" role="switch" id="reviewInterleaveEnabled"></label>
-              <label class="vs-row"><div><b>每段时长</b><small>一段复习到点后提示休息 5 分钟，每 4 段长休息 20 分钟。番茄钟在跑时由番茄钟提醒。</small></div><select class="vs-select" id="reviewSegmentMinutes" aria-label="每段时长"><option value="25">25 分钟</option><option value="35">35 分钟</option><option value="45">45 分钟</option><option value="0">不提醒</option></select></label>
+              <label class="vs-row"><div><b>评分后自动下一张</b></div><input type="checkbox" class="vs-switch" role="switch" id="fastReviewEnabled"></label>
+              <label class="vs-row"><div><b>混合出题</b><small>同一轮里按知识库、笔记轮流出题</small></div><input type="checkbox" class="vs-switch" role="switch" id="reviewInterleaveEnabled"></label>
               <label class="vs-row"><div><b>新写的要点自动加入复习</b><small>关闭时，要点只用来速览；在要点上点「加入复习」才会和卡片一起复习。</small></div><input type="checkbox" class="vs-switch" role="switch" id="autoAddGists"></label>
-              <button type="button" class="vs-row vs-link" data-open-settings-panel="voice"><div><b>语音作答</b><small>复习时说出答案、停顿时长、语音词库。</small></div><span class="vs-link-state"><span id="voiceLearningState">开</span><svg aria-hidden="true"><use href="#icon-chevron-right"></use></svg></span></button>
+            </div>
+          </section>
+          <section class="settings-card vs-page voice-settings" hidden data-settings-section="voice" aria-label="语音作答设置"><h3 class="settings-group-title">语音作答</h3>
+            <p class="vs-unsupported" id="voiceUnsupported" hidden>这台电脑不支持语音作答（需要 macOS 桌面版）。语音词库仍可编辑。</p>
+            <div class="vs-alert" id="voicePermissionAlert" hidden role="alert"><svg aria-hidden="true"><use href="#icon-lock"></use></svg><span id="voicePermissionText"></span><button type="button" class="vs-btn" id="voicePermissionOpen">打开系统设置</button></div>
+            <div class="vs-group"><div class="vs-box">
+              <label class="vs-row" data-voice-group="basic"><div><b>复习时显示「语音作答」</b><small>按 V 开始说，Space 说完。在本机转成文字，录音不存到磁盘。</small></div><input type="checkbox" class="vs-switch" role="switch" data-voice-setting="voiceReview"></label>
+              <div class="vs-row"><div><b>语音词库</b><small id="voiceTermsSummary">说这些词时按你的写法识别</small></div><button type="button" class="vs-btn" id="voiceTermsOpen" aria-haspopup="dialog" aria-controls="voiceTermsDialog">管理词库</button></div>
+            </div></div>
+            <details class="vs-advanced" id="reviewAdvanced"><summary>高级</summary><div class="vs-box">
               <div class="vs-scale" id="reviewScheduleSettings">
                 <div class="vs-scale-head"><b>复习间隔</b><small>新卡片第一次评分后，隔多久再出现</small><button type="button" class="vs-text-button" id="reviewScheduleReset" hidden>恢复默认</button></div>
                 <div class="vs-rates">
@@ -564,39 +593,34 @@
                   <label class="vs-rate" data-rating="easy"><b>很简单</b><select id="reviewEasy" aria-label="很简单隔多久"><option value="">自动</option><option value="1">1 天后</option><option value="2">2 天后</option><option value="3">3 天后</option><option value="4">4 天后</option><option value="7">7 天后</option><option value="14">14 天后</option><option value="30">30 天后</option></select></label>
                 </div>
               </div>
-              <div class="vs-row"><div><b>复习节奏</b><small id="reviewPaceHint"></small></div><div class="vs-seg" role="radiogroup" aria-label="复习节奏" id="reviewRetention"><button type="button" role="radio" data-value="0.85" aria-checked="false">轻松</button><button type="button" role="radio" data-value="0.9" aria-checked="false">标准</button><button type="button" role="radio" data-value="0.95" aria-checked="false">密集</button></div></div>
               <label class="vs-row"><div><b>最长间隔</b><small>记得再牢，两次复习也不超过这么久。</small></div><select class="vs-select" id="reviewMaximumInterval" aria-label="最长间隔"><option value="36500">不限</option><option value="30">1 个月</option><option value="90">3 个月</option><option value="180">半年</option><option value="365">1 年</option></select></label>
-            </div>
-          </section>
-          <section class="settings-card vs-page voice-settings" hidden data-settings-section="voice" aria-label="语音作答设置"><h2>语音作答</h2>
-            <p class="vs-sub">复习时说出答案，在本机转成文字，再和参考答案逐条对照。录音只在这张卡复习时可以回放，换卡或关掉复习就丢掉，不存到磁盘。</p>
-            <p class="vs-unsupported" id="voiceUnsupported" hidden>这台电脑不支持语音作答（需要 macOS 桌面版）。语音词库仍可编辑。</p>
-            <div class="vs-alert" id="voicePermissionAlert" hidden role="alert"><svg aria-hidden="true"><use href="#icon-lock"></use></svg><span id="voicePermissionText"></span><button type="button" class="vs-btn" id="voicePermissionOpen">打开系统设置</button></div>
-            <div class="vs-group" data-voice-group="basic"><div class="vs-box">
-              <label class="vs-row"><div><b>复习时显示「语音作答」</b><small>复习时按 V 开始说，Space 说完。</small></div><input type="checkbox" class="vs-switch" role="switch" data-voice-setting="voiceReview"></label>
-              <div class="vs-row"><div><b>停顿多久自动结束</b><small>停顿一半时间后显示倒计时；说话会重新计时。</small></div><div class="vs-seg" role="radiogroup" aria-label="停顿多久自动结束" data-voice-setting="voicePauseSeconds"><button type="button" role="radio" data-value="8" aria-checked="false">8 秒</button><button type="button" role="radio" data-value="12" aria-checked="false">12 秒</button><button type="button" role="radio" data-value="20" aria-checked="false">20 秒</button><button type="button" role="radio" data-value="0" aria-checked="false">不自动</button></div></div>
-              <div class="vs-row"><div><b>判定严格程度</b><small>一个要点说中多少关键词才算说中。</small></div><div class="vs-seg" role="radiogroup" aria-label="判定严格程度" data-voice-setting="voiceStrictness"><button type="button" role="radio" data-value="loose" aria-checked="false">宽松</button><button type="button" role="radio" data-value="normal" aria-checked="false">标准</button><button type="button" role="radio" data-value="strict" aria-checked="false">严格</button></div></div>
-            </div></div>
-            <div class="vs-group" data-voice-group="terms" id="voiceTermsSection"><h3>语音词库<small>说这些词时，会被识别成左边的写法。复习时改字后点「记住」会加到「我的词库」。</small></h3><div class="vs-packs-head"><b>使用的词库</b><span id="voicePackSummary"></span><span class="vs-grow"></span><button type="button" class="vs-btn" id="voicePackAll">全部启用</button></div><div class="vs-packs" id="voicePackGrid" aria-label="使用的词库"></div><p class="vs-pack-hint">一个读法属于多个词库时（「斯威夫特」可能是 Swift，也可能是 SWIFT）：卡片答案里出现的写法优先，其次是我的词库，再按上面卡片的顺序。拖动卡片可以排序。</p><div class="vs-box">
+              <div class="vs-row" data-voice-group="advanced"><div><b>停顿多久自动结束</b><small>停顿一半时间后显示倒计时；说话会重新计时。</small></div><div class="vs-seg" role="radiogroup" aria-label="停顿多久自动结束" data-voice-setting="voicePauseSeconds"><button type="button" role="radio" data-value="8" aria-checked="false">8 秒</button><button type="button" role="radio" data-value="12" aria-checked="false">12 秒</button><button type="button" role="radio" data-value="20" aria-checked="false">20 秒</button><button type="button" role="radio" data-value="0" aria-checked="false">不自动</button></div></div>
+              <div class="vs-row" data-voice-group="advanced"><div><b>判定严格程度</b><small>一个要点说中多少关键词才算说中。</small></div><div class="vs-seg" role="radiogroup" aria-label="判定严格程度" data-voice-setting="voiceStrictness"><button type="button" role="radio" data-value="loose" aria-checked="false">宽松</button><button type="button" role="radio" data-value="normal" aria-checked="false">标准</button><button type="button" role="radio" data-value="strict" aria-checked="false">严格</button></div></div>
+            </div></details>
+            <dialog class="voice-terms-dialog" id="voiceTermsDialog" aria-labelledby="voiceTermsDialogTitle">
+            <div class="vs-group" data-voice-group="terms" id="voiceTermsSection"><header class="voice-terms-head"><h2 id="voiceTermsDialogTitle">语音词库</h2><button type="button" class="vs-btn" data-voice-terms-close>完成</button></header><p class="vs-sub">说这些词时，会被识别成左边的写法。复习时改字后点「记住」会加到「我的词库」。</p><div class="vs-packs-head"><b>使用的词库</b><span id="voicePackSummary"></span><span class="vs-grow"></span><button type="button" class="vs-btn" id="voicePackAll">全部启用</button></div><div class="vs-packs" id="voicePackGrid" aria-label="使用的词库"></div><p class="vs-pack-hint">一个读法属于多个词库时（「斯威夫特」可能是 Swift，也可能是 SWIFT）：卡片答案里出现的写法优先，其次是我的词库，再按上面卡片的顺序。拖动卡片可以排序。</p><div class="vs-box">
               <div class="vs-lex-tools"><label class="vs-lex-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input id="voiceTermSearch" type="search" placeholder="搜索术语或读法" aria-label="搜索术语或读法"></label><div class="vs-chips" id="voiceTermFilter" role="group" aria-label="按词库筛选"></div><button type="button" class="vs-btn primary" id="voiceTermAddBtn" aria-expanded="false" aria-controls="voiceTermForm"><svg aria-hidden="true"><use href="#icon-plus"></use></svg>添加</button></div>
               <form id="voiceTermForm" class="vs-lex-add" hidden><input id="voiceTermName" maxlength="60" autocomplete="off" placeholder="术语，例如 Kafka" aria-label="术语"><input id="voiceTermAliases" maxlength="300" autocomplete="off" placeholder="会被识别成，例如：卡夫卡，咖夫卡" aria-label="会被识别成（用逗号分开）"><select id="voiceTermPack" class="vs-pack-select" aria-label="加到哪个词库"></select><button type="submit" class="vs-btn primary" id="voiceTermSubmit">保存</button><button type="button" class="vs-btn" id="voiceTermCancel">取消</button></form>
               <p id="voiceTermError" class="vs-lex-error" role="alert"></p>
               <div class="vs-lex-list" id="voiceTermList"></div>
               <div class="vs-pager" id="voiceTermPager" role="navigation" aria-label="词库分页"></div>
             </div></div>
+            </dialog>
           </section>
+          <section class="settings-page-head" data-settings-section="general-title"><h2 class="settings-page-title">通用</h2></section>
           <section class="appearance-panel" data-settings-section="appearance" aria-label="外观设置">
-            <h2>外观</h2>
+            <h3 class="settings-group-title">外观</h3>
             <div class="appearance-mode"><div><strong>显示模式</strong></div><div class="appearance-segments" role="group" aria-label="显示模式"><button type="button" data-appearance-mode="system">跟随系统</button><button type="button" data-appearance-mode="light">明亮</button><button type="button" data-appearance-mode="dark">深色</button></div></div>
-            <div class="appearance-heading"><h3>主题配色</h3></div>
-            <div id="appearanceThemes" role="radiogroup" aria-label="主题配色"></div>
-            <div class="appearance-heading"><h3>界面预览</h3></div>
-            <div class="appearance-preview"><div class="appearance-preview-nav"><strong>知识库</strong><p>快捷键总结</p><p class="active">产品思考</p><p>阅读记录</p></div><article><h3>笔记预览</h3><p>记录想法，整理<mark>知识</mark>。</p><span>查看关联卡片 →</span></article></div>
-            <div class="appearance-footer"><span id="appearanceStatus" role="status"></span><button type="button" id="appearanceReset">恢复默认</button></div>
+            <div class="appearance-heading"><h3 id="appearanceStylesTitle">界面风格</h3></div>
+            <div id="appearanceStyles" class="appearance-styles" role="radiogroup" aria-labelledby="appearanceStylesTitle"></div>
+            <p id="appearanceStyleNote" class="hint appearance-style-note" hidden>这套风格自带浅色和深色两组配色，跟随上面的显示模式切换。选回「经典」可以挑经典配色。</p>
+            <details class="appearance-palette-more" data-appearance-palette><summary>经典配色</summary>
+            <div id="appearanceThemes" role="radiogroup" aria-label="经典配色"></div>
+            </details>
+            <div class="appearance-footer"><span id="appearanceStatus" role="status"></span></div>
           </section>
-          <section class="note-editing-settings" hidden data-settings-section="editor" aria-labelledby="noteEditingSettingsTitle">
-            <h2 id="noteEditingSettingsTitle">笔记编辑</h2>
-            <h3>划词操作</h3>
+          <section class="note-editing-settings" data-settings-section="editor" aria-labelledby="noteEditingSettingsTitle">
+            <h3 class="settings-group-title" id="noteEditingSettingsTitle">编辑</h3>
             <div class="note-selection-preference-row">
               <div class="note-selection-preference-copy"><label id="selectionCardPopupLabel" for="selectionCardPopupEnabled">划词制卡</label><p id="selectionCardPopupHint" hidden></p></div>
               <div class="note-selection-preference-control"><label class="note-selection-preference-switch"><input id="selectionCardPopupEnabled" type="checkbox" role="switch" aria-labelledby="selectionCardPopupLabel" aria-describedby="selectionCardPopupHint"><span aria-hidden="true"></span></label><span id="selectionCardPopupState" role="status" aria-live="polite"></span></div>
@@ -604,9 +628,26 @@
 
 
           </section>
-          <section class="settings-card" hidden data-settings-section="reminders"><h2>桌面伙伴与提醒</h2><label class="switch-row">显示桌面伙伴<input id="petEnabled" type="checkbox"></label><label class="switch-row">允许系统通知<input id="notificationsEnabled" type="checkbox"></label><div class="reminder-interval-setting"><div class="reminder-setting-copy"><span class="reminder-setting-icon"><svg aria-hidden="true"><use href="#icon-clock"></use></svg></span><span><strong id="reminderIntervalLabel">提醒间隔</strong></span></div><div class="reminder-interval-control"><select id="reminderMinutes" aria-labelledby="reminderIntervalLabel"><option value="15">15 分钟</option><option value="30">30 分钟 · 推荐</option><option value="60">1 小时</option><option value="120">2 小时</option></select></div></div><div class="time-row"><label>开始时间<input id="activeHoursStart" type="time"></label><label>结束时间<input id="activeHoursEnd" type="time"></label></div></section>
-<section class="settings-card" hidden data-settings-section="data"><h2>文档存储</h2><div class="storage-location"><div><span>当前存储位置</span><strong id="knowledgeStoragePath">正在读取…</strong></div><button class="secondary" id="chooseKnowledgeStorageBtn">更改位置</button></div><p id="knowledgeSyncHint" class="data-summary" hidden></p></section>
-<section class="settings-card" hidden data-settings-section="data"><h2>本地数据与备份</h2><div class="stack-buttons"><button class="secondary" id="exportBackupBtn">导出完整备份</button><button class="secondary" id="exportModuleJsonBtn" hidden>按模块导出 JSON</button><button class="secondary" id="importBackupBtn">从备份恢复</button><button class="secondary" id="undoBackupRestoreBtn" disabled>撤销上次恢复</button><button class="secondary" id="exportCardsBtn">导出卡片 CSV</button></div><p id="dataSummary" class="data-summary"></p></section>
+          <section class="settings-card vs-page" data-settings-section="reminders"><h3 class="settings-group-title">桌面伙伴与提醒</h3>
+            <div class="vs-box">
+              <label class="vs-row"><div><b>显示桌面伙伴</b></div><input id="petEnabled" type="checkbox" class="vs-switch" role="switch"></label>
+              <label class="vs-row"><div><b>系统通知</b><small id="reminderSummary"></small></div><input id="notificationsEnabled" type="checkbox" class="vs-switch" role="switch"></label>
+              <details class="vs-advanced reminder-more"><summary>提醒时段与间隔</summary>
+                <div class="vs-row"><div><b id="reminderIntervalLabel">提醒间隔</b></div><select id="reminderMinutes" class="vs-select" aria-labelledby="reminderIntervalLabel"><option value="15">15 分钟</option><option value="30">30 分钟 · 推荐</option><option value="60">1 小时</option><option value="120">2 小时</option></select></div>
+                <div class="vs-row time-row"><label>开始时间<input id="activeHoursStart" type="time"></label><label>结束时间<input id="activeHoursEnd" type="time"></label></div>
+              </details>
+            </div>
+          </section>
+<section class="settings-card vs-page settings-data" hidden data-settings-section="data"><h2 class="settings-page-title">数据</h2>
+            <div class="vs-box">
+              <div class="vs-row storage-location"><div><b id="knowledgeStorageLabel">存储位置</b><small id="knowledgeStoragePath">正在读取…</small></div><button type="button" class="vs-btn" id="chooseKnowledgeStorageBtn">更改</button></div>
+              <p id="knowledgeSyncHint" class="data-summary" hidden></p>
+              <div class="vs-row"><div><b>备份</b><small><span data-backup-status>还没有备份</span> · <span id="dataSummary"></span></small></div><button type="button" class="vs-btn primary" id="exportBackupBtn">立即备份</button></div>
+              <div class="vs-row"><div><b>从备份恢复</b><small>恢复前先检查，恢复后可以撤销</small></div><span class="settings-row-actions"><button type="button" class="vs-btn" id="undoBackupRestoreBtn" hidden disabled>撤销上次恢复</button><button type="button" class="vs-btn" id="importBackupBtn">选择备份文件</button></span></div>
+              <div class="vs-row"><div><b>导出</b><small>不是完整备份，用于在别的软件里使用</small></div><span class="settings-row-actions"><button type="button" class="vs-btn" id="exportCardsBtn">卡片 CSV</button><button type="button" class="vs-btn" id="exportModuleJsonBtn" hidden>按模块 JSON</button></span></div>
+            </div>
+            <details class="vs-advanced" id="dataAdvanced" hidden><summary>高级</summary><div class="vs-box"><div class="vs-row"><div><b>迁移</b><small>从旧版本导入，一般只需要做一次</small></div><span class="settings-row-actions stack-buttons" id="dataAdvancedActions"></span></div></div></details>
+          </section>
         </div>
       </div>
     </section>
@@ -1005,7 +1046,6 @@
   <script src="shell/reminders.js"></script>
   <script src="shell/workspace.js"></script>
   <script src="domain/engagement.js"></script>
-  <script src="shell/engagement.js"></script>
   <script src="shell/workspace-history.js"></script>
   <script src="shell/note-navigation.js"></script>
   <script src="shell/page-tabs.js"></script>

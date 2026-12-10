@@ -93,7 +93,7 @@
       // Body/history edits and selection changes do not change the directory's DOM.
       const treeKey = JSON.stringify([state.persistence.data.knowledgeBases,
         state.persistence.data.documents.map(doc => [doc.id, doc.knowledgeBaseId, doc.title, doc.sourceType, doc.sourceFileName, doc.metadata?.fileType, doc.metadata?.editorMode]),
-        [...state.knowledge.collapsedLibraryIds].sort(), state.knowledge.renamingTreeItem || null, state.knowledge.creatingFolder || null, drafts.map(doc => doc.id), state.knowledge.confirmingDelete || null]);
+        [...state.knowledge.collapsedLibraryIds].sort(), state.knowledge.renamingTreeItem || null, state.knowledge.creatingFolder || null, drafts.map(doc => doc.id)]);
       if (sidebarTreeOwner === tree && sidebarTreeKey === treeKey) { actions.syncSidebarSelection(); return; }
       const documentsByLibrary = new Map();
       // 刚新建、还没保存的笔记也排在所在目录最前面，灰字显示，标题跟着编辑器同步。
@@ -118,12 +118,11 @@
           && state.knowledge.renamingTreeItem.id === document.id;
           const documentLabel = isRenamingDocument
           ? `<span class="tree-rename-field">${treeFileIcon(document)}<input class="tree-rename-input" data-tree-rename-type="document" data-tree-rename-id="${document.id}" maxlength="100" spellcheck="false" autocomplete="off" value="${actions.escapeHtml(document.title)}" aria-label="重命名笔记"></span>`
-          : `<button class="tree-document${drafts.includes(document) ? ' is-draft' : ''}" data-tree-document="${document.id}" title="笔记：${actions.escapeHtml(document.title)}">${treeFileIcon(document)}<span class="tree-label-text">${actions.escapeHtml(document.title)}</span></button>`;
+          : `<button class="tree-document${drafts.includes(document) ? ' is-draft' : ''}" data-tree-document="${document.id}">${treeFileIcon(document)}<span class="tree-label-text">${actions.escapeHtml(document.title)}</span></button>`;
 
-          const confirmingDocument = isConfirmingDelete('document', document.id);
           return `
-        <div class="tree-document-row${confirmingDocument ? ' is-confirm-delete' : ''}">
-          ${documentLabel}${confirmingDocument ? deleteConfirmHtml('document', document.id) : ''}
+        <div class="tree-document-row">
+          ${documentLabel}
           <button class="tree-more" data-tree-menu-button="document" data-tree-menu-id="${document.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${actions.escapeHtml(document.title)}的更多操作">•••</button>
           <div class="tree-item-menu" data-document-menu popover="auto" role="menu" aria-label="笔记操作"></div>
         </div>`;
@@ -131,14 +130,14 @@
 
         const libraryLabel = isRenamingLibrary
         ? `<input class="tree-rename-input" data-tree-rename-type="library" data-tree-rename-id="${library.id}" maxlength="50" spellcheck="false" autocomplete="off" value="${actions.escapeHtml(library.name)}" aria-label="重命名知识库">`
-        : `<button class="tree-library" data-tree-library="${library.id}" aria-expanded="${!isCollapsed}" title="${actions.escapeHtml(library.name)}，点击${isCollapsed ? '展开' : '收起'}笔记"><span class="tree-label-text">${actions.escapeHtml(library.name)}</span></button>`;
+        : `<button class="tree-library" data-tree-library="${library.id}" aria-expanded="${!isCollapsed}"><span class="tree-label-text">${actions.escapeHtml(library.name)}</span></button>`;
 
         return `
       <div class="tree-library-group ${parents.some(parent => state.knowledge.collapsedLibraryIds.has(parent.id)) ? 'hidden' : ''}" data-tree-library-group="${library.id}" style="--tree-depth:${depth - 1}">
-        <div class="tree-library-row${isConfirmingDelete('library', library.id) ? ' is-confirm-delete' : ''}">
+        <div class="tree-library-row">
           <button class="tree-library-toggle ${isCollapsed ? 'collapsed' : ''}" data-tree-toggle-library="${library.id}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '展开' : '收起'}${actions.escapeHtml(library.name)}中的笔记">⌄</button>
           ${libraryLabel}
-          ${isConfirmingDelete('library', library.id) ? deleteConfirmHtml('library', library.id) : isRenamingLibrary ? '' : `<span class="tree-quick-add"><button type="button" data-tree-quick="folder" data-tree-target-id="${library.id}" ${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? 'disabled title="最多 5 层，已达上限"' : `title="在「${actions.escapeHtml(library.name)}」里新建目录"`} aria-label="在${actions.escapeHtml(library.name)}里新建目录"><svg aria-hidden="true"><use href="#icon-folder-plus"></use></svg></button><button type="button" data-tree-quick="note" data-tree-target-id="${library.id}" title="在「${actions.escapeHtml(library.name)}」里新建笔记" aria-label="在${actions.escapeHtml(library.name)}里新建笔记"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg></button></span>`}
+          ${isRenamingLibrary ? '' : `<span class="tree-quick-add"><button type="button" data-tree-quick="folder" data-tree-target-id="${library.id}" ${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? 'disabled title="最多 5 层，已达上限"' : `title="在「${actions.escapeHtml(library.name)}」里新建目录"`} aria-label="在${actions.escapeHtml(library.name)}里新建目录"><svg aria-hidden="true"><use href="#icon-folder-plus"></use></svg></button><button type="button" data-tree-quick="note" data-tree-target-id="${library.id}" title="在「${actions.escapeHtml(library.name)}」里新建笔记" aria-label="在${actions.escapeHtml(library.name)}里新建笔记"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg></button></span>`}
           <button class="tree-more" data-tree-menu-button="library" data-tree-menu-id="${library.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${actions.escapeHtml(library.name)}的更多操作">•••</button>
           <div class="tree-item-menu" popover="auto" role="menu" aria-label="知识库操作">
             <button data-tree-action="rename" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>
@@ -154,8 +153,6 @@
       tree.innerHTML = (creating && !creating.parentId ? inlineFolderRow(0) : '') + (rows || (creating ? '' : '<p class="knowledge-tree-empty">还没有知识库</p>'));
       sidebarTreeOwner = tree; sidebarTreeKey = treeKey;
       actions.syncSidebarSelection();
-
-      if (state.knowledge.confirmingDelete) tree.querySelector('[data-tree-delete="confirm"]')?.focus({ preventScroll: true });
 
       if (creating) {
         const input = tree.querySelector('.tree-create-input');
@@ -199,7 +196,11 @@
         }
       }
       if (!library) {
-        config.$('#libraryContent').innerHTML = '<div class="empty-state"><span>⌁</span><h2>暂无知识库</h2><button class="primary" id="emptyCreateBtn">新建知识库</button></div>';
+        // 已经有知识库、只是没选中（例如选中的刚被删掉）时，不要说「暂无知识库」
+        const hasLibraries = Boolean(state.persistence?.data?.knowledgeBases?.length);
+        config.$('#libraryContent').innerHTML = hasLibraries
+          ? '<div class="empty-state"><span>⌁</span><h2>从左侧选择一个知识库</h2><button class="primary" id="emptyCreateBtn">新建知识库</button></div>'
+          : '<div class="empty-state"><span>⌁</span><h2>暂无知识库</h2><button class="primary" id="emptyCreateBtn">新建知识库</button></div>';
         config.$('#emptyCreateBtn').onclick = actions.openLibraryDialog;
         return;
       }
@@ -366,11 +367,87 @@
       }, 0);
     }
 
-    // 删除在树里原地确认（design/prototype/tree-delete-20261208.html 方案 C）：
-    // 这一行变淡红，行尾换成「取消」「删除」，下面浮出一句影响说明；回车删除，Esc 或点别处取消。
-    function isConfirmingDelete(type, id) {
-      const target = state.knowledge.confirmingDelete;
-      return Boolean(target && target.type === type && target.id === id);
+    // 删除确认（方案 2 · 右侧锚定轻气泡，design/prototype/tree-delete-redesign-3-20261211.html）：
+    // 气泡锚定在侧栏右外侧指向当前行，不遮挡下方菜单项；回车确认，Esc 或点别处取消。
+    let deletePopover = null;
+    let deletePopoverTarget = null;
+    let deletePopoverOnConfirm = null;
+
+    function clearDeleteTarget() {
+      if (deletePopoverTarget) {
+        deletePopoverTarget.classList.remove('is-delete-target');
+        deletePopoverTarget = null;
+      }
+      deletePopoverOnConfirm = null;
+    }
+
+    function ensureDeletePopover() {
+      if (deletePopover && deletePopover.isConnected) return deletePopover;
+      deletePopover = env.document.createElement('div');
+      deletePopover.id = 'treeDeletePopover';
+      deletePopover.className = 'tree-delete-popover';
+      deletePopover.setAttribute('popover', 'auto');
+      deletePopover.setAttribute('role', 'dialog');
+      deletePopover.setAttribute('aria-modal', 'false');
+      deletePopover.innerHTML = `<h4 class="tree-delete-popover-title"></h4><p class="tree-delete-popover-desc"></p><div class="tree-delete-popover-actions"><button type="button" data-tree-delete-pop="cancel">取消</button><button type="button" class="danger" data-tree-delete-pop="confirm">删除</button></div>`;
+      deletePopover.addEventListener('toggle', event => {
+        if (event.newState === 'closed') clearDeleteTarget();
+      });
+      deletePopover.addEventListener('click', async event => {
+        const action = event.target.closest('[data-tree-delete-pop]')?.dataset.treeDeletePop;
+        if (!action) return;
+        const onConfirm = deletePopoverOnConfirm;
+        if (deletePopover.matches(':popover-open')) deletePopover.hidePopover();
+        if (action === 'confirm' && onConfirm) await onConfirm();
+      });
+      env.document.body.append(deletePopover);
+      return deletePopover;
+    }
+
+    function openTreeDeletePopover({ anchor, title, description, confirmLabel = '删除', onConfirm }) {
+      const pop = ensureDeletePopover();
+      if (pop.matches(':popover-open')) pop.hidePopover();
+      clearDeleteTarget();
+      pop.querySelector('.tree-delete-popover-title').textContent = title || '确认删除？';
+      pop.querySelector('.tree-delete-popover-desc').textContent = description || '';
+      const confirmBtn = pop.querySelector('[data-tree-delete-pop="confirm"]');
+      confirmBtn.textContent = confirmLabel;
+      deletePopoverOnConfirm = onConfirm;
+      if (anchor) {
+        deletePopoverTarget = anchor;
+        anchor.classList.add('is-delete-target');
+      }
+      pop.showPopover();
+      const popWidth = pop.offsetWidth || 244;
+      const popHeight = pop.offsetHeight || 116;
+      const vw = env.window.innerWidth, vh = env.window.innerHeight;
+      if (anchor?.getBoundingClientRect) {
+        const rect = anchor.getBoundingClientRect();
+        const sidebar = anchor.closest('.shell > header');
+        let left, side = 'right';
+        if (sidebar) {
+          left = sidebar.getBoundingClientRect().right + 10;
+          if (left + popWidth > vw - 12) { left = Math.max(12, vw - popWidth - 12); }
+        } else if (rect.right + 10 + popWidth <= vw - 12) {
+          left = rect.right + 10;
+          side = 'right';
+        } else {
+          left = Math.max(12, rect.left - popWidth - 10);
+          side = 'left';
+        }
+        const rawTop = rect.top + rect.height / 2 - 22;
+        const top = Math.max(12, Math.min(vh - popHeight - 12, rawTop));
+        const arrowTop = Math.max(14, Math.min(popHeight - 14, rect.top + rect.height / 2 - top));
+        pop.dataset.side = side;
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        pop.style.setProperty('--arrow-top', `${Math.round(arrowTop)}px`);
+      } else {
+        pop.dataset.side = 'right';
+        pop.style.left = `${Math.round((vw - popWidth) / 2)}px`;
+        pop.style.top = `${Math.round((vh - popHeight) / 3)}px`;
+      }
+      confirmBtn.focus({ preventScroll: true });
     }
 
     function deleteImpact(type, id) {
@@ -378,43 +455,38 @@
       if (type === 'document') {
         const linked = new Set(data.items.filter(item => item.documentId === id).map(item => item.id));
         const hasCards = data.cards.some(card => linked.has(card.knowledgeItemId) || card.source?.documentId === id);
-        return hasCards ? '移入回收站，关联卡片保留' : '移入回收站，可以恢复';
+        return hasCards ? '移入回收站，关联卡片与复习记录保留' : '移入回收站，可随时恢复';
       }
       const notes = data.documents.filter(doc => doc.knowledgeBaseId === id).length;
       const children = data.knowledgeBases.filter(item => item.parentId === id).length;
-      return [notes ? `${notes} 篇笔记进回收站` : '', children ? `${children} 个子目录移到上一级` : ''].filter(Boolean).join('，') || '空目录';
-    }
-
-    function deleteConfirmHtml(type, id) {
-      return `<span class="tree-delete-confirm"><button type="button" data-tree-delete="cancel">取消</button><button type="button" class="danger" data-tree-delete="confirm" data-tree-target-type="${type}" data-tree-target-id="${actions.escapeHtml(id)}">删除</button></span><span class="tree-delete-hint" role="status">${actions.escapeHtml(deleteImpact(type, id))}</span>`;
+      return [notes ? `${notes} 篇笔记移入回收站` : '', children ? `${children} 个子目录移到上一级` : ''].filter(Boolean).join('，') || '空目录，可直接删除';
     }
 
     function requestTreeDelete(type, id) {
-      state.knowledge.confirmingDelete = { type, id };
-      actions.renderSidebarKnowledgeTree();
-    }
-
-    function cancelTreeDelete() {
-      if (!state.knowledge.confirmingDelete) return;
-      state.knowledge.confirmingDelete = null;
-      actions.renderSidebarKnowledgeTree();
-    }
-
-    async function confirmTreeDelete() {
-      const target = state.knowledge.confirmingDelete;
-      if (!target) return;
-      state.knowledge.confirmingDelete = null;
-      if (target.type === 'library') {
-        if (!env.application.state.knowledge.libraryById(target.id)) { actions.renderSidebarKnowledgeTree(); return; }
-        state.knowledge.collapsedLibraryIds.delete(target.id);
-        actions.saveCollapsedLibraryIds();
-        await actions.deleteLibrary(target.id);
-        actions.showToast('目录已删除');
-        return;
-      }
-      if (!actions.documentById(target.id)) { actions.renderSidebarKnowledgeTree(); return; }
-      // 有关联卡片时和原来弹框的默认勾选一致：卡片、快照与复习记录保留。
-      await actions.deleteDocument(target.id, { keepCards: true });
+      const tree = config.$('#knowledgeTree');
+      const anchor = type === 'library'
+        ? tree?.querySelector(`[data-tree-library="${id}"]`)?.closest('.tree-library-row')
+        : tree?.querySelector(`[data-tree-document="${id}"]`)?.closest('.tree-document-row');
+      const name = type === 'library'
+        ? (env.application.state.knowledge.libraryById(id)?.name || '未命名目录')
+        : (actions.documentById(id)?.title || '未命名笔记');
+      openTreeDeletePopover({
+        anchor,
+        title: `删除${type === 'library' ? '目录' : '笔记'}「${name}」？`,
+        description: deleteImpact(type, id),
+        onConfirm: async () => {
+          if (type === 'library') {
+            if (!env.application.state.knowledge.libraryById(id)) { actions.renderSidebarKnowledgeTree(); return; }
+            state.knowledge.collapsedLibraryIds.delete(id);
+            actions.saveCollapsedLibraryIds();
+            await actions.deleteLibrary(id);
+            actions.showToast('目录已删除');
+            return;
+          }
+          if (!actions.documentById(id)) { actions.renderSidebarKnowledgeTree(); return; }
+          await actions.deleteDocument(id, { keepCards: true });
+        }
+      });
     }
 
     function createLibraryRecord(name, parentId) {
@@ -700,13 +772,6 @@
     async function handleKnowledgeTreeClick(event) {
       if (event.target.closest('.tree-rename-input, .tree-create-row')) return;
 
-      const deleteButton = event.target.closest('[data-tree-delete]');
-      if (deleteButton) {
-        if (deleteButton.dataset.treeDelete === 'confirm') await confirmTreeDelete(); else cancelTreeDelete();
-        return;
-      }
-      if (state.knowledge.confirmingDelete) { cancelTreeDelete(); if (event.target.closest('.tree-more, [data-tree-quick]')) return; }
-
       const quick = event.target.closest('[data-tree-quick]');
       if (quick) {
         if (quick.disabled) return;
@@ -762,7 +827,6 @@
 
     function handleKnowledgeTreeKeydown(event) {
       if (handleInlineFolderKeydown(event)) return;
-      if (state.knowledge.confirmingDelete && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelTreeDelete(); return; }
       const input = event.target.closest('.tree-rename-input');
       if (!input) return;
       if (event.key === 'Enter') {
@@ -907,12 +971,18 @@
         return;
       }
 
-      const documentId = event.target.closest('[data-delete-document]')?.dataset.deleteDocument;
+      const deleteDocTrigger = event.target.closest('[data-delete-document]');
+      const documentId = deleteDocTrigger?.dataset.deleteDocument;
       if (documentId) {
         event.stopPropagation();
         const document = actions.documentById(documentId);
-        const confirmed = actions.confirmLearningDeletion ? await actions.confirmLearningDeletion(document) : await actions.showConfirmDialog({ title: `删除笔记“${document?.title || '未命名笔记'}”？`, message: '笔记及关联记忆卡片将移入回收站，可随时恢复。', confirmLabel: '删除笔记' });
-        if (confirmed) await actions.deleteDocument(documentId, typeof confirmed === 'object' ? confirmed : {});
+        if (!document) return;
+        openTreeDeletePopover({
+          anchor: deleteDocTrigger.closest('[data-open-document-row]') || deleteDocTrigger,
+          title: `删除笔记「${document.title || '未命名笔记'}」？`,
+          description: deleteImpact('document', documentId),
+          onConfirm: () => actions.deleteDocument(documentId, { keepCards: true })
+        });
         return;
       }
 
@@ -920,15 +990,20 @@
       const openDocumentId = documentRow?.dataset.openDocumentRow;
       if (openDocumentId) actions.openMarkdownNoteEditor(actions.documentById(openDocumentId), '', documentRow);
 
-      const libraryId = event.target.closest('[data-delete-library]')?.dataset.deleteLibrary;
+      const deleteLibTrigger = event.target.closest('[data-delete-library]');
+      const libraryId = deleteLibTrigger?.dataset.deleteLibrary;
       if (libraryId) {
         const library = env.application.state.knowledge.libraryById(libraryId);
-        const confirmed = await actions.showConfirmDialog({
-          title: `删除知识库“${library?.name || '未命名知识库'}”？`,
-          message: '当前目录中的笔记和关联记忆卡片将移入回收站，可逐篇恢复。子目录将移到上一级，内容保留。',
-          confirmLabel: '删除知识库'
+        if (!library) return;
+        openTreeDeletePopover({
+          anchor: deleteLibTrigger,
+          title: `删除目录「${library.name || '未命名目录'}」？`,
+          description: deleteImpact('library', libraryId),
+          onConfirm: async () => {
+            await actions.deleteLibrary(libraryId);
+            actions.showToast('目录已删除');
+          }
         });
-        if (confirmed) await actions.deleteLibrary(libraryId);
       }
     }
 
@@ -986,12 +1061,6 @@
       config.$('#knowledgeTree').onkeydown = actions.handleKnowledgeTreeKeydown;
       config.$('#knowledgeTree').addEventListener('input', handleInlineFolderInput);
       env.window.document.addEventListener('input', syncDraftTreeTitle);
-      env.window.document.addEventListener('pointerdown', event => {
-        if (state.knowledge.confirmingDelete && !event.target.closest?.('.is-confirm-delete')) cancelTreeDelete();
-      }, true);
-      env.window.document.addEventListener('keydown', event => {
-        if (state.knowledge.confirmingDelete && event.key === 'Escape' && !event.defaultPrevented) cancelTreeDelete();
-      });
       config.$('#knowledgeTree').addEventListener('focusout', handleInlineFolderBlur);
       config.$('#knowledgeTree').onfocusout = event => {
         const input = event.target.closest('.tree-rename-input');
@@ -1020,7 +1089,7 @@
       config.$('#libraryContent').onkeydown = actions.handleLibraryContentKeydown;
       config.$('#createFromSelectionBtn').onclick = actions.handleCreateCardFromSelection;
     }
-    return { quickNewNote, dropAbandonedQuickDraft, startInlineFolder, cancelInlineFolder, createNoteInLibrary, locateCurrentNote, syncLocateCurrentNoteButton, loadCollapsedLibraryIds, saveCollapsedLibraryIds, collapseAllDirectories, cardLibraryLabel, renderSidebarKnowledgeTree, renderLibraries, startDocumentListRename, renderItemTable, openLibraryDialog, openDocument, addSelectedItems, handleCreateLibrary, renderTreeDocumentMenu, closeTreeItemMenus, openTreeItemMenu, startTreeRename, commitTreeRename, cancelTreeRename, handleTreeItemAction, toggleSidebarLibrary, handleKnowledgeTreeClick, handleKnowledgeTreeKeydown, moveKnowledgeDocument, openMoveKnowledgeDocument, copyKnowledgeLibrary, deleteDocument, deleteLibrary, handleLibraryContentClick, handleLibraryContentKeydown, bindKnowledgeEvents };
+    return { quickNewNote, dropAbandonedQuickDraft, startInlineFolder, cancelInlineFolder, createNoteInLibrary, locateCurrentNote, syncLocateCurrentNoteButton, loadCollapsedLibraryIds, saveCollapsedLibraryIds, collapseAllDirectories, cardLibraryLabel, renderSidebarKnowledgeTree, renderLibraries, startDocumentListRename, renderItemTable, openLibraryDialog, openDocument, addSelectedItems, handleCreateLibrary, renderTreeDocumentMenu, closeTreeItemMenus, openTreeItemMenu, openTreeDeletePopover, startTreeRename, commitTreeRename, cancelTreeRename, handleTreeItemAction, toggleSidebarLibrary, handleKnowledgeTreeClick, handleKnowledgeTreeKeydown, moveKnowledgeDocument, openMoveKnowledgeDocument, copyKnowledgeLibrary, deleteDocument, deleteLibrary, handleLibraryContentClick, handleLibraryContentKeydown, bindKnowledgeEvents };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createKnowledge });
 })(globalThis);

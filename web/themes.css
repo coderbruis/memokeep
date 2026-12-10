@@ -1,0 +1,349 @@
+/* 界面风格（设置 › 外观 › 界面风格；原型 design/prototype/ui-styles-c-20261209.html）。
+   appearance.js 选了风格后写 html[data-ui-style]，并换上这套风格自带的 --canvas / --ink / --blue 等基础色；
+   这里补上底色、浮起的侧栏面板、内容区、标签、选中与悬停，以及看板主卡片和图表用的 --ts-* 变量。
+   「经典」不设 data-ui-style，保持原来的样子。 */
+
+/* ---------- 各套风格的变量 ---------- */
+html[data-ui-style] {
+  --ts-gap: 10px;
+  --ts-radius: 18px;
+  --ts-dock-line: transparent;
+  --ts-dock-shadow: 0 0 #0000;
+  --ts-stage-line: var(--line);
+  --ts-sel-bg: var(--selected);
+  --ts-sel-ink: var(--blue);
+  --ts-sel-shadow: 0 0 #0000;
+  --ts-badge-bg: var(--blue);
+  --ts-badge-ink: var(--on-accent, #fff);
+  --ts-accent-fill: var(--blue);
+  --ts-accent-fill-hover: color-mix(in srgb, var(--blue) 88%, #000);
+  --ts-accent-ink: var(--on-accent, #fff);
+  --ts-btn-radius: 10px;
+  --focus-timer: #e5484d;
+}
+
+/* 薄荷汽水：雾蓝底上浮着白色面板，选中是白色胶囊；青绿做主色，柠檬黄点亮主按钮和徽标 */
+html[data-ui-style="mint"] {
+  --ts-stage: #f8fafc; --ts-card-bg: #ffffff;
+  --ts-wall: radial-gradient(55% 50% at 12% 8%, #d9f1f0 0%, transparent 70%), radial-gradient(50% 55% at 92% 95%, #e4e9fb 0%, transparent 70%), #edf1f6;
+  --ts-dock-bg: linear-gradient(180deg, rgb(255 255 255 / 88%) 0%, rgb(222 243 243 / 78%) 100%); --ts-dock-line: rgb(255 255 255 / 90%); --ts-dock-shadow: 0 10px 30px rgb(40 80 100 / 8%);
+  --ts-stage-bg: rgb(255 255 255 / 62%); --ts-stage-line: rgb(255 255 255 / 90%);
+  --ts-card-line: rgb(227 233 239 / 90%); --ts-card-shadow: 0 1px 2px rgb(30 60 80 / 4%), 0 8px 24px rgb(30 60 80 / 5%);
+  --ts-sel-bg: #ffffff; --ts-sel-ink: var(--ink); --ts-sel-shadow: 0 1px 2px rgb(20 60 80 / 8%), 0 4px 14px rgb(20 60 80 / 8%);
+  --ts-badge-bg: #d6f25e; --ts-badge-ink: #1c2733; --ts-btn-radius: 999px;
+  --ts-hero-bg: linear-gradient(135deg, #74cdcf 0%, #4fb2b8 55%, #3a9aa3 100%); --ts-hero-ink: #ffffff; --ts-hero-sub: rgb(255 255 255 / 88%); --ts-hero-btn: #d6f25e; --ts-hero-btn-ink: #1c2733;
+  --ts-hero-orb: radial-gradient(circle at 35% 35%, rgb(255 255 255 / 34%), rgb(160 235 230 / 18%) 45%, transparent 70%); --ts-tile-bg: rgb(255 255 255 / 22%);
+  --ts-bar: color-mix(in srgb, #d6f25e 70%, #fff); --ts-bar-now: #3aa6ad;
+  --ts-dock-hover: rgb(255 255 255 / 65%);
+}
+html[data-ui-style="mint"][data-appearance="dark"] {
+  --ts-stage: #131d26; --ts-card-bg: #16212b;
+  --ts-wall: radial-gradient(55% 50% at 12% 8%, #123336 0%, transparent 70%), radial-gradient(50% 55% at 92% 95%, #1a2240 0%, transparent 70%), #0d141b;
+  --ts-dock-bg: linear-gradient(180deg, rgb(25 36 46 / 90%) 0%, rgb(17 44 48 / 85%) 100%); --ts-dock-line: rgb(255 255 255 / 6%); --ts-dock-shadow: 0 0 #0000;
+  --ts-stage-bg: rgb(22 33 43 / 72%); --ts-stage-line: rgb(255 255 255 / 5%); --ts-card-line: #26333f; --ts-card-shadow: 0 0 #0000;
+  --ts-sel-bg: rgb(255 255 255 / 10%); --ts-sel-ink: #ffffff; --ts-sel-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  --ts-hero-bg: linear-gradient(135deg, #1f7d82 0%, #165c66 60%, #103f4a 100%); --ts-tile-bg: rgb(255 255 255 / 10%); --ts-hero-orb: radial-gradient(circle at 35% 35%, rgb(160 235 230 / 28%), rgb(160 235 230 / 8%) 45%, transparent 70%);
+  --ts-bar: #3d5232; --ts-bar-now: #62d0d3; --ts-dock-hover: rgb(255 255 255 / 6%); --focus-timer: #ff7a7e;
+}
+
+/* 极光蓝：淡蓝紫光晕上的毛玻璃面板，选中项是蓝紫渐变胶囊 */
+html[data-ui-style="azure"] {
+  --ts-stage: #f6f8fc; --ts-card-bg: #ffffff;
+  --ts-wall: radial-gradient(45% 55% at 85% 0%, #dcdcff 0%, transparent 70%), radial-gradient(45% 55% at 0% 100%, #d8e6ff 0%, transparent 70%), radial-gradient(30% 30% at 50% 55%, #f3e9ff 0%, transparent 70%), #edf0f9;
+  --ts-dock-bg: rgb(255 255 255 / 70%); --ts-dock-line: rgb(255 255 255 / 95%); --ts-dock-shadow: 0 8px 30px rgb(50 70 160 / 8%);
+  --ts-stage-bg: rgb(255 255 255 / 50%); --ts-stage-line: rgb(255 255 255 / 95%); --ts-card-line: #ffffff; --ts-card-shadow: 0 1px 2px rgb(40 60 150 / 5%), 0 10px 28px rgb(40 60 150 / 7%);
+  --ts-sel-bg: linear-gradient(135deg, #3a5cff 0%, #7b5cff 100%); --ts-sel-ink: #ffffff; --ts-sel-shadow: 0 6px 16px rgb(58 92 255 / 32%);
+  --ts-badge-bg: color-mix(in srgb, #3452f0 13%, #ffffff); --ts-badge-ink: #2c46d6;
+  --ts-accent-fill: linear-gradient(135deg, #3a5cff 0%, #6a5cff 100%); --ts-accent-fill-hover: linear-gradient(135deg, #2f4ff0 0%, #5c4ef0 100%); --ts-accent-ink: #ffffff;
+  --ts-hero-bg: linear-gradient(135deg, #3a5cff 0%, #5a55ff 60%, #7b5cff 100%); --ts-hero-ink: #ffffff; --ts-hero-sub: rgb(255 255 255 / 82%); --ts-hero-btn: #ffffff; --ts-hero-btn-ink: #3452f0;
+  --ts-hero-orb: radial-gradient(circle at 40% 40%, rgb(255 255 255 / 35%), rgb(150 170 255 / 18%) 50%, transparent 70%); --ts-tile-bg: rgb(255 255 255 / 16%);
+  --ts-bar: color-mix(in srgb, #3a5cff 18%, #fff); --ts-bar-now: linear-gradient(180deg, #7b5cff, #3a5cff);
+  --focus-timer: #f0476b;
+}
+html[data-ui-style="azure"][data-appearance="dark"] {
+  --ts-stage: #12152a; --ts-card-bg: #1a1e36;
+  --ts-wall: radial-gradient(45% 55% at 85% 0%, #261f5e 0%, transparent 70%), radial-gradient(45% 55% at 0% 100%, #142a5c 0%, transparent 70%), #0c0f20;
+  --ts-dock-bg: rgb(22 26 46 / 72%); --ts-dock-line: rgb(255 255 255 / 6%); --ts-dock-shadow: 0 0 #0000;
+  --ts-stage-bg: rgb(22 26 46 / 55%); --ts-stage-line: rgb(255 255 255 / 5%); --ts-card-line: rgb(255 255 255 / 6%); --ts-card-shadow: 0 0 #0000;
+  --ts-bar: #2a3263; --focus-timer: #ff7a95;
+}
+
+/* 墨白：一整扇白色窗口，选中是黑色胶囊；主卡片是日落渐变 */
+html[data-ui-style="ink"] {
+  --ts-stage: #f6f6f7; --ts-card-bg: #ffffff;
+  --ts-gap: 0px; --ts-radius: 14px;
+  --ts-wall: #ffffff; --ts-dock-bg: #ffffff; --ts-stage-bg: #f6f6f7; --ts-stage-line: #ececef;
+  --ts-card-line: #ececef; --ts-card-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+  --ts-sel-bg: #17181c; --ts-sel-ink: #ffffff; --ts-sel-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+  --ts-badge-bg: #17181c; --ts-badge-ink: #ffffff;
+  --ts-accent-fill: #17181c; --ts-accent-fill-hover: #000000; --ts-accent-ink: #ffffff; --ts-btn-radius: 9px; --ts-num-weight: 400;
+  --ts-hero-bg: linear-gradient(168deg, #1d3a94 0%, #3c6ad6 36%, #9cb0d8 62%, #eea56c 88%, #f6c48d 100%); --ts-hero-ink: #ffffff; --ts-hero-sub: rgb(255 255 255 / 88%); --ts-hero-btn: #ffffff; --ts-hero-btn-ink: #121316;
+  --ts-hero-orb: none; --ts-tile-bg: rgb(255 255 255 / 16%);
+  --ts-bar: repeating-linear-gradient(135deg, #7d9cf2 0 1.5px, transparent 1.5px 5px); --ts-bar-now: #2f5bea;
+  --focus-timer: #f26b1d;
+}
+html[data-ui-style="ink"][data-appearance="dark"] {
+  --ts-stage: #141417; --ts-card-bg: #1c1c20;
+  --ts-wall: #1c1c20; --ts-dock-bg: #1c1c20; --ts-stage-bg: #141417; --ts-stage-line: #2a2a30; --ts-card-line: #2a2a30; --ts-card-shadow: 0 0 #0000;
+  --ts-sel-bg: #f1f1f3; --ts-sel-ink: #121316; --ts-sel-shadow: 0 0 #0000; --ts-badge-bg: #f1f1f3; --ts-badge-ink: #121316;
+  --ts-accent-fill: #f1f1f3; --ts-accent-fill-hover: #ffffff; --ts-accent-ink: #121316;
+  --ts-hero-bg: linear-gradient(168deg, #142a6e 0%, #2c4fa8 40%, #5f6f99 64%, #b8774c 90%, #c99064 100%);
+  --ts-bar: repeating-linear-gradient(135deg, #5b77c9 0 1.5px, transparent 1.5px 5px); --ts-bar-now: #7d9cff; --focus-timer: #ff8a45;
+}
+
+/* 深海：深蓝侧栏面板配白色内容区，选中是一颗亮青色胶囊 */
+html[data-ui-style="deep"] {
+  --ts-stage: #f5f8fb; --ts-card-bg: #ffffff;
+  --ts-wall: linear-gradient(180deg, #e6ecf3 0%, #dfe7f0 100%);
+  --ts-dock-bg: linear-gradient(180deg, #10243b 0%, #0b1a2c 100%); --ts-dock-shadow: 0 12px 30px rgb(10 30 60 / 18%);
+  --ts-stage-bg: #ffffff; --ts-stage-line: #ffffff; --ts-card-line: #e4e9f0; --ts-card-shadow: 0 1px 2px rgb(15 30 60 / 4%);
+  --ts-sel-bg: #3ee0c5; --ts-sel-ink: #04211c; --ts-sel-shadow: 0 4px 14px rgb(62 224 197 / 28%); --ts-badge-bg: #3ee0c5; --ts-badge-ink: #04211c;
+  --ts-hero-bg: linear-gradient(135deg, #10243b 0%, #134a70 70%, #116a7c 100%); --ts-hero-ink: #ffffff; --ts-hero-sub: rgb(220 240 255 / 82%); --ts-hero-btn: #3ee0c5; --ts-hero-btn-ink: #04211c;
+  --ts-hero-orb: radial-gradient(circle at 50% 50%, rgb(62 224 197 / 45%), rgb(62 224 197 / 8%) 50%, transparent 70%); --ts-tile-bg: rgb(255 255 255 / 8%);
+  --ts-bar: color-mix(in srgb, #0d6fd6 16%, #fff); --ts-bar-now: #10243b; --focus-timer: #f25c54;
+}
+html[data-ui-style="deep"][data-appearance="dark"] {
+  --ts-stage: #0f1926; --ts-card-bg: #141f2e;
+  --ts-wall: #070d15; --ts-dock-bg: linear-gradient(180deg, #0c1a2b 0%, #081321 100%); --ts-dock-line: rgb(255 255 255 / 5%); --ts-dock-shadow: 0 0 #0000;
+  --ts-stage-bg: #0f1926; --ts-stage-line: #1a2738; --ts-card-line: #1f2d40; --ts-card-shadow: 0 0 #0000;
+  --ts-bar: #17304d; --ts-bar-now: #3ee0c5; --focus-timer: #ff7d76;
+}
+/* 深海的侧栏面板始终是深色：面板里的文字、悬停和输入框换成深色这一组。 */
+html[data-ui-style="deep"]:not(.note-window) .shell > header {
+  --canvas: #18304c; --sidebar: transparent; --ink: #e8f0fa; --muted: #8ea3bd; --line: rgb(255 255 255 / 8%); --hover: rgb(255 255 255 / 7%);
+  --selected: rgb(62 224 197 / 16%); --blue: #3ee0c5; --on-accent: #04211c; --text-secondary: #b4c4d8;
+  color: var(--ink); color-scheme: dark;
+}
+
+/* 雾紫：淡紫到蜜桃的柔光，选中是浅紫胶囊；大圆角，主卡片是粉彩渐变配深色字 */
+html[data-ui-style="lilac"] {
+  --ts-stage: #fbf9fc; --ts-card-bg: #ffffff;
+  --ts-radius: 22px;
+  --ts-wall: radial-gradient(50% 55% at 0% 0%, #ece2ff 0%, transparent 70%), radial-gradient(45% 50% at 100% 100%, #ffe1ec 0%, transparent 70%), radial-gradient(35% 40% at 100% 0%, #ffeedd 0%, transparent 70%), #f6f2f8;
+  --ts-dock-bg: rgb(255 255 255 / 62%); --ts-dock-line: rgb(255 255 255 / 95%); --ts-dock-shadow: 0 10px 30px rgb(110 70 160 / 7%);
+  --ts-stage-bg: rgb(255 255 255 / 58%); --ts-stage-line: rgb(255 255 255 / 95%); --ts-card-line: rgb(236 231 243 / 90%); --ts-card-shadow: 0 8px 24px rgb(110 70 160 / 6%); --ts-card-radius: 20px;
+  --ts-sel-bg: #ece3ff; --ts-sel-ink: #5a32cf; --ts-btn-radius: 999px;
+  --ts-accent-fill: linear-gradient(135deg, #7c4dff 0%, #b05cf0 100%); --ts-accent-fill-hover: linear-gradient(135deg, #6c3ff0 0%, #9f4ce0 100%); --ts-accent-ink: #ffffff;
+  --ts-hero-bg: linear-gradient(120deg, #e3d4ff 0%, #f7d6ec 55%, #ffe4c9 100%); --ts-hero-ink: #241f33; --ts-hero-sub: #5b5270; --ts-hero-btn: #241f33; --ts-hero-btn-ink: #ffffff;
+  --ts-hero-orb: radial-gradient(circle at 45% 45%, rgb(255 255 255 / 90%), rgb(255 255 255 / 20%) 45%, transparent 70%); --ts-tile-bg: rgb(255 255 255 / 50%);
+  --ts-bar: #e7dcff; --ts-bar-now: linear-gradient(180deg, #f08ac0, #8b5cf6); --focus-timer: #ef4f86;
+}
+html[data-ui-style="lilac"][data-appearance="dark"] {
+  --ts-stage: #18141f; --ts-card-bg: #1f1a2c;
+  --ts-wall: radial-gradient(50% 55% at 0% 0%, #2c1f4d 0%, transparent 70%), radial-gradient(45% 50% at 100% 100%, #3d1d33 0%, transparent 70%), #110e18;
+  --ts-dock-bg: rgb(28 24 40 / 70%); --ts-dock-line: rgb(255 255 255 / 6%); --ts-dock-shadow: 0 0 #0000; --ts-stage-bg: rgb(28 24 40 / 60%); --ts-stage-line: rgb(255 255 255 / 5%); --ts-card-line: #2f2942; --ts-card-shadow: 0 0 #0000;
+  --ts-sel-bg: #352a5e; --ts-sel-ink: #e2d8ff; --ts-hero-orb: radial-gradient(circle at 45% 45%, rgb(255 255 255 / 22%), rgb(255 255 255 / 5%) 45%, transparent 70%); --ts-hero-bg: linear-gradient(120deg, #3b2d6b 0%, #5a2f5c 55%, #6b4630 100%); --ts-hero-ink: #f6f1ff; --ts-hero-sub: #d6cce8; --ts-hero-btn: #f6f1ff; --ts-hero-btn-ink: #241f33; --ts-tile-bg: rgb(255 255 255 / 10%);
+  --ts-bar: #2f2650; --focus-timer: #ff86b0;
+}
+
+/* ---------- 外壳：底色、侧栏面板、内容区 ---------- */
+html[data-ui-style] body { background: var(--ts-wall); }
+@media (min-width: 681px) {
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { background: var(--ts-wall); }
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar,
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) #librariesView.has-note-tabs .note-tabs-bar { background: transparent; }
+
+  /* 侧栏（图标栏 + 面板）浮在底色上 */
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header {
+    height: auto;
+    min-height: 0;
+    margin: 0 var(--ts-gap) var(--ts-gap) var(--ts-gap) !important;
+    border: 0;
+    border-radius: var(--ts-radius);
+    background: var(--ts-dock-bg);
+    box-shadow: inset 0 0 0 1px var(--ts-dock-line), var(--ts-dock-shadow);
+    -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    --sidebar-item-hover: color-mix(in srgb, var(--ink) 8%, transparent);
+    --sidebar-item-selected-hover: var(--ts-sel-bg);
+  }
+  html[data-ui-style]:not(.note-window) .shell > header::after { content: none; }
+  html[data-ui-style]:not(.note-window) .shell > header .workspace-rail { inset: 0 auto 0 0; }
+  html[data-ui-style]:not(.note-window) .shell:not(.sidebar-collapsed) > header > nav { margin-right: 0; }
+
+  /* 内容区：四边留白、圆角；当前标签和内容区连成一片 */
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view {
+    height: auto;
+    margin: 0 var(--ts-gap) var(--ts-gap) 0 !important;
+    border: 1px solid var(--ts-stage-line);
+    border-radius: var(--ts-radius);
+    background: var(--ts-stage) !important;
+    box-shadow: var(--ts-dock-shadow);
+    /* 页面里的面板、编辑区、输入框原本都刷 --canvas：在内容区里统一换成内容区的底色，避免「框中框」。
+       看板卡片单独用 --ts-card-bg。 */
+    --canvas: var(--ts-stage);
+  }
+  /* workspace-design.css 在侧栏展开时把左上角一律改成直角，这里改回圆角；只有第一个标签是当前页时才和标签连成直角。 */
+  html[data-ui-style]:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: var(--ts-radius); }
+  html[data-ui-style]:not(.note-window) .shell[data-first-tab-active]:not(.sidebar-collapsed) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
+  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { --workspace-content-radius: var(--ts-radius); }
+  html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view { margin: 0 !important; border-width: 1px 0 0 1px; border-radius: var(--ts-radius) 0 0 0; box-shadow: none; }
+  html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header { margin: 0 !important; border-radius: 0; box-shadow: none; }
+  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab,
+  html[data-ui-style]:not(.note-window) .shell #noteTabsBar { --page-tab-surface: var(--ts-stage); --note-tab-surface: var(--ts-stage); }
+  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab.is-active { --line: var(--ts-stage-line); border-color: var(--ts-stage-line); background: var(--ts-stage); }
+  /* 收起侧栏、插件页只剩图标栏时，面板要放得下图标按钮：列宽 = 图标栏 + 两边留白 */
+  html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed:not([data-libraries~="card-editor-immersive"]) { grid-template-columns: calc(var(--workspace-rail-width) + 2 * var(--ts-gap)) minmax(0, 1fr); }
+  html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed .workspace-rail-item.is-current::before { display: none; }
+}
+
+/* ---------- 侧栏的选中与悬停（全部用类名匹配，避免 :has() 在 WKWebView 切标签时触发整树样式重算） ---------- */
+html[data-ui-style][data-theme] .shell > header > nav :is(.nav, .note-tag-nav, .plan-nav-item).active,
+html[data-ui-style][data-theme] .shell > header > nav .nav-heading > :is(.nav, .note-tag-nav).active,
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected, .card-directory-row.active),
+html[data-ui-style][data-theme] .shell > header .workspace-rail-item.is-active {
+  background: var(--ts-sel-bg); color: var(--ts-sel-ink); box-shadow: var(--ts-sel-shadow);
+}
+html[data-ui-style][data-theme] .shell > header > nav :is(.nav, .note-tag-nav, .plan-nav-item).active :is(svg, .ri-icon, .nav-label),
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected) :is(svg, .ri-icon, .tree-library, .tree-document, .card-tree-label, .card-tree-chevron, .tree-kind-icon),
+html[data-ui-style][data-theme] .shell > header .workspace-rail-item.is-active svg { color: inherit; }
+/* 目录/标签树展开收起箭头：未选中时保持清晰柔和对比度，选中行上随选中前景色高亮（覆盖 appearance.css 的 var(--blue)） */
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-toggle::before {
+  width: 5.5px;
+  height: 5.5px;
+  border-right: 1.7px solid color-mix(in srgb, var(--ink) 50%, transparent);
+  border-bottom: 1.7px solid color-mix(in srgb, var(--ink) 50%, transparent);
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-toggle:hover::before {
+  border-color: var(--ink);
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-row.is-row-active > .tree-library-toggle::before {
+  border-color: color-mix(in srgb, var(--ts-sel-ink) 92%, transparent);
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-row.is-row-active > .tree-library-toggle:hover {
+  background: color-mix(in srgb, var(--ts-sel-ink) 18%, transparent);
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-row.is-row-active > .tree-library-toggle:hover::before {
+  border-color: var(--ts-sel-ink);
+}
+/* 选中行尾的新建目录、新建笔记、展开箭头和「…」按钮，随选中前景色保持清晰对比度 */
+html[data-ui-style][data-theme] .shell > header > nav .nav-heading.is-heading-active .nav-add,
+html[data-ui-style][data-theme] .shell > header > nav :is(.nav, .note-tag-nav, .plan-nav-item).active .nav-twisty,
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected) :is(.tree-quick-add button, .tree-more, .card-tree-more) {
+  color: color-mix(in srgb, var(--ts-sel-ink) 84%, transparent);
+}
+html[data-ui-style][data-theme] .shell > header > nav .nav-heading.is-heading-active .nav-add:hover,
+html[data-ui-style][data-theme] .shell > header > nav :is(.nav, .note-tag-nav, .plan-nav-item).active .nav-twisty:hover,
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected) :is(.tree-quick-add button:hover:not(:disabled), .tree-more:is(:hover, .menu-open), .card-tree-more:is(:hover, .menu-open)) {
+  background: color-mix(in srgb, var(--ts-sel-ink) 18%, transparent);
+  color: var(--ts-sel-ink);
+}
+@media (hover: hover) {
+  html[data-ui-style][data-theme] .shell > header > nav :is(.nav, .note-tag-nav, .plan-nav-item).active:hover,
+  html[data-ui-style][data-theme] .shell > header > nav .nav-heading:hover > :is(.nav, .note-tag-nav).active { background: var(--ts-sel-bg); color: var(--ts-sel-ink); }
+  html[data-ui-style] .shell > header .workspace-rail-item:not(.is-active):hover { background: var(--sidebar-item-hover); color: var(--ink); }
+  html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected):hover { background: var(--ts-sel-bg); }
+}
+/* 待复习数等徽标 */
+html[data-ui-style] .shell > header :is(.nav-count-due, .workspace-rail-badge) { background: var(--ts-badge-bg); color: var(--ts-badge-ink); }
+html[data-ui-style] .shell > header .nav.active .nav-count-due,
+html[data-ui-style] .shell > header .workspace-rail-item.is-active .workspace-rail-badge { background: color-mix(in srgb, var(--ts-sel-ink) 18%, transparent); color: var(--ts-sel-ink); box-shadow: none; }
+/* 侧栏搜索框（版本 4）：白底 + 主题微描边 + 主题色快捷键键帽，在浅色/薄荷/深色底上均清晰可辨 */
+html[data-ui-style] .shell > header .shell-search-button {
+  border: 1.25px solid color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: var(--canvas);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--blue) 7%, transparent);
+  color: var(--blue);
+}
+html[data-ui-style] .shell > header .shell-search-button:hover {
+  border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+}
+html[data-ui-style] .shell > header .shell-search-button:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
+}
+html[data-ui-style] .shell > header .shell-search-button kbd {
+  background: color-mix(in srgb, var(--blue) 10%, var(--canvas));
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+  color: var(--blue);
+}
+html[data-ui-style][data-appearance="dark"] .shell > header .shell-search-button {
+  background: color-mix(in srgb, var(--canvas) 82%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--line));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
+}
+
+/* ---------- 主按钮 ---------- */
+html[data-ui-style][data-theme] :is(button.primary, a.primary, .btn.primary):not(:disabled) { border-color: transparent; background: var(--ts-accent-fill); color: var(--ts-accent-ink); }
+html[data-ui-style][data-theme] :is(button.primary, a.primary, .btn.primary):not(:disabled):hover { background: var(--ts-accent-fill-hover); }
+/* 页面里用 ID 写死了蓝色的主按钮（如备忘录「新建」），也跟主色 */
+html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, #statisticsView) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *),
+html[data-ui-style][data-theme] #cardsView :is(#newCardBtn, #cardStartReviewBtn:not(:disabled)) { border-color: transparent; background: var(--ts-accent-fill); color: var(--ts-accent-ink); }
+html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, #statisticsView) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *):hover,
+html[data-ui-style][data-theme] #cardsView :is(#newCardBtn, #cardStartReviewBtn:not(:disabled)):hover { background: var(--ts-accent-fill-hover); }
+
+/* ---------- 看板卡片的数字字重 ---------- */
+html[data-ui-style] { --ts-num-weight: 650; }
+html[data-ui-style="ink"] { --ts-num-weight: 400; }
+
+/* 勾选跟随主色（计划任务、今天的任务、备忘录） */
+html[data-ui-style][data-theme] #homeView .today-check[aria-pressed="true"],
+html[data-ui-style][data-theme] #plansView .plan-task.done .plan-check,
+html[data-ui-style][data-theme] #memosView .memo-item.completed .memo-check { background: var(--ts-accent-fill); color: var(--ts-accent-ink); box-shadow: none; border-color: transparent; }
+
+/* 番茄钟按钮跟主色；正在计时时数字才用番茄色（today.css 的 .running 规则） */
+html[data-ui-style][data-theme] :is(#plansView .plan-button.focus, #homeView .today-focus-start) svg,
+html[data-ui-style][data-theme] #homeView .today-task-focus { color: var(--blue); }
+html[data-ui-style][data-theme] #homeView .today-task-focus:hover { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+html[data-ui-style] #homeView { --today-tomato: var(--focus-timer); }
+
+/* 树节点里的按钮自身不画选中底 */
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library.active, .tree-document.active, .card-tree-row.selected > .card-tree-label) { background: transparent; box-shadow: none; }
+html[data-ui-style][data-theme] .shell > header > nav :is(.tree-library-row.is-row-active, .tree-document-row.is-row-active) > .tree-more { color: inherit; }
+
+/* 方案 C（双色柔填 · 路径徽章）：纯类名匹配，零 :has() 开销 */
+html[data-ui-style][data-theme] .shell > header > nav > :is(.nav, .note-tag-nav).active > :is(.ri-icon, .nav-ui-icon),
+html[data-ui-style][data-theme] .shell > header > nav .nav-heading > :is(.nav, .note-tag-nav).active > :is(.ri-icon, .nav-ui-icon) {
+  width: 24px;
+  height: 24px;
+  padding: 3.5px;
+  margin: -3.5px;
+  border-radius: 7px;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--ts-sel-ink) 18%, transparent);
+  --ri-line: inline;
+  --ri-fill: inline;
+  --ri-fill-opacity: .22;
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading > :is(.nav, .note-tag-nav),
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading:hover > :is(.nav, .note-tag-nav) {
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--blue) 36%, var(--ink));
+  font-weight: 560;
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading:hover > :is(.nav, .note-tag-nav) {
+  background: var(--sidebar-item-hover);
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading > :is(.nav, .note-tag-nav) > :is(.ri-icon, .nav-ui-icon) {
+  width: 24px;
+  height: 24px;
+  padding: 3.5px;
+  margin: -3.5px;
+  border-radius: 7px;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  color: var(--blue);
+  --ri-line: inline;
+  --ri-fill: inline;
+  --ri-fill-opacity: .18;
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading > :is(.nav, .note-tag-nav) .nav-label {
+  color: inherit;
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading > :is(.nav, .note-tag-nav) .nav-twisty {
+  color: color-mix(in srgb, var(--blue) 70%, transparent);
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading .nav-add {
+  color: var(--muted);
+}
+html[data-ui-style][data-theme] .shell > header > nav .has-active-child > .nav-heading .nav-add:hover {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  color: var(--blue);
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-group.has-active-doc > .tree-library-row:not(.is-row-active) {
+  color: color-mix(in srgb, var(--blue) 68%, var(--ink));
+  font-weight: 540;
+}
+html[data-ui-style][data-theme] .shell > header > nav .tree-library-group.has-active-doc > .tree-library-row:not(.is-row-active) > .tree-library-toggle::before {
+  border-color: var(--blue);
+}

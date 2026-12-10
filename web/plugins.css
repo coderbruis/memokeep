@@ -1,9 +1,9 @@
 /* Plugin capabilities share the same visibility rules as edition capabilities. */
 #sidebarFootPlugins[hidden] { display: none !important; }
 html .shell > header :is(#sidebarFootPlugins, #sidebarFootSettings).active { background: var(--selected); color: var(--blue); }
-html[data-plugins-off~="statistics"] :is([data-view="statistics"], [data-view="growth"], [data-view-link="statistics"], [data-view-link="growth"], [data-plugin="statistics"]),
+html[data-plugins-off~="statistics"] :is([data-view="statistics"], [data-view-link="statistics"], [data-plugin="statistics"]),
 html[data-plugins-off~="screenshot"] :is(#captureNoteScreenshot, #captureCardScreenshot, [data-item="screenshot"]),
-html[data-plugins-off~="publish"] :is(#chooseKnowledgeStorageBtn, #knowledgeStoragePath, #knowledgeSyncHint, .settings-card:has(#chooseKnowledgeStorageBtn)),
+html[data-plugins-off~="publish"] :is(#chooseKnowledgeStorageBtn, #knowledgeStoragePath, #knowledgeSyncHint, .storage-location),
 html[data-plugins-off~="windows"] :is([data-tree-action="open-window"], [data-card-menu-action="open-window"]),
 html[data-plugins-off~="editor"] :is([data-table-floating-action="fitTableWidth"], .note-image-tools, .note-image-context-menu, .note-table-resize-guide, .note-table-resize-hint, .note-code-toolbar, #noteCodeStylePanel, #noteCodeActionMenu, #noteCodeLanguagePanel),
 html[data-plugins-off~="free-review"] [data-plugin="free-review"] { display: none !important; }

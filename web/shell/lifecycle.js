@@ -220,7 +220,6 @@
       else env.renderCardWorkspace(true);
       if (view === 'pluginsView') actions.renderPlugins?.();
       actions.renderEditionPage?.(view?.replace(/View$/, ''));
-      if (view === 'growthView') actions.renderEngagement?.();
       if (view === 'learningView') actions.renderLearningHub?.();
       if (view === 'settingsView') actions.renderSettings();
       if (view === 'trashView') actions.renderTrash();

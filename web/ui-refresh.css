@@ -58,7 +58,6 @@ html[data-theme] #reviewDialog.rv2 .rv-rates .rating-option small { font-size: v
 html[data-theme] .view > nav.stats-tabs { display: flex; flex-direction: row; flex-wrap: nowrap; grid-template-columns: none; gap: 4px; width: max-content; margin: 0 0 16px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--sidebar, var(--canvas)); }
 html[data-theme] .stats-tabs button { min-height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 500; box-shadow: none; }
 html[data-theme] .stats-tabs button[aria-current="true"] { background: var(--canvas); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-html[data-theme] #growthView > .stats-tabs { margin: 0 0 16px; }
 
 /* —— 笔记列表：多级缩进、更清楚的圆点、项目之间留点空 —— */
 html[data-theme] #noteRichEditor .ql-editor :is(ol, ul) { margin: 4px 0 10px; padding-left: 0.2em; }

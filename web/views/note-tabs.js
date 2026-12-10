@@ -197,7 +197,9 @@
       const tabs = state.tabs.filter(tab => tab.id !== 'new' && (tab.draftDocument || lookup.document(tab.id)));
       const show = tabs.length > 0 || pageItems.length > 0;
       strip.hidden = !show;
-      if (!show) { if (strip.childElementCount) strip.replaceChildren(); return; }
+      // 第一个标签是当前页时，内容区左上角不留圆角，和标签连成一片（themes.css）。外壳上不用 :has()，这里写属性。
+      const shell = strip.closest('.shell');
+      if (!show) { shell?.removeAttribute('data-first-tab-active'); if (strip.childElementCount) strip.replaceChildren(); return; }
       const escape = value => actions.escapeHtml(String(value)).replace(/"/g, '&quot;');
       const noteItems = tabs.map(tab => {
         const doc = tab.draftDocument || lookup.document(tab.id), title = doc?.title || '未命名笔记', recent = tab.id === lastActiveId;
@@ -207,6 +209,7 @@
       const items = [...pageItems, ...noteItems], ordered = actions.orderWorkspaceTabs?.(items) || items;
       if (!strip.querySelector('.workspace-open-tabs-list')) strip.innerHTML = '<div class="workspace-open-tabs-list" role="tablist" aria-label="已打开的标签" data-tauri-drag-region></div><button type="button" class="workspace-open-tab-add" data-new-open-tab aria-label="新建笔记" title="新建笔记"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button>';
       renderTabItems(strip.querySelector('.workspace-open-tabs-list'), ordered.map(item => item.markup));
+      shell?.toggleAttribute('data-first-tab-active', Boolean(strip.querySelector('.workspace-open-tabs-list')?.firstElementChild?.classList.contains('is-active')));
       strip.querySelector('[data-new-open-tab]').disabled = state.actionPending;
       if (!strip.dataset.bound) {
         strip.dataset.bound = 'true';

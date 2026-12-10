@@ -96,7 +96,8 @@
     }
 
     // ---------- 本段计时与段间休息 ----------
-    const minutes = () => rhythm()?.segmentMinutes(settings()) || 0;
+    // 复习中的段间休息已经交给番茄钟（设置里不再有「每段时长」，design/prototype/settings-simplify-20261209.html），这里不再计时。
+    const minutes = () => 0;
     function touchSegment(at = now()) {
       if (!segment.startedAt || at - segment.lastSeen > STALE_MS) segment = { startedAt: at, lastSeen: at, index: segment.startedAt && at - segment.lastSeen <= STALE_MS ? segment.index : 0 };
       segment.lastSeen = at;

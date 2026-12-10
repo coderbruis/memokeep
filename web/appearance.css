@@ -120,8 +120,8 @@ html[data-theme] #cardsView :is(.card-tag-options label:hover,.card-tag-filter[o
 html[data-theme] .shell>header .nav.active .nav-ui-icon { color:var(--blue); }
 html[data-theme] .shell>header .nav:hover:not(.active) .nav-ui-icon { color:var(--ink); }
 html[data-theme] :is(.tree-library.active,.tree-document.active,.card-tree-row.selected .card-tree-label,.card-tree-row.selected .card-tree-chevron) { color:var(--blue); }
-html[data-theme] .tree-library-row:has(>.tree-library.active)>.tree-library-toggle::before { border-color:var(--blue); }
-html[data-theme] :is(.tree-library-row:has(>.tree-library.active),.tree-document-row:has(>.tree-document.active),.card-tree-row.selected) { background:var(--selected); }
+html[data-theme] .tree-library-row.is-row-active>.tree-library-toggle::before { border-color:var(--blue); }
+html[data-theme] :is(.tree-library-row.is-row-active,.tree-document-row.is-row-active,.card-tree-row.selected) { background:var(--selected); }
 html[data-theme] :is(.doc-icon,.card-tree-row.nested svg) { color:var(--blue); }
 html[data-theme] .doc-icon { background:var(--selected); }
 html[data-theme] :is(.tree-library-row,.tree-document-row,.card-tree-row) .tree-more:is(:hover,.menu-open) { color:var(--blue);background:var(--selected); }
@@ -156,7 +156,7 @@ html[data-theme] :is(.tree-library.active,.tree-document.active,.card-tree-row.s
 html[data-theme] .tree-document-row { margin-left:36px; }
 html[data-theme] .card-tree-row:has([data-card-scope=notebook]) { padding-left:18px; }
 html[data-theme] :is(.tree-library-row,.tree-document-row,.card-tree-row) { border-radius:5px; }
-html[data-theme] :is(.tree-library-row:hover:not(:has(.active)),.tree-document-row:hover:not(:has(.active)),.card-tree-row:hover:not(.selected)) { background:var(--hover); }
+html[data-theme] :is(.tree-library-row:hover:not(.is-row-active),.tree-document-row:hover:not(.is-row-active),.card-tree-row:hover:not(.selected)) { background:var(--hover); }
 html[data-theme] :is(.tree-library,.tree-document,.card-tree-label):focus-visible { outline:2px solid var(--blue);outline-offset:-2px; }
 /* Direct-card directory actions use the active theme without promoting note creation. */
 html[data-theme] #cardsView #newCardBtn { background: var(--blue); color: var(--canvas); border-color: var(--blue); }
@@ -164,3 +164,76 @@ html[data-theme] #cardsView #newCardBtn:hover { background: color-mix(in srgb, v
 html[data-theme] #cardsView #cardStartReviewBtn { background: var(--canvas); color: var(--ink); border: 1px solid var(--line); }
 html[data-theme] #cardsView #cardStartReviewBtn:hover:not(:disabled) { background: var(--hover); }
 html[data-theme] #cardsView .card-empty-state .card-import-action { background: transparent; color: var(--muted); }
+/* 界面风格：经典 + 五套（themes.css）。小样画底色、侧栏面板、内容区和主卡片。 */
+[data-appearance-palette][hidden] { display:none!important; }
+.appearance-styles { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px; }
+.appearance-style { position:relative;display:grid;gap:10px;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;background:var(--canvas);color:var(--ink);font-size:13px; }
+.appearance-style:hover { border-color:var(--blue); }
+.appearance-style[aria-checked=true] { border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);background:var(--selected); }
+.appearance-style[aria-checked=true] .appearance-check { visibility:visible; }
+.appearance-style-sample { display:grid;grid-template-columns:28% 1fr;gap:5px;height:64px;padding:5px;border-radius:8px;background:var(--s-wall);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent); }
+.appearance-style-sample[data-sample=classic] { gap:0;padding:0;overflow:hidden; }
+.appearance-style-sample i { display:block;border-radius:5px; }
+.appearance-style-sample[data-sample=classic] i { border-radius:0; }
+.appearance-style-sample .d { background:var(--s-dock); }
+.appearance-style-sample .s { display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:1fr 1fr;gap:4px;padding:6px;background:var(--s-stage); }
+.appearance-style-sample .s b { grid-row:span 2;border-radius:4px;background:var(--s-hero); }
+.appearance-style-sample .s em { border-radius:3px;background:color-mix(in srgb,var(--s-pop) 55%,#fff);box-shadow:inset 0 0 0 1px #00000010; }
+.appearance-style-sample[data-sample=lilac] .s b { background:linear-gradient(120deg,#e3d4ff,#f7d6ec 55%,#ffe4c9); }
+.appearance-style-sample[data-sample=azure] .s b { background:linear-gradient(135deg,#3a5cff,#7b5cff); }
+.appearance-style-sample[data-sample=ink] .s b { background:linear-gradient(168deg,#1d3a94,#3c6ad6 36%,#9cb0d8 62%,#eea56c); }
+.appearance-style-sample[data-sample=mint] .s b { background:linear-gradient(135deg,#74cdcf,#3a9aa3); }
+.appearance-style-sample[data-sample=deep] .s b { background:linear-gradient(135deg,#10243b,#116a7c); }
+.appearance-style-note, #appearanceStyleNote { margin:12px 0 0 !important;font-size:12px; }
+@media(max-width:760px) { .appearance-styles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* ---------- 精简后的设置页：通用 / 复习 / 数据 三个分区，每个分区几块小节（design/prototype/settings-simplify-20261209.html） ---------- */
+html #settingsView .settings-content > section { margin: 0; padding: 0; border: 0; }
+html #settingsView .settings-content .settings-page-title { margin: 0 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
+html #settingsView .settings-content .settings-group-title { margin: 26px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+html #settingsView .settings-content > .vs-page { max-width: 760px; }
+html #settingsView .settings-content > section > .vs-box { margin-top: 14px; }
+html #settingsView .settings-content > .settings-page-head + .appearance-panel .settings-group-title { margin-top: 12px; }
+/* 外观 */
+html #settingsView .appearance-panel { max-width: 760px; }
+html #settingsView .appearance-panel .appearance-mode { margin: 0; }
+html #settingsView .appearance-palette-more { margin-top: 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+html #settingsView .appearance-palette-more > summary,
+html #settingsView .vs-advanced > summary { padding: 11px 16px; color: var(--muted); font-size: 12.5px; cursor: pointer; list-style-position: inside; }
+html #settingsView .appearance-palette-more > summary:hover,
+html #settingsView .vs-advanced > summary:hover { color: var(--ink); }
+html #settingsView .appearance-palette-more[open] { padding-bottom: 14px; }
+html #settingsView .appearance-palette-more > #appearanceThemes { padding: 0 14px; }
+html #settingsView .appearance-footer { margin-top: 8px; }
+/* 编辑：划词制卡一行 */
+html #settingsView .note-editing-settings .note-selection-preference-row { padding: 10px 16px; min-height: 56px; border-radius: 12px; }
+html #settingsView .note-editing-settings .note-selection-preference-control { flex-direction: row; gap: 10px; }
+/* 「高级」与折叠行 */
+html #settingsView .settings-content > .vs-page > .vs-advanced { margin-top: 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+html #settingsView .vs-advanced > .vs-box { box-shadow: none; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; }
+html #settingsView .vs-advanced > .vs-box > :is(.vs-row, .vs-scale) + :is(.vs-row, .vs-scale) { border-top: 1px solid var(--line); }
+html #settingsView .vs-box > .reminder-more { border-top: 1px solid var(--line); }
+html #settingsView .vs-box > .reminder-more > .vs-row { border-top: 1px solid var(--line); }
+html #settingsView .reminder-more .time-row { display: flex; flex-wrap: wrap; gap: 16px; }
+html #settingsView .reminder-more .time-row label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+html #settingsView .reminder-more .time-row input { width: auto; margin: 0; }
+html #settingsView .vs-scale { padding: 12px 16px; }
+/* 数据 */
+html #settingsView .settings-row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+html #settingsView .vs-row.storage-location { padding: 10px 16px; border-bottom: 0; }
+html #settingsView .vs-row.storage-location small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html #settingsView .settings-data [data-backup-status].is-stale { color: #b7791f; }
+html[data-appearance="dark"] #settingsView .settings-data [data-backup-status].is-stale { color: #f2c46b; }
+html #settingsView .settings-data .data-summary { margin: 0; padding: 0 16px 10px; }
+html #settingsView #dataAdvancedActions button { height: 32px; }
+/* 语音词库弹窗 */
+html #settingsView .voice-terms-dialog { width: min(860px, calc(100vw - 48px)); max-height: calc(100dvh - 64px); padding: 22px 24px 24px; overflow: auto; background: var(--canvas); color: var(--ink); }
+html #settingsView .voice-terms-dialog .vs-group { margin: 0; }
+html #settingsView .voice-terms-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+html #settingsView .voice-terms-head h2 { margin: 0; font-size: 20px; }
+html #settingsView .settings-navigation [hidden] { display: none !important; }
+html #settingsView .note-editing-settings { max-width: 760px; }
+html #settingsView .vs-row.is-disabled { opacity: .5; pointer-events: none; }
+html #settingsView .appearance-panel .appearance-mode { min-height: 56px; padding: 10px 16px; border: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+html #settingsView .appearance-panel .appearance-heading { margin: 18px 0 10px; }
+html #settingsView .appearance-panel .appearance-heading h3 { font-size: 14px; }

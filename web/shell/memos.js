@@ -90,6 +90,130 @@
       return '之后';
     }
 
+    const MEMO_FILTER_TITLES = { all: '全部', today: '今天', upcoming: '计划', completed: '已完成' };
+    let memoDetailSaveTimer = null;
+    let memoQuickWhen = '';
+    let memoQuickPriority = 'normal';
+    let pendingDetailPatch = null;
+
+    function flushMemoDetailPatch() {
+      env.clearTimeout(memoDetailSaveTimer);
+      memoDetailSaveTimer = null;
+      if (!pendingDetailPatch) return Promise.resolve();
+      const { id, patch } = pendingDetailPatch;
+      pendingDetailPatch = null;
+      return saveMemoDetailPatch(id, patch);
+    }
+
+    function renderMemoDetail(visible) {
+      const pane = config.$('#memoDetailPane');
+      if (!pane) return;
+      const e = actions.escapeHtml;
+      let memo = state.memos.selectedMemoId ? visible.find(item => item.id === state.memos.selectedMemoId) || null : null;
+      if (!memo && visible.length) {
+        memo = visible[0];
+        state.memos.selectedMemoId = memo.id;
+      }
+      if (!memo) {
+        delete pane.dataset.memoId;
+        pane.innerHTML = '<div class="memo-detail-empty"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg><p>选中一条提醒查看或编辑详情</p></div>';
+        return;
+      }
+      // 正在输入同一条提醒的标题或备注时，避免重建 DOM 打断光标。
+      const active = env.document.activeElement;
+      if (pane.dataset.memoId === memo.id && active && pane.contains(active) && (active.id === 'memoDetailTitle' || active.id === 'memoDetailNotes')) {
+        const badgeText = pane.querySelector('[data-memo-detail-time-text]');
+        if (badgeText) badgeText.textContent = memo.remindAt ? actions.memoDateLabel(memo) : '未设置提醒时间';
+        return;
+      }
+      pane.dataset.memoId = memo.id;
+      const isOverdue = !memo.completed && memo.remindAt && actions.memoTimestamp(memo) < config.now();
+      const hasRichHtml = /<(?:img|ul|ol|h[1-6]|strong|em|blockquote|pre|code|a|u|s)\b/i.test(memo.notes || '');
+      const plainNotes = actions.memoContentText(memo.notes || '');
+      const remindLocal = memo.remindAt ? actions.toDateTimeLocal(memo.remindAt) : '';
+      pane.innerHTML = `
+        <div class="memo-detail-top">
+          <span class="memo-detail-time${isOverdue ? ' overdue' : ''}" data-memo-detail-time><svg aria-hidden="true"><use href="#icon-bell"></use></svg><span data-memo-detail-time-text>${e(memo.remindAt ? actions.memoDateLabel(memo) : '未设置提醒时间')}</span></span>
+          <div class="memo-detail-top-acts">
+            ${!memo.completed && memo.remindAt ? `<button type="button" class="memo-detail-btn" data-memo-detail-action="snooze">延后 10 分</button>` : ''}
+            <button type="button" class="memo-detail-btn" data-memo-detail-action="dialog" title="打开富文本与图片编辑器">富文本</button>
+          </div>
+        </div>
+        <input type="text" id="memoDetailTitle" class="memo-detail-title" value="${e(memo.title || '')}" maxlength="120" placeholder="提醒标题" autocomplete="off">
+        ${hasRichHtml
+          ? `<div class="memo-detail-rich-hint"><p>${e(plainNotes || '此提醒包含富文本或图片内容')}</p><button type="button" class="memo-detail-btn" data-memo-detail-action="dialog">在富文本编辑器中查看和修改</button></div>`
+          : `<textarea id="memoDetailNotes" class="memo-detail-notes" placeholder="补充备注、步骤或链接…">${e(plainNotes)}</textarea>`}
+        <div class="memo-detail-meta">
+          <label class="memo-meta-row"><span>提醒时间</span><span class="memo-meta-time"><input type="datetime-local" id="memoDetailRemindAt" value="${e(remindLocal)}">${remindLocal ? '<button type="button" class="memo-meta-clear" data-memo-detail-action="clear-time" title="清除提醒时间">×</button>' : ''}</span></label>
+          <label class="memo-meta-row"><span>重复周期</span><select id="memoDetailRepeat"><option value="none"${(memo.repeat || 'none') === 'none' ? ' selected' : ''}>不重复</option><option value="daily"${memo.repeat === 'daily' ? ' selected' : ''}>每天</option><option value="weekly"${memo.repeat === 'weekly' ? ' selected' : ''}>每周</option><option value="monthly"${memo.repeat === 'monthly' ? ' selected' : ''}>每月</option></select></label>
+          <label class="memo-meta-row"><span>优先级</span><select id="memoDetailPriority"><option value="normal"${(memo.priority || 'normal') === 'normal' ? ' selected' : ''}>普通</option><option value="medium"${memo.priority === 'medium' ? ' selected' : ''}>中</option><option value="high"${memo.priority === 'high' ? ' selected' : ''}>高</option></select></label>
+        </div>
+        <div class="memo-detail-foot">
+          <span class="memo-detail-status">仅存本机 · 自动保存</span>
+          <button type="button" class="memo-detail-btn danger" data-memo-detail-action="delete">删除</button>
+        </div>
+      `;
+    }
+
+    async function saveMemoDetailPatch(memoId, patch) {
+      const existing = env.application.state.memos.byId(memoId);
+      if (!existing) return;
+      const timestamp = new Date().toISOString();
+      const nextRemindAt = 'remindAt' in patch ? patch.remindAt : existing.remindAt;
+      const fields = {
+        title: ('title' in patch ? patch.title : existing.title).trim() || existing.title,
+        notes: 'notes' in patch ? patch.notes : (existing.notes || ''),
+        remindAt: nextRemindAt,
+        repeat: nextRemindAt ? ('repeat' in patch ? patch.repeat : (existing.repeat || 'none')) : 'none',
+        priority: 'priority' in patch ? patch.priority : (existing.priority || 'normal'),
+        tags: existing.tags || [],
+        notifiedFor: existing.remindAt === nextRemindAt ? existing.notifiedFor : null,
+        popupShownFor: existing.remindAt === nextRemindAt ? existing.popupShownFor : null,
+        updatedAt: timestamp
+      };
+      await env.application.operations.memos.upsert(existing, fields, timestamp);
+      actions.renderMemos();
+      actions.scheduleMemoReminders();
+    }
+
+    async function quickAddMemo() {
+      const input = config.$('#memoQuickTitle');
+      const title = (input?.value || '').trim();
+      if (!title) return;
+      let remindAt = null;
+      const when = memoQuickWhen || (state.memos.activeMemoFilter === 'today' ? 'today' : state.memos.activeMemoFilter === 'upcoming' ? 'tomorrow' : '');
+      if (when === 'today') {
+        const d = new Date(config.now());
+        if (d.getHours() < 20) d.setHours(20, 0, 0, 0);
+        else d.setTime(config.now() + 60 * 60 * 1000);
+        remindAt = d.toISOString();
+      } else if (when === 'tomorrow') {
+        const d = new Date(config.now());
+        d.setDate(d.getDate() + 1);
+        d.setHours(9, 0, 0, 0);
+        remindAt = d.toISOString();
+      }
+      const timestamp = new Date().toISOString();
+      const beforeIds = new Set(env.application.state.memos.all.map(m => m.id));
+      await env.application.operations.memos.upsert(null, {
+        title,
+        notes: '',
+        remindAt,
+        repeat: 'none',
+        priority: memoQuickPriority,
+        tags: [],
+        notifiedFor: null,
+        popupShownFor: null,
+        updatedAt: timestamp
+      }, timestamp);
+      if (input) input.value = '';
+      const created = env.application.state.memos.all.find(m => !beforeIds.has(m.id));
+      if (created) state.memos.selectedMemoId = created.id;
+      actions.renderMemos();
+      actions.scheduleMemoReminders();
+      input?.focus();
+    }
+
     function renderMemos() {
       const host = config.$('#memoList');
       if (!host) return;
@@ -97,12 +221,16 @@
       const today = openMemos.filter(memo => memo.remindAt && actions.todayKey(actions.memoTimestamp(memo)) === actions.todayKey());
       const overdue = openMemos.filter(memo => memo.remindAt && actions.memoTimestamp(memo) < config.now());
       const counts = { all: openMemos.length, today: today.length, upcoming: openMemos.filter(memo => memo.remindAt && actions.memoTimestamp(memo) > config.now()).length, completed: env.application.state.memos.all.filter(memo => memo.completed).length };
-      config.$$('#memoFilterChips [data-memo-count]').forEach(node => { const count = counts[node.dataset.memoCount]; node.textContent = count; node.hidden = !count; });
+      config.$$('#memoFilterChips [data-memo-count], #memoSidebarSubmenu [data-memo-count]').forEach(node => { const count = counts[node.dataset.memoCount]; node.textContent = count; node.hidden = !count; });
       const navBadge = config.$('#memoNavBadge');
       const attentionCount = new Set([...today, ...overdue].map(memo => memo.id)).size;
       navBadge.textContent = attentionCount;
       navBadge.classList.toggle('hidden', attentionCount === 0);
-      config.$$('#memoFilterChips [data-memo-filter]').forEach(button => { const active = button.dataset.memoFilter === state.memos.activeMemoFilter; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+      config.$$('#memoFilterChips [data-memo-filter], #memoSidebarSubmenu [data-memo-filter]').forEach(button => { const active = button.dataset.memoFilter === state.memos.activeMemoFilter; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+      const heading = config.$('#memoViewHeading');
+      if (heading) heading.textContent = MEMO_FILTER_TITLES[state.memos.activeMemoFilter] || '提醒';
+      const quickInput = config.$('#memoQuickTitle');
+      if (quickInput) quickInput.placeholder = `添加提醒到「${MEMO_FILTER_TITLES[state.memos.activeMemoFilter] || '提醒'}」，回车保存…`;
       const menu = config.$('#memoRowMenu');
       if (menu?.matches(':popover-open')) menu.hidePopover();
 
@@ -117,8 +245,13 @@
       || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
       if (!visible.length) {
-        host.innerHTML = `<div class="memo-empty"><svg aria-hidden="true" viewBox="0 0 48 48"><path d="M12 5h24a4 4 0 0 1 4 4v22L28 43H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4Z"/><path d="M28 43V35a4 4 0 0 1 4-4h8M16 16h16M16 24h10"/></svg><h2>${query ? '未找到备忘录' : state.memos.activeMemoFilter === 'completed' ? '暂无已完成事项' : state.memos.activeMemoFilter === 'today' ? '今天暂无备忘录' : state.memos.activeMemoFilter === 'upcoming' ? '暂无计划事项' : '暂无备忘录'}</h2></div>`;
+        host.innerHTML = `<div class="memo-empty"><svg aria-hidden="true" viewBox="0 0 48 48"><path d="M12 5h24a4 4 0 0 1 4 4v22L28 43H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4Z"/><path d="M28 43V35a4 4 0 0 1 4-4h8M16 16h16M16 24h10"/></svg><h2>${query ? '未找到提醒' : state.memos.activeMemoFilter === 'completed' ? '暂无已完成事项' : state.memos.activeMemoFilter === 'today' ? '今天暂无提醒' : state.memos.activeMemoFilter === 'upcoming' ? '暂无计划事项' : '暂无提醒'}</h2></div>`;
+        renderMemoDetail([]);
         return;
+      }
+
+      if (!state.memos.selectedMemoId || !visible.some(item => item.id === state.memos.selectedMemoId)) {
+        state.memos.selectedMemoId = visible[0].id;
       }
 
       const groupOrder = ['已逾期', '今天', '之后', '无日期', '已完成'];
@@ -136,14 +269,17 @@
           const tagHtml = (memo.tags || []).slice(0, 1).map(tag => `<span class="memo-tag">${actions.escapeHtml(tag)}</span>`).join('');
           const isOverdue = !memo.completed && memo.remindAt && actions.memoTimestamp(memo) < config.now();
           const dateLabel = actions.memoDateLabel(memo).replace(/^今天 /, '');
-          return `<article class="memo-item${memo.completed ? ' completed' : ''}${isOverdue ? ' overdue' : ''}" data-memo-id="${actions.escapeHtml(memo.id)}">
-          <button type="button" class="memo-check" data-memo-action="toggle" aria-label="${memo.completed ? '标记为未完成' : '完成备忘录'}" aria-pressed="${Boolean(memo.completed)}"><svg aria-hidden="true"><use href="#icon-check"></use></svg></button>
-          <button type="button" class="memo-item-main" data-memo-action="edit"><span class="memo-item-title"><strong>${actions.escapeHtml(memo.title)}</strong>${tagHtml}${memo.priority && memo.priority !== 'normal' ? `<svg class="memo-priority ${actions.escapeHtml(memo.priority)}" role="img" aria-label="${config.memoPriorityLabels[memo.priority] || '优先级'}"><use href="#icon-flag"></use></svg>` : ''}${repeatLabel ? `<svg class="memo-row-repeat" role="img" aria-label="${repeatLabel}"><use href="#icon-repeat-2"></use></svg>` : ''}</span></button>
+          const isSelected = memo.id === state.memos.selectedMemoId;
+          const priClass = memo.priority && memo.priority !== 'normal' ? ` priority-${actions.escapeHtml(memo.priority)}` : '';
+          return `<article class="memo-item${memo.completed ? ' completed' : ''}${isOverdue ? ' overdue' : ''}${isSelected ? ' selected' : ''}" data-memo-id="${actions.escapeHtml(memo.id)}">
+          <button type="button" class="memo-check${priClass}" data-memo-action="toggle" aria-label="${memo.completed ? '标记为未完成' : '完成备忘录'}" aria-pressed="${Boolean(memo.completed)}"><svg aria-hidden="true"><use href="#icon-check"></use></svg></button>
+          <button type="button" class="memo-item-main" data-memo-action="select"><span class="memo-item-title"><strong>${actions.escapeHtml(memo.title)}</strong>${tagHtml}${repeatLabel ? `<svg class="memo-row-repeat" role="img" aria-label="${repeatLabel}"><use href="#icon-repeat-2"></use></svg>` : ''}</span></button>
           <span class="memo-time${isOverdue ? ' overdue' : ''}">${memo.remindAt ? `<svg aria-hidden="true"><use href="#icon-bell"></use></svg>${actions.escapeHtml(dateLabel)}` : ''}</span>
           <button type="button" class="memo-more" data-memo-action="more" aria-label="更多操作" aria-haspopup="true" aria-expanded="false" aria-controls="memoRowMenu"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
         </article>`;
         }).join('')}</div>
     </section>`).join('');
+      renderMemoDetail(visible);
     }
 
     function serializeMemoContent() {
@@ -465,12 +601,99 @@
         catch { /* The native picker may already be open. */ }
       };
       config.$('#memoSearch').oninput = actions.renderMemos;
-      config.$('#memoFilterChips').onclick = event => {
+      const selectFilter = event => {
         const button = event.target.closest('[data-memo-filter]');
         if (!button) return;
         state.memos.activeMemoFilter = button.dataset.memoFilter;
-        actions.renderMemos();
+        if (config.$('#memosView')?.classList.contains('hidden')) actions.showView('memos');
+        else actions.renderMemos();
       };
+      config.$('#memoFilterChips').onclick = selectFilter;
+      const sidebarSubmenu = config.$('#memoSidebarSubmenu');
+      if (sidebarSubmenu) sidebarSubmenu.onclick = selectFilter;
+
+      const quickAdd = config.$('#memoQuickAdd');
+      if (quickAdd) {
+        const syncQuickChips = () => {
+          quickAdd.querySelectorAll('[data-memo-qa-when]').forEach(btn => {
+            const on = btn.dataset.memoQaWhen === memoQuickWhen;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', String(on));
+          });
+          const priBtn = quickAdd.querySelector('[data-memo-qa-priority]');
+          if (priBtn) {
+            const on = memoQuickPriority === 'high';
+            priBtn.classList.toggle('active', on);
+            priBtn.setAttribute('aria-pressed', String(on));
+          }
+        };
+        quickAdd.addEventListener('click', event => {
+          const whenBtn = event.target.closest('[data-memo-qa-when]');
+          if (whenBtn) {
+            memoQuickWhen = memoQuickWhen === whenBtn.dataset.memoQaWhen ? '' : whenBtn.dataset.memoQaWhen;
+            syncQuickChips();
+            config.$('#memoQuickTitle')?.focus();
+            return;
+          }
+          const priBtn = event.target.closest('[data-memo-qa-priority]');
+          if (priBtn) {
+            memoQuickPriority = memoQuickPriority === 'high' ? 'normal' : 'high';
+            syncQuickChips();
+            config.$('#memoQuickTitle')?.focus();
+          }
+        });
+        config.$('#memoQuickTitle')?.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          void quickAddMemo();
+        });
+      }
+
+      const detailPane = config.$('#memoDetailPane');
+      if (detailPane) {
+        detailPane.addEventListener('click', async event => {
+          const btn = event.target.closest('[data-memo-detail-action]');
+          if (!btn) return;
+          await flushMemoDetailPatch();
+          const memo = env.application.state.memos.byId(state.memos.selectedMemoId);
+          if (!memo) return;
+          const act = btn.dataset.memoDetailAction;
+          if (act === 'snooze') void actions.snoozeMemo(memo);
+          else if (act === 'dialog') void actions.openMemoDialog(memo);
+          else if (act === 'clear-time') void saveMemoDetailPatch(memo.id, { remindAt: null, repeat: 'none' });
+          else if (act === 'delete') void actions.deleteMemo(memo.id);
+        });
+        detailPane.addEventListener('input', event => {
+          const memoId = state.memos.selectedMemoId;
+          if (!memoId) return;
+          if (event.target.id === 'memoDetailTitle' || event.target.id === 'memoDetailNotes') {
+            if (pendingDetailPatch && pendingDetailPatch.id !== memoId) void flushMemoDetailPatch();
+            const field = event.target.id === 'memoDetailTitle' ? 'title' : 'notes';
+            pendingDetailPatch = { id: memoId, patch: { ...(pendingDetailPatch?.patch || {}), [field]: event.target.value } };
+            env.clearTimeout(memoDetailSaveTimer);
+            memoDetailSaveTimer = env.setTimeout(() => { void flushMemoDetailPatch(); }, 350);
+          }
+        });
+        detailPane.addEventListener('focusout', event => {
+          if (event.target.id === 'memoDetailTitle' || event.target.id === 'memoDetailNotes') {
+            void flushMemoDetailPatch();
+          }
+        });
+        detailPane.addEventListener('change', event => {
+          const memoId = state.memos.selectedMemoId;
+          if (!memoId) return;
+          if (event.target.id === 'memoDetailRemindAt') {
+            const val = event.target.value;
+            const parsed = val ? new Date(val) : null;
+            if (parsed && !Number.isFinite(parsed.getTime())) return;
+            void saveMemoDetailPatch(memoId, { remindAt: parsed ? parsed.toISOString() : null });
+          } else if (event.target.id === 'memoDetailRepeat') {
+            void saveMemoDetailPatch(memoId, { repeat: event.target.value });
+          } else if (event.target.id === 'memoDetailPriority') {
+            void saveMemoDetailPatch(memoId, { priority: event.target.value });
+          }
+        });
+      }
       let memoMenuTrigger = null;
       config.$('#memoRowMenu').addEventListener('toggle', event => memoMenuTrigger?.setAttribute('aria-expanded', String(event.newState === 'open')));
       config.$('#memoRowMenu').addEventListener('keydown', event => {
@@ -510,7 +733,8 @@
           return;
         }
         if (menu.matches(':popover-open')) menu.hidePopover();
-        if (action === 'edit') actions.openMemoDialog(memo);
+        if (action === 'select') { state.memos.selectedMemoId = memo.id; actions.renderMemos(); return; }
+        if (action === 'edit' || action === 'dialog') actions.openMemoDialog(memo);
         if (action === 'toggle') actions.toggleMemoCompletion(memo);
         if (action === 'snooze') actions.snoozeMemo(memo);
         if (action === 'delete') actions.deleteMemo(memo.id);

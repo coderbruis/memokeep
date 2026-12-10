@@ -80,7 +80,13 @@
       const showNameTooltip = target => {
         hideSidebarTooltip();
         const label = target.querySelector('.tree-label-text, .note-tab-title') || target.querySelector(':scope > span') || target;
-        if (!label.getClientRects().length || label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1) return;
+        if (!label.getClientRects().length) return;
+        const row = target.closest('.shell > header :is(.tree-library-row, .tree-document-row, .card-tree-row)');
+        if (row) {
+          // 悬停时名称会给行尾按钮让位（右内边距由 8px 变大）；平时就放得下的名称不算被遮住。
+          const actionSpace = Math.max(0, (parseFloat(window.getComputedStyle(target).paddingRight) || 0) - 8);
+          if (label.scrollWidth <= label.clientWidth + actionSpace + 1) return;
+        } else if (label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1) return;
         const text = label.textContent.trim();
         if (!text) return;
         tooltipTarget = target; tooltipTitle = target.getAttribute('title');
@@ -90,7 +96,6 @@
         sidebarTooltip.textContent = text;
         sidebarTooltip.classList.remove('toolbar-tooltip');
         // 侧栏目录名：在名称原位向右展开、与行同高，不遮住相邻的行。
-        const row = target.closest('.shell > header :is(.tree-library-row, .tree-document-row, .card-tree-row)');
         sidebarTooltip.classList.toggle('in-place', Boolean(row));
         sidebarTooltip.classList.add('name-tooltip', 'visible');
         if (row) {

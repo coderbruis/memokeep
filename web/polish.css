@@ -12,8 +12,7 @@ html[data-theme] ::selection { background: color-mix(in srgb, var(--blue) 22%, t
 /* Sidebar tree: let note names use the full row; the row menu overlays the right edge on hover. */
 html[data-theme] .tree-document-row { grid-template-columns: minmax(0, 1fr); margin-left: 26px; }
 html[data-theme] .tree-document-row > .tree-more { position: absolute; top: 0; right: 2px; }
-html[data-theme] .tree-document-row:is(:hover, :focus-within, :has(> .tree-more.menu-open)) > .tree-document,
-html[data-theme] .tree-document-row:has(> .tree-document.active) > .tree-document { padding-right: 32px; }
+html[data-theme] .tree-document-row:is(:hover, :focus-within, .is-row-active, :has(> .tree-more.menu-open)) > .tree-document { padding-right: 32px; }
 
 /* Cards: one primary action per header; folder path reads as a quiet trail, not a second title bar. */
 html[data-theme] body #cardsView .button-row #newCardBtn { border-color: var(--line); background: var(--canvas); color: var(--ink); }

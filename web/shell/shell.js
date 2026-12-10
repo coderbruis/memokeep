@@ -106,7 +106,7 @@
       config.$('#appConfirmTitle').textContent = '保存笔记更改？';
       const name = documentId === state.editor.editingMarkdownDocumentId ? config.$('#inlineMarkdownNoteTitle')?.value : actions.documentById(documentId)?.title;
       config.$('#appConfirmMessage').textContent = env.noteDraftTab(documentId)
-      ? `“${name || '未命名笔记'}”尚未保存。保存后会加入左侧目录，选择不保存将丢弃这份草稿。`
+      ? `“${name || '未命名笔记'}”尚未保存。保存后会保留在左侧目录，选择不保存将丢弃这份草稿。`
       : '当前笔记有尚未保存的修改。保存后才会生成新的历史版本。';
       config.$('#appConfirmIcon').setAttribute('href', '#icon-history');
       config.$('#appConfirmIconWrap').className = 'app-confirm-icon';
@@ -157,16 +157,39 @@
       button.id === 'sidebarPluginManage' ? section === 'plugins' : button.dataset.viewLink === section));
       actions.syncPluginNavigation?.();
       actions.syncEditionNavigation?.(section);
-      config.$$('#knowledgeTree [data-tree-library]').forEach(button => select(button, 'active',
-      section === 'libraries' && !env.selectedNoteTagId && !state.editor.editingMarkdownDocumentId && button.dataset.treeLibrary === state.knowledge.selectedLibraryId));
-      config.$$('#knowledgeTree [data-tree-document]').forEach(button => select(button, 'active',
-      section === 'libraries' && button.dataset.treeDocument === state.editor.editingMarkdownDocumentId));
+      let hasKnowledgeChild = false;
+      const activeDocGroups = new Set();
+      config.$$('#knowledgeTree [data-tree-library]').forEach(button => {
+        const active = section === 'libraries' && !env.selectedNoteTagId && !state.editor.editingMarkdownDocumentId && button.dataset.treeLibrary === state.knowledge.selectedLibraryId;
+        select(button, 'active', active);
+        button.closest('.tree-library-row')?.classList.toggle('is-row-active', active);
+        if (active) hasKnowledgeChild = true;
+      });
+      config.$$('#knowledgeTree [data-tree-document]').forEach(button => {
+        const active = section === 'libraries' && button.dataset.treeDocument === state.editor.editingMarkdownDocumentId;
+        select(button, 'active', active);
+        button.closest('.tree-document-row')?.classList.toggle('is-row-active', active);
+        if (active) {
+          hasKnowledgeChild = true;
+          const group = button.closest('.tree-library-group');
+          if (group) activeDocGroups.add(group);
+        }
+      });
+      config.$$('#knowledgeTree .tree-library-group').forEach(group => group.classList.toggle('has-active-doc', activeDocGroups.has(group)));
+      config.$('.knowledge-nav-group')?.classList.toggle('has-active-child', hasKnowledgeChild);
       env.syncNoteTagSelection(section);
       const scope = cardEditor ? { type: 'notebook', id: state.editor.editingCardNotebookId } : env.application.cards.runtime.cardScope;
+      let hasCardChild = false;
       config.$$('#cardTree [data-card-scope]').forEach(button => {
         const selected = section === 'cards' && button.dataset.cardScope === scope.type && button.dataset.scopeId === scope.id;
         select(button, 'active', selected);
         button.closest('.card-tree-row').classList.toggle('selected', selected);
+        if (selected) hasCardChild = true;
+      });
+      config.$('.card-nav-group')?.classList.toggle('has-active-child', hasCardChild);
+      config.$('.plan-nav-group')?.classList.toggle('has-active-child', Boolean(config.$('.plan-nav-group .plan-nav-item.active')));
+      config.$$('.shell > header > nav .nav-heading').forEach(heading => {
+        heading.classList.toggle('is-heading-active', Boolean(heading.querySelector(':scope > .nav.active, :scope > .note-tag-nav.active')));
       });
       actions.syncLocateCurrentNoteButton?.();
     }
@@ -193,7 +216,6 @@
       if (name === 'plans') actions.renderPlans?.();
       if (name === 'plugins') actions.renderPlugins?.();
       actions.renderEditionPage?.(name);
-      if (name === 'growth') actions.renderEngagement?.();
       if (name === 'learning') actions.renderLearningHub?.();
       if (name === 'settings') { actions.initializeReminderIntervalPicker(); actions.renderSettings(); }
       actions.syncSidebarSelection();
@@ -316,14 +338,79 @@
         + '<span class="product-search-enter" aria-hidden="true"><svg><use href="#icon-corner-down-left"></use></svg>打开</span></button>';
     }
 
-    function openWorkspaceSearch() {
+    function isInlineSearchVisible() {
+      const box = config.$('#workspaceSearchButton'), input = config.$('#workspaceSearchInlineQuery');
+      if (!box || !input) return false;
+      const rect = box.getBoundingClientRect();
+      return rect.width > 80 && rect.height > 20;
+    }
+
+    function positionWorkspaceSearch() {
+      const dialog = config.$('#workspaceSearchDialog'), box = config.$('#workspaceSearchButton');
+      if (!dialog) return;
+      if (dialog.dataset.anchored === 'sidebar' && box && isInlineSearchVisible()) {
+        const rect = box.getBoundingClientRect();
+        const width = Math.min(400, Math.max(280, env.window.innerWidth - rect.left - 16));
+        const maxHeight = Math.min(520, Math.max(220, env.window.innerHeight - rect.bottom - 20));
+        dialog.style.left = `${Math.round(rect.left)}px`;
+        dialog.style.top = `${Math.round(rect.bottom + 6)}px`;
+        dialog.style.width = `${Math.round(width)}px`;
+        dialog.style.maxHeight = `${Math.round(maxHeight)}px`;
+      } else {
+        dialog.style.left = '';
+        dialog.style.top = '';
+        dialog.style.width = '';
+        dialog.style.maxHeight = '';
+      }
+    }
+
+    function syncInlineSearchChrome() {
+      const inlineInput = config.$('#workspaceSearchInlineQuery');
+      const inlineClear = config.$('#workspaceSearchInlineClear');
+      const kbd = config.$('#workspaceSearchKbd');
       const dialog = config.$('#workspaceSearchDialog');
-      config.$('#workspaceSearchQuery').value = '';
+      const open = Boolean(dialog?.open);
+      const hasValue = Boolean(inlineInput?.value);
+      if (inlineClear) inlineClear.hidden = !hasValue;
+      if (kbd) kbd.hidden = open && dialog?.dataset.anchored === 'sidebar' || hasValue;
+      inlineInput?.setAttribute('aria-expanded', String(open && dialog?.dataset.anchored === 'sidebar'));
+    }
+
+    function closeWorkspaceSearch({ clear = false, blur = false } = {}) {
+      const dialog = config.$('#workspaceSearchDialog');
+      const queryInput = config.$('#workspaceSearchQuery');
+      const inlineInput = config.$('#workspaceSearchInlineQuery');
+      if (clear) {
+        if (queryInput) queryInput.value = '';
+        if (inlineInput) inlineInput.value = '';
+      }
+      if (dialog?.open) dialog.close();
+      if (blur) { inlineInput?.blur(); queryInput?.blur(); }
+      syncInlineSearchChrome();
+    }
+
+    function openWorkspaceSearch({ keepQuery = false } = {}) {
+      const dialog = config.$('#workspaceSearchDialog');
+      const queryInput = config.$('#workspaceSearchQuery');
+      const inlineInput = config.$('#workspaceSearchInlineQuery');
+      if (!dialog || !queryInput) return;
+      const anchored = isInlineSearchVisible();
+      if (!keepQuery) {
+        queryInput.value = '';
+        if (inlineInput) inlineInput.value = '';
+      } else if (inlineInput) {
+        queryInput.value = inlineInput.value;
+      }
       state.shell.workspaceSearchScope = 'all';
       state.shell.workspaceSearchActive = 0;
+      dialog.dataset.anchored = anchored ? 'sidebar' : 'floating';
       actions.renderWorkspaceSearch();
-      dialog.showModal();
-      config.$('#workspaceSearchQuery').focus();
+      if (!dialog.open) dialog.show();
+      positionWorkspaceSearch();
+      syncInlineSearchChrome();
+      const target = anchored && inlineInput ? inlineInput : queryInput;
+      target.focus();
+      if (keepQuery && target.value) target.select();
     }
 
     async function renderWorkspaceSearch() {
@@ -331,6 +418,7 @@
       const scopes = config.$('#workspaceSearchScopes'), count = config.$('#workspaceSearchCount');
       const generation = state.shell.workspaceSearchGeneration = (state.shell.workspaceSearchGeneration || 0) + 1;
       config.$('#workspaceSearchClear').hidden = !query;
+      syncInlineSearchChrome();
       if (!terms.length) {
         state.shell.workspaceSearchRenderedQuery = query;
         const libraries = state.persistence.data.knowledgeBases || [];
@@ -403,7 +491,8 @@
         option.setAttribute('aria-selected', String(selected));
         if (selected) current = option;
       });
-      const input = config.$('#workspaceSearchQuery');
+      const dialog = config.$('#workspaceSearchDialog');
+      const input = dialog?.dataset.anchored === 'sidebar' ? (config.$('#workspaceSearchInlineQuery') || config.$('#workspaceSearchQuery')) : config.$('#workspaceSearchQuery');
       if (current) input.setAttribute('aria-activedescendant', current.id); else input.removeAttribute('aria-activedescendant');
       if (scroll) current?.scrollIntoView({ block: 'nearest' });
     }
@@ -413,7 +502,9 @@
       state.shell.workspaceSearchActive = 0;
       actions.renderWorkspaceSearch();
       config.$('#workspaceSearchResults').scrollTop = 0;
-      config.$('#workspaceSearchQuery').focus();
+      const dialog = config.$('#workspaceSearchDialog');
+      const input = dialog?.dataset.anchored === 'sidebar' ? (config.$('#workspaceSearchInlineQuery') || config.$('#workspaceSearchQuery')) : config.$('#workspaceSearchQuery');
+      input?.focus();
     }
 
     async function openWorkspaceSearchResult(index) {
@@ -421,7 +512,7 @@
       if (!dialog.open || config.$('#workspaceSearchQuery').value !== state.shell.workspaceSearchRenderedQuery) return;
       const entry = state.shell.workspaceSearchEntries?.[index];
       if (!entry) return;
-      dialog.close();
+      closeWorkspaceSearch({ clear: true, blur: true });
       if (entry.hit && actions.openNoteAtText) {
         await actions.openNoteAtText(entry.hit.noteId, entry.hit.quote, entry.hit.text);
         return;
@@ -445,12 +536,112 @@
     }
 
     function bindWorkspaceSearch() {
-      const input = config.$('#workspaceSearchQuery'), list = config.$('#workspaceSearchResults'), dialog = config.$('#workspaceSearchDialog');
+      const input = config.$('#workspaceSearchQuery'), inlineInput = config.$('#workspaceSearchInlineQuery');
+      const inlineClear = config.$('#workspaceSearchInlineClear'), searchBox = config.$('#workspaceSearchButton');
+      const list = config.$('#workspaceSearchResults'), dialog = config.$('#workspaceSearchDialog');
       if (!input || !list || !dialog) return;
       const rerender = () => { state.shell.workspaceSearchActive = 0; list.scrollTop = 0; return actions.renderWorkspaceSearch(); };
-      input.oninput = () => { env.clearTimeout(state.shell.workspaceSearchTimer); state.shell.workspaceSearchTimer = env.setTimeout(rerender, 100); };
-      config.$('#workspaceSearchClear').onclick = () => { input.value = ''; env.clearTimeout(state.shell.workspaceSearchTimer); rerender(); input.focus(); };
+      const scheduleRender = () => { env.clearTimeout(state.shell.workspaceSearchTimer); state.shell.workspaceSearchTimer = env.setTimeout(rerender, 100); };
+      const handleKeydown = async (event, activeEl) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        const total = state.shell.workspaceSearchEntries?.length || 0;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (!dialog.open) { openWorkspaceSearch({ keepQuery: true }); return; }
+          if (!total) return;
+          state.shell.workspaceSearchActive = ((state.shell.workspaceSearchActive || 0) + (event.key === 'ArrowDown' ? 1 : -1) + total) % total;
+          actions.syncWorkspaceSearchActive();
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          if (!dialog.open) { openWorkspaceSearch({ keepQuery: true }); return; }
+          const query = input.value;
+          env.clearTimeout(state.shell.workspaceSearchTimer);
+          if (input.value !== state.shell.workspaceSearchRenderedQuery) await rerender();
+          if (input.value === query) void actions.openWorkspaceSearchResult(state.shell.workspaceSearchActive || 0);
+        } else if (event.key === 'Tab' && dialog.open && !config.$('#workspaceSearchScopes').hidden) {
+          event.preventDefault();
+          const tabs = [...config.$$('#workspaceSearchScopes [data-workspace-search-scope]:not([disabled])')];
+          const current = tabs.findIndex(tab => tab.dataset.workspaceSearchScope === (state.shell.workspaceSearchScope || 'all'));
+          actions.setWorkspaceSearchScope(tabs[(current + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].dataset.workspaceSearchScope);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          if (activeEl.value) {
+            input.value = '';
+            if (inlineInput) inlineInput.value = '';
+            env.clearTimeout(state.shell.workspaceSearchTimer);
+            rerender();
+          } else {
+            closeWorkspaceSearch({ blur: true });
+          }
+        }
+      };
+
+      input.oninput = () => {
+        if (inlineInput) inlineInput.value = input.value;
+        scheduleRender();
+      };
+      input.addEventListener('keydown', event => { void handleKeydown(event, input); });
+      config.$('#workspaceSearchClear').onclick = () => {
+        input.value = '';
+        if (inlineInput) inlineInput.value = '';
+        env.clearTimeout(state.shell.workspaceSearchTimer);
+        rerender();
+        input.focus();
+      };
+
+      if (inlineInput) {
+        inlineInput.addEventListener('focus', () => {
+          if (!state.persistence.applicationDataReady) return;
+          if (!dialog.open || dialog.dataset.anchored !== 'sidebar') openWorkspaceSearch({ keepQuery: true });
+          else syncInlineSearchChrome();
+        });
+        inlineInput.addEventListener('input', () => {
+          input.value = inlineInput.value;
+          if (!dialog.open) openWorkspaceSearch({ keepQuery: true });
+          else { syncInlineSearchChrome(); scheduleRender(); }
+        });
+        inlineInput.addEventListener('keydown', event => { void handleKeydown(event, inlineInput); });
+      }
+      if (inlineClear) {
+        inlineClear.addEventListener('mousedown', event => event.preventDefault());
+        inlineClear.addEventListener('click', event => {
+          event.stopPropagation();
+          input.value = '';
+          if (inlineInput) inlineInput.value = '';
+          env.clearTimeout(state.shell.workspaceSearchTimer);
+          rerender();
+          inlineInput?.focus();
+        });
+      }
+      if (searchBox) {
+        searchBox.addEventListener('click', event => {
+          if (event.target.closest('#workspaceSearchInlineClear')) return;
+          if (!state.persistence.applicationDataReady) return;
+          if (isInlineSearchVisible() && inlineInput) {
+            inlineInput.focus();
+            if (!dialog.open || dialog.dataset.anchored !== 'sidebar') openWorkspaceSearch({ keepQuery: true });
+          } else {
+            openWorkspaceSearch();
+          }
+        });
+      }
+
+      // 点击下拉浮层与搜索框外部时自动收起（无遮罩丝滑退场）。
+      env.document.addEventListener('pointerdown', event => {
+        if (!dialog.open) return;
+        if (dialog.contains(event.target) || searchBox?.contains(event.target)) return;
+        closeWorkspaceSearch();
+      }, true);
+      env.window.addEventListener('resize', () => {
+        if (!dialog.open) return;
+        if (dialog.dataset.anchored === 'sidebar' && !isInlineSearchVisible()) closeWorkspaceSearch();
+        else positionWorkspaceSearch();
+      });
+      dialog.addEventListener('close', () => syncInlineSearchChrome());
+
+      config.$('#workspaceSearchScopes').addEventListener('mousedown', event => event.preventDefault());
       config.$('#workspaceSearchScopes').addEventListener('click', event => { const button = event.target.closest('[data-workspace-search-scope]'); if (button && !button.disabled) actions.setWorkspaceSearchScope(button.dataset.workspaceSearchScope); });
+      list.addEventListener('mousedown', event => event.preventDefault());
       list.addEventListener('click', event => {
         const scope = event.target.closest('[data-workspace-search-scope]');
         if (scope) { actions.setWorkspaceSearchScope(scope.dataset.workspaceSearchScope); return; }
@@ -463,31 +654,6 @@
         state.shell.workspaceSearchActive = Number(button.dataset.workspaceSearchIndex);
         actions.syncWorkspaceSearchActive(false);
       });
-      // 焦点始终留在输入框，↑↓ 只移动当前项。
-      input.addEventListener('keydown', async event => {
-        if (event.isComposing || event.keyCode === 229) return;
-        const total = state.shell.workspaceSearchEntries?.length || 0;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          if (!total) return;
-          state.shell.workspaceSearchActive = ((state.shell.workspaceSearchActive || 0) + (event.key === 'ArrowDown' ? 1 : -1) + total) % total;
-          actions.syncWorkspaceSearchActive();
-        } else if (event.key === 'Enter') {
-          event.preventDefault();
-          const query = input.value;
-          env.clearTimeout(state.shell.workspaceSearchTimer);
-          if (input.value !== state.shell.workspaceSearchRenderedQuery) await rerender();
-          if (input.value === query) void actions.openWorkspaceSearchResult(state.shell.workspaceSearchActive || 0);
-        } else if (event.key === 'Tab' && !config.$('#workspaceSearchScopes').hidden) {
-          event.preventDefault();
-          const tabs = [...config.$$('#workspaceSearchScopes [data-workspace-search-scope]:not([disabled])')];
-          const current = tabs.findIndex(tab => tab.dataset.workspaceSearchScope === (state.shell.workspaceSearchScope || 'all'));
-          actions.setWorkspaceSearchScope(tabs[(current + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].dataset.workspaceSearchScope);
-        } else if (event.key === 'Escape' && input.value) {
-          event.preventDefault();
-          input.value = ''; env.clearTimeout(state.shell.workspaceSearchTimer); rerender();
-        }
-      });
     }
 
     function bindProductNavigation() {
@@ -495,65 +661,68 @@
       const shortcut = config.$('#workspaceSearchButton kbd');
       if (shortcut) shortcut.textContent = config.desktop?.platform === 'darwin' || /Mac/.test(env.navigator.platform || '') ? '⌘ K' : 'Ctrl K';
       const bind = (selector, callback) => { const button = config.$(selector); if (button) button.onclick = callback; };
-      bind('#workspaceSearchButton', actions.openWorkspaceSearch);
       bind('#sidebarAppearanceBtn', actions.openAppearanceSettings);
       bind('#workspaceFavoritesBtn', () => actions.openFavoriteNotes());
       bind('#sidebarHistoryBtn', actions.openWorkspaceHistory);
       bind('#studyPlanSettingsBtn', actions.openStudyPlanSettings);
-      const newNote = async () => {
+      const newNote = async (title = '') => {
         if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
         actions.showView('libraries');
-        if (!state.persistence.data.knowledgeBases.length) actions.openLibraryDialog();
-        else { state.knowledge.selectedLibraryId ||= state.persistence.data.knowledgeBases[0].id; await env.createNoteTab({ kind: 'knowledge', libraryId: state.knowledge.selectedLibraryId }); }
+        if (!state.persistence.data.knowledgeBases.length) { actions.showToast('笔记要放在目录里，先给目录起个名字'); actions.openLibraryDialog(); }
+        else { state.knowledge.selectedLibraryId ||= state.persistence.data.knowledgeBases[0].id; await env.createNoteTab({ kind: 'knowledge', libraryId: state.knowledge.selectedLibraryId, ...(title ? { title } : {}) }); }
       };
-      bind('#homeNewNoteBtn', newNote);
-      bind('#startNewNoteBtn', newNote);
-      bind('#startSearchBtn', actions.openWorkspaceSearch);
+      bind('#homeNewNoteBtn', () => newNote());
+      bind('#startNewNoteBtn', () => newNote());
       bind('#startNewFolderBtn', async () => { if (await env.application.editor.session.leaveActiveNoteEditor()) actions.openLibraryDialog(); });
       bind('#startImportBtn', () => actions.openMarkdownImport());
-      const startShortcut = config.$('#startSearchBtn kbd');
-      if (startShortcut && shortcut) startShortcut.textContent = shortcut.textContent;
       config.$('#startRecentNotes')?.addEventListener('click', event => { const button = event.target.closest('[data-open-recent-note]'); if (button) void actions.openWorkspaceNote(button.dataset.openRecentNote); });
       config.$$('[data-study-minutes]').forEach(button => { button.onclick = () => actions.saveStudyPreferences(Number(button.dataset.studyMinutes), actions.homeLearningPlan().newLimit); });
       config.$('#studyPlanForm')?.addEventListener('submit', event => { event.preventDefault(); const form = event.currentTarget; actions.saveStudyPreferences(Number(form.elements.minutes.value), Number(form.elements.newLimit.value)); });
       actions.bindWorkspaceSearch();
-      env.document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k' && !event.isComposing && state.persistence.applicationDataReady && !env.document.querySelector('dialog[open]')) { event.preventDefault(); actions.openWorkspaceSearch(); } });
+      env.document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k' && !event.isComposing && state.persistence.applicationDataReady && !env.document.querySelector('dialog[open]:not(#workspaceSearchDialog)')) { event.preventDefault(); actions.openWorkspaceSearch({ keepQuery: true }); } });
       config.$('#homeRecentNotes')?.addEventListener('click', event => { const button = event.target.closest('[data-open-recent-note]'); if (button) void actions.openWorkspaceNote(button.dataset.openRecentNote); });
       config.$('#workspaceHistoryNotes')?.addEventListener('click', event => { const button = event.target.closest('[data-open-history-note]'); if (button) { config.$('#workspaceHistoryDialog').close(); void actions.openWorkspaceNote(button.dataset.openHistoryNote, true); } });
     }
 
     function renderHome(summary = null) {
       actions.renderToday?.(summary);
-      actions.renderEngagementSummary?.();
       renderStart();
     }
 
-    // 首页：只列最近打开的笔记，其余入口都是按钮，不显示复习、计划等学习数据。
+    // 首页（风格 1：Notion 轻卡片）：居中问候 + 三个快捷动作 + 4 张最近访问卡片。
     let startRequest = 0;
     function renderStart() {
       const host = config.$('#startRecentNotes');
       if (!host) return;
-      const data = state.persistence.data || {}, libraries = data.knowledgeBases || [];
-      const recent = () => [...(data.documents || [])].sort((a, b) => new Date(b.updatedAt || b.importedAt || 0) - new Date(a.updatedAt || a.importedAt || 0)).slice(0, 6);
+      const now = config.now?.() ?? Date.now(), hour = new Date(now).getHours();
+      const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+      const heading = config.$('#startHeading');
+      if (heading) heading.textContent = greeting;
+
+      const data = state.persistence.data || {}, libraries = data.knowledgeBases || [], documents = data.documents || [];
+      const e = actions.escapeHtml;
+      const recent = () => [...documents].sort((a, b) => new Date(b.updatedAt || b.importedAt || 0) - new Date(a.updatedAt || a.importedAt || 0)).slice(0, 4);
       const when = value => {
         if (!value) return '';
-        const time = new Date(value).getTime(), now = config.now?.() ?? Date.now(), diff = now - time, minute = 60_000;
+        const time = new Date(value).getTime(), diff = now - time, minute = 60_000;
         if (diff < minute) return '刚刚';
         if (diff < 60 * minute) return `${Math.floor(diff / minute)} 分钟前`;
         if (new Date(time).toDateString() === new Date(now).toDateString()) return '今天';
         if (diff < 7 * 24 * 60 * minute) return `周${'日一二三四五六'[new Date(time).getDay()]}`;
-        return `${new Date(time).getMonth() + 1} 月 ${new Date(time).getDate()} 日`;
+        return `${new Date(time).getMonth() + 1}月${new Date(time).getDate()}日`;
       };
-      const e = actions.escapeHtml;
       const draw = docs => {
-        host.innerHTML = docs.length ? docs.map(doc => {
+        host.innerHTML = docs.length ? docs.slice(0, 4).map(doc => {
           const path = env.MemoKeepDirectoryTree?.label?.(libraries, doc.knowledgeBaseId) || env.application.state.knowledge.libraryById?.(doc.knowledgeBaseId)?.name || '';
-          return `<button class="start-recent-note" type="button" data-open-recent-note="${e(doc.id)}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><strong>${e(doc.title || '未命名笔记')}</strong><span>${e(path)}</span><time>${e(when(doc.updatedAt || doc.importedAt))}</time></button>`;
-        }).join('') : '<p class="start-empty">还没有笔记。新建一篇，或者导入已有的 Markdown 文件。</p>';
+          const meta = [path, when(doc.updatedAt || doc.importedAt)].filter(Boolean).join(' · ');
+          return `<button class="start-recent-card" type="button" data-open-recent-note="${e(doc.id)}">`
+            + `<span class="start-card-top"><span class="start-card-ico"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg></span></span>`
+            + `<span class="start-card-body"><strong>${e(doc.title || '未命名笔记')}</strong><span>${e(meta)}</span></span></button>`;
+        }).join('') : '<p class="start-empty">还没有笔记。点上方「新建笔记」，或导入已有的 Markdown 文件。</p>';
       };
       const storage = env.application.persistence?.storage, request = ++startRequest;
       if (!state.persistence.applicationDataReady && storage?.listNoteSummaries) {
-        Promise.resolve(storage.listNoteSummaries('documents', 0, 6)).then(page => { if (request === startRequest) draw(page?.rows || recent()); })
+        Promise.resolve(storage.listNoteSummaries('documents', 0, 4)).then(page => { if (request === startRequest) draw(page?.rows || recent()); })
           .catch(() => { if (request === startRequest) draw(recent()); });
       } else draw(recent());
     }
@@ -809,7 +978,7 @@
       config.$('#tutorialStartBtn').onclick = () => {
         config.$('#tutorialDialog').close();
         actions.showView('libraries');
-        if (!state.persistence.data.knowledgeBases.length) actions.openLibraryDialog();
+        if (!state.persistence.data.knowledgeBases.length) { actions.showToast('笔记要放在目录里，先给目录起个名字'); actions.openLibraryDialog(); }
       };
     }
 
@@ -834,7 +1003,7 @@
           await env.application.persistence.save();
           return;
         }
-        if (event?.type !== 'open' || !['review', 'growth', 'memos', 'cards'].includes(event.target)) return;
+        if (event?.type !== 'open' || !['review', 'memos', 'cards'].includes(event.target)) return;
         if (!state.persistence.applicationDataReady) { await state.persistence.backgroundLoadPending; if (!state.persistence.applicationDataReady) return; }
         if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
         if (event.target === 'review') { await env.application.operations.review.startReview(false, actions.homeLearningPlan?.().ids || null); return; }

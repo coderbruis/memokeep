@@ -30,7 +30,6 @@
     "domain/engagement.js",
     "domain/card-formats.js",
     "shell/source-learning.js",
-    "shell/engagement.js",
     "shell/workspace-history.js",
     "shell/page-tabs.js",
     "shell/assembly.js",

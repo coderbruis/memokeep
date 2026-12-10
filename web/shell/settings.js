@@ -34,9 +34,9 @@
       const fast=config.$('#fastReviewEnabled');if(fast)fast.checked=Boolean(state.persistence.data.settings.fastReview);
       const answerFirst=config.$('#answerFirstEnabled');if(answerFirst)answerFirst.checked=state.persistence.data.settings.answerFirst!==false;
       const interleave=config.$('#reviewInterleaveEnabled');if(interleave)interleave.checked=state.persistence.data.settings.reviewInterleave===true;
-      const segment=config.$('#reviewSegmentMinutes');if(segment)segment.value=String(globalThis.MemoKeepReviewRhythm?.segmentMinutes(state.persistence.data.settings)??35);
       const autoGists=config.$('#autoAddGists');if(autoGists)autoGists.checked=Boolean(state.persistence.data.settings.autoAddGists);
-      const undo=config.$('#undoBackupRestoreBtn');if(undo){undo.disabled=!state.shell.backupUndoAvailable;if(config.desktop?.backupPreviewSupported)void config.desktop.importBackup({status:true}).then(value=>{state.shell.backupUndoAvailable=value.canUndo;undo.disabled=!value.canUndo}).catch(()=>{});}
+      // 「撤销上次恢复」只在刚恢复过、还能撤销时出现。
+      const undo=config.$('#undoBackupRestoreBtn');if(undo){const show=value=>{undo.disabled=!value;undo.hidden=!value};show(state.shell.backupUndoAvailable);if(config.desktop?.backupPreviewSupported)void config.desktop.importBackup({status:true}).then(value=>{state.shell.backupUndoAvailable=value.canUndo;show(value.canUndo)}).catch(()=>{});}
       env.window.dispatchEvent(new env.Event('memokeep-selection-card-preference-changed'));
       config.$('#petEnabled').checked = env.application.state.settings.current.petEnabled;
       config.$('#notificationsEnabled').checked = env.application.state.settings.current.notificationsEnabled;
@@ -45,16 +45,19 @@
       state.shell.reminderIntervalChoices?.setChoiceByValue(reminderValue);
       config.$('#activeHoursStart').value = env.application.state.settings.current.activeHoursStart;
       config.$('#activeHoursEnd').value = env.application.state.settings.current.activeHoursEnd;
+      const summary = config.$('#reminderSummary');
+      if (summary) { const current = env.application.state.settings.current, minutes = Number(current.reminderMinutes); summary.textContent = `${current.activeHoursStart || '—'}–${current.activeHoursEnd || '—'} · 每 ${minutes >= 60 ? `${minutes / 60} 小时` : `${minutes} 分钟`}`; }
       const storagePath = config.$('#knowledgeStoragePath');
+      // 桌面版的正本在 SQLite，这一行改成 Markdown 持续发布的目录。
       if (config.desktop?.markdownPublishing) {
-        storagePath.closest('section').querySelector('h2').textContent = 'Markdown 持续发布';
-        storagePath.previousElementSibling.textContent = '当前发布目录';
-        config.$('#chooseKnowledgeStorageBtn').textContent = '选择发布目录';
+        config.$('#knowledgeStorageLabel').textContent = 'Markdown 持续发布';
+        config.$('#chooseKnowledgeStorageBtn').textContent = '选择文件夹';
       }
       storagePath.textContent = env.application.state.settings.current.knowledgeStoragePath
-        || (config.desktop?.markdownPublishing ? '未选择发布目录' : state.shell.localDataPath);
+        || (config.desktop?.markdownPublishing ? '未开启。选一个文件夹，保存笔记后同步写一份 Markdown 到那里' : state.shell.localDataPath);
       config.$('#knowledgeSyncHint').textContent = ''; config.$('#knowledgeSyncHint').hidden = true;
-      config.$('#dataSummary').textContent = `${env.application.state.knowledge.libraries.length} 个知识库 · ${env.application.state.knowledge.documents.length} 个文档 · ${env.application.state.knowledge.items.length} 条知识 · ${env.application.state.cards.all.length} 张卡片 · ${env.application.state.memos.all.length} 条备忘录 · ${env.application.state.review.records.length} 次复习`;
+      actions.renderSidebarFooterStatus?.();
+      config.$('#dataSummary').textContent = `${env.application.state.knowledge.libraries.length} 个知识库 · ${env.application.state.knowledge.documents.length} 篇笔记 · ${env.application.state.cards.all.length} 张卡片 · ${env.application.state.memos.all.length} 条备忘录`;
     }
 
     async function exportBackup() {
@@ -137,7 +140,7 @@
       try{await env.application.persistence.transact(data=>{data.settings.answerFirst=Boolean(enabled)});actions.renderSettings()}
       catch{const input=config.$('#answerFirstEnabled');if(input)input.checked=previous}
     }
-    // 复习节奏（domain/review-rhythm.js）：混合章节、每段时长。
+    // 复习节奏（domain/review-rhythm.js）：混合出题。
     async function setReviewRhythm(change) {
       try{await env.application.persistence.transact(data=>{change(data.settings)});actions.renderSettings()}
       catch(error){actions.showToast(error.message||'没有保存成功',true);actions.renderSettings()}
@@ -248,12 +251,14 @@
         state.persistence.data.settings.reminderMinutes = Number(event.target.value);
         await env.application.persistence.save();
         actions.scheduleReminder();
+        actions.renderSettings();
       };
 
       const saveActiveHours = async () => {
         state.persistence.data.settings.activeHoursStart = config.$('#activeHoursStart').value;
         state.persistence.data.settings.activeHoursEnd = config.$('#activeHoursEnd').value;
         await env.application.persistence.save();
+        actions.renderSettings();
       };
       config.$('#activeHoursStart').onchange = saveActiveHours;
       config.$('#activeHoursEnd').onchange = saveActiveHours;
@@ -264,9 +269,7 @@
       config.$('#fastReviewEnabled') && (config.$('#fastReviewEnabled').onchange=event=>actions.setFastReview(event.target.checked));
       config.$('#answerFirstEnabled') && (config.$('#answerFirstEnabled').onchange=event=>setAnswerFirst(event.target.checked));
       config.$('#reviewInterleaveEnabled') && (config.$('#reviewInterleaveEnabled').onchange=event=>setReviewRhythm(settings=>{settings.reviewInterleave=Boolean(event.target.checked)}));
-      config.$('#reviewSegmentMinutes') && (config.$('#reviewSegmentMinutes').onchange=event=>setReviewRhythm(settings=>{settings.reviewSegmentMinutes=Number(event.target.value)}));
       config.$('#autoAddGists') && (config.$('#autoAddGists').onchange=event=>actions.setAutoAddGists?.(event.target.checked));
-      config.$('#settingsStudyPlanBtn') && (config.$('#settingsStudyPlanBtn').onclick=actions.openStudyPlanSettings);
       config.$('#exportBackupBtn').onclick = actions.exportBackup;
       const moduleExport = config.$('#exportModuleJsonBtn');
       if (moduleExport && config.desktop?.exportModuleJson) {

@@ -279,6 +279,14 @@ window.MemoKeepLocateCardSource = async function locateCardSource(card) {
     sync();
     window.MemoKeepNoteCardMarks?.refresh();
   });
-  new MutationObserver(() => { if (document.querySelector('#noteCardMarksToggle:not([data-synced])')) { document.querySelectorAll('#noteCardMarksToggle').forEach(node => { node.dataset.synced = ''; }); sync(); } })
-    .observe(document.documentElement, { childList: true, subtree: true });
+  const host = document.getElementById('librariesView') || document.body;
+  if (host) {
+    new MutationObserver(mutations => {
+      if (!mutations.some(m => m.addedNodes.length)) return;
+      const unsynced = host.querySelectorAll('#noteCardMarksToggle:not([data-synced])');
+      if (!unsynced.length) return;
+      unsynced.forEach(node => { node.dataset.synced = ''; });
+      sync();
+    }).observe(host, { childList: true, subtree: true });
+  }
 })();

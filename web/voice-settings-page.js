@@ -18,8 +18,8 @@
       if (control.matches('input[type="checkbox"]')) control.checked = Boolean(value);
       else control.querySelectorAll('[data-value]').forEach(button => button.setAttribute('aria-checked', String(String(value) === button.dataset.value)));
     });
-    const state = $('#voiceLearningState');
-    if (state) state.textContent = current.voiceReview ? '开' : '关';
+    const summary = $('#voiceTermsSummary'), packs = $('#voicePackSummary')?.textContent?.trim();
+    if (summary && packs) summary.textContent = packs;
     // 不支持语音的电脑：只保留语音词库能编辑。
     const off = supported === false;
     $('#voiceUnsupported').hidden = !off;
@@ -50,11 +50,21 @@
     render();
   }
 
-  // 打开 设置 › 语音作答；focus: 'terms' 定位到语音词库。
+  // 语音词库放在弹窗里，设置页只留一行摘要和「管理词库」。
+  function openTerms() {
+    const dialog = $('#voiceTermsDialog');
+    if (!dialog) return;
+    window.MemoKeepVoiceTermSettings?.reset();
+    if (!dialog.open) dialog.showModal?.();
+    $('#voiceTermSearch')?.focus({ preventScroll: true });
+  }
+
+  // 打开 设置 › 复习 › 语音作答；focus: 'terms' 打开语音词库。
   function open({ focus } = {}) {
     if (typeof applicationShell !== 'undefined') applicationShell.actions.showView('settings');
     $('[data-settings-panel="voice"]')?.click();
-    const group = $(`[data-settings-section="voice"] [data-voice-group="${focus === 'terms' ? 'terms' : 'basic'}"]`);
+    if (focus === 'terms') { openTerms(); return; }
+    const group = $('[data-settings-section="voice"] [data-voice-group="basic"]');
     if (group && focus) {
       group.scrollIntoView({ block: 'start', behavior: 'auto' });
       group.classList.remove('is-flash'); void group.offsetWidth; group.classList.add('is-flash');
@@ -78,6 +88,9 @@
     $$('[data-open-settings-panel]').forEach(button => button.addEventListener('click', () => $(`[data-settings-panel="${button.dataset.openSettingsPanel}"]`)?.click()));
     $('[data-settings-panel="voice"]')?.addEventListener('click', onShow);
     $('[data-settings-panel="learning"]')?.addEventListener('click', render);
+    $('#voiceTermsOpen')?.addEventListener('click', openTerms);
+    $('[data-voice-terms-close]')?.addEventListener('click', () => $('#voiceTermsDialog')?.close());
+    $('#voiceTermsDialog')?.addEventListener('close', render);
     // 从系统设置改完权限回来，刷新提示。
     window.addEventListener('focus', () => { if (!page.hidden) refreshStatus(); });
     render();

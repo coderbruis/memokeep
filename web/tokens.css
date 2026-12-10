@@ -23,7 +23,6 @@ html[data-theme] :is(#noteSaveStatus, .note-code-name, .note-code-actions, .note
 html[data-theme] #librariesView :is(.badge, #noteDirectoryCount, .note-directory-card-kind, .note-directory-card-footer time, .note-directory-card-memory, #noteDirectoryStatus, .note-directory-page-size, .note-directory-view-switch button, .note-directory-pagination button),
 html[data-theme] #plansView :is(.plan-stats span, .plan-legend span, .plan-week span, .plan-calendar small),
 html[data-theme] #memosView .memo-tag,
-html[data-theme] #growthView :is(.engagement-days span, .engagement-days small, .engagement-caption, .engagement-companion small),
 html[data-theme] :is(#reviewDialog .rv-kind, #cardSaveShortcut, .product-search-esc) { font-size: var(--fs-xs); }
 
 /* —— 次要文字至少 4.5:1：统一用主题的 --muted —— */
@@ -63,3 +62,12 @@ html[data-theme] #plansView .plan-day.part, html[data-theme] #plansView .plan-da
 html[data-theme] #plansView .plan-day.miss .plan-day-num { color: var(--text-secondary); }
 html[data-theme] #cardsView .card-stage-badge.new { color: color-mix(in srgb, #2c8659 80%, var(--ink)); }
 html[data-theme] :is(.trash-empty, .trash-empty strong) { color: var(--text-secondary); }
+/* 回收站搜索框：外框跟主题走，里面的输入框不再单独画一层；表头分隔线用普通线色 */
+html[data-theme] #trashView .trash-page-head label { border: 1px solid var(--line); background: var(--canvas); }
+html[data-theme] #trashView .trash-page-head label input { border: 0; background: transparent; box-shadow: none; color: var(--ink); outline: 0; }
+html[data-theme] #trashView .trash-page-head label:focus-within { border-color: var(--blue); }
+html[data-theme] #trashView .trash-table-head { border-bottom-color: var(--line); }
+/* 深色下的「删除」类按钮：原来写死的浅粉底在深色里像一块白斑 */
+html[data-appearance="dark"] :is(.trash-empty-button, .card-bulk-actions button.danger) { border-color: color-mix(in srgb, #e5534b 38%, transparent); background: color-mix(in srgb, #e5534b 12%, transparent); color: #f0908a; }
+html[data-appearance="dark"] :is(.trash-empty-button:hover:not(:disabled), .card-bulk-actions button.danger:hover, .card-row-menu button.danger:hover, .tree-item-menu button.danger:is(:hover, :focus-visible), .card-directory-menu.compact-context-menu button.danger:is(:hover, :focus-visible), .note-table-edit-actions button.danger-text:hover) { background: color-mix(in srgb, #e5534b 20%, transparent); }
+html[data-appearance="dark"] .app-confirm-icon.danger { background: color-mix(in srgb, #e5534b 16%, transparent); color: #f0908a; }

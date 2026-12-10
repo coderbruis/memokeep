@@ -25,9 +25,6 @@ html #homeView .today-bar [data-part="plan"] { background: var(--today-green); }
 html #homeView #todayMeterText { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 html #homeView #todayMeterText b { color: var(--ink); font-variant-numeric: tabular-nums; }
 
-/* 两栏 */
-html #homeView .today-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 30px; }
-html #homeView .today-col { display: grid; gap: 24px; align-content: start; min-width: 0; }
 html #homeView .today-block { display: block; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 html #homeView .today-block-head { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
 html #homeView .today-block-head h2 { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
@@ -153,11 +150,8 @@ html #homeView .today-done-facts { display: flex; flex-wrap: wrap; gap: 6px 22px
 html #homeView .today-done-facts b { margin-right: 3px; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
 html #homeView .today-done-next { margin-top: 8px; }
 
-@media (max-width: 1080px) { html #homeView .today-grid { grid-template-columns: minmax(0, 1fr) 260px; gap: 22px; } }
 @media (max-width: 860px) {
   html #homeView { padding: 28px 22px 44px; }
-  html #homeView .today-grid { grid-template-columns: minmax(0, 1fr); }
-  html #homeView .today-summary { font-size: 17px; }
 }
 @media (max-width: 520px) {
   html #homeView { padding: 22px 16px 40px; }
@@ -183,3 +177,133 @@ html #homeView .today-bedtime { display: inline-flex; align-items: center; gap: 
 html #homeView .today-bedtime[hidden] { display: none; }
 html #homeView .today-bedtime svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 html #homeView .today-edition[hidden] { display: none; }
+
+/* ===== 看板布局（design/prototype/ui-styles-c-20261209.html）=====
+   四列网格：复习主卡片占两列，进度、专注各一列；计划、本周、最近的笔记、版本扩展各占两列。
+   主卡片和卡片的颜色取 --ts-*，经典风格用当前主题的主色；五套界面风格在 themes.css 里覆盖。 */
+:root {
+  --ts-hero-bg: linear-gradient(135deg, var(--blue) 0%, color-mix(in srgb, var(--blue) 72%, #101426) 100%);
+  --ts-hero-ink: var(--on-accent, #fff);
+  --ts-hero-sub: color-mix(in srgb, var(--ts-hero-ink) 82%, transparent);
+  --ts-hero-btn: var(--ts-hero-ink);
+  --ts-hero-btn-ink: var(--blue);
+  --ts-hero-orb: radial-gradient(circle at 40% 40%, rgb(255 255 255 / 28%), rgb(255 255 255 / 8%) 50%, transparent 70%);
+  --ts-tile-bg: color-mix(in srgb, var(--ts-hero-ink) 16%, transparent);
+  --ts-card-bg: var(--canvas);
+  --ts-card-line: var(--line);
+  --ts-card-shadow: 0 0 #0000;
+  --ts-card-radius: 16px;
+  --ts-num-font: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --ts-num-weight: 650;
+  --ts-bar: color-mix(in srgb, var(--blue) 22%, var(--canvas));
+  --ts-bar-now: var(--blue);
+}
+html #homeView .today-page { max-width: 1240px; }
+html #homeView .today-dash { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 24px; align-items: stretch; }
+html #homeView .today-dash > [hidden] { display: none !important; }
+html #homeView .today-dash .today-wide { grid-column: span 2; }
+html #homeView .today-dash > .today-card { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px; border-radius: var(--ts-card-radius); background: var(--ts-card-bg); box-shadow: inset 0 0 0 1px var(--ts-card-line), var(--ts-card-shadow); }
+html #homeView .today-dash .today-card .today-block-head h2 { color: var(--ink); font-size: 14px; }
+html #homeView .today-dash .today-card .today-block-head h2 svg { color: var(--muted); }
+
+/* 主卡片：复习 / 全部完成 / 新用户三步 */
+html #homeView .today-dash .today-hero { position: relative; grid-column: span 2; overflow: hidden; min-height: 208px; margin: 0; padding: 22px 24px; border-radius: var(--ts-card-radius); background: var(--ts-hero-bg); color: var(--ts-hero-ink); box-shadow: none; }
+html #homeView .today-dash .today-hero::after { content: ""; position: absolute; right: -60px; bottom: -110px; width: 280px; height: 280px; border-radius: 50%; background: var(--ts-hero-orb); pointer-events: none; }
+html #homeView .today-dash .today-hero > * { position: relative; z-index: 1; }
+html #homeView .today-dash .home-review-panel.today-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head tile" "body tile"; align-content: start; column-gap: 16px; }
+html #homeView .today-dash .today-hero .today-block-head { grid-area: head; margin: 0 0 4px; }
+html #homeView .today-dash .today-hero .today-block-head h2, html #homeView .today-dash .today-hero .today-block-head h2 svg { color: var(--ts-hero-sub); }
+html #homeView .today-dash .today-hero .today-block-head .text-btn { color: var(--ts-hero-sub); }
+html #homeView .today-dash .today-hero .today-block-head .text-btn:hover { color: var(--ts-hero-ink); }
+html #homeView .today-dash .today-hero-tile { grid-area: tile; align-self: start; display: grid; justify-items: center; min-width: 92px; padding: 12px 14px; border-radius: 14px; background: var(--ts-tile-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ts-hero-ink) 22%, transparent); color: var(--ts-hero-sub); font-size: 12px; }
+html #homeView .today-dash .today-hero-tile b { color: var(--ts-hero-ink); font: var(--ts-num-weight) 28px/1.1 var(--ts-num-font); font-variant-numeric: tabular-nums; }
+html #homeView .today-dash .today-hero .today-review { grid-area: body; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; padding: 0; border-radius: 0; background: none; }
+html #homeView .today-dash .today-hero .today-review-count { display: flex; align-items: baseline; gap: 8px; }
+html #homeView .today-dash .today-hero .today-review-count strong, html #homeView .today-dash .home-review-panel.is-empty .today-review-count strong { color: var(--ts-hero-ink); font: var(--ts-num-weight) 60px/1 var(--ts-num-font); letter-spacing: -.03em; }
+html #homeView .today-dash .today-hero .today-review-count small, html #homeView .today-dash .today-hero .today-review-mix { color: var(--ts-hero-sub); font-size: 13px; }
+html #homeView .today-dash .today-hero .today-sw { background: var(--ts-hero-ink); }
+html #homeView .today-dash .today-hero .today-sw.new { background: color-mix(in srgb, var(--ts-hero-ink) 55%, transparent); }
+html #homeView .today-dash .today-hero .today-sw.point { background: color-mix(in srgb, var(--ts-hero-ink) 30%, transparent); }
+html #homeView .today-dash .today-hero #homePlanEstimate { font-size: 13px; }
+html #homeView .today-dash .today-hero #homeBudgetBtn { min-height: 28px; padding: 0 10px; border-radius: 999px; background: var(--ts-tile-bg); color: var(--ts-hero-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ts-hero-ink) 25%, transparent); }
+html #homeView .today-dash .today-hero #homeBudgetBtn:hover, html #homeView .today-dash .today-hero #homeBudgetBtn[aria-expanded="true"] { background: color-mix(in srgb, var(--ts-hero-ink) 24%, transparent); }
+html #homeView .today-dash .today-hero .today-budget-menu { color: var(--ink); }
+html #homeView .today-dash .today-hero .today-start-review, html #homeView .today-dash .today-hero-btn { justify-self: start; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; margin-top: 10px; padding: 0 20px; border: 0; border-radius: var(--ts-btn-radius, 999px); background: var(--ts-hero-btn); color: var(--ts-hero-btn-ink); font-weight: 650; box-shadow: 0 4px 14px rgb(0 0 0 / 12%); }
+html #homeView .today-dash .today-hero .today-start-review:hover, html #homeView .today-dash .today-hero-btn:hover { filter: brightness(1.04); background: var(--ts-hero-btn); }
+html #homeView .today-dash .today-hero-btn svg { width: 16px; height: 16px; }
+html #homeView .today-dash .home-review-panel.is-empty .today-review { background: none; }
+
+/* 全部完成 */
+html #homeView .today-dash .today-done.today-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 18px; }
+html #homeView .today-dash .today-hero .today-done-seal { width: 52px; height: 52px; background: var(--ts-tile-bg); color: var(--ts-hero-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ts-hero-ink) 25%, transparent); }
+html #homeView .today-dash .today-hero.today-done h2 { color: var(--ts-hero-ink); font-size: 22px; }
+html #homeView .today-dash .today-hero.today-done p, html #homeView .today-dash .today-hero .today-done-facts { color: var(--ts-hero-sub); }
+html #homeView .today-dash .today-hero .today-done-facts b { color: var(--ts-hero-ink); font: var(--ts-num-weight) 24px/1.2 var(--ts-num-font); }
+
+/* 新用户三步：占满一行 */
+html #homeView .today-dash .today-start.today-hero { grid-column: 1 / -1; display: grid; gap: 8px; max-width: none; min-height: 0; margin: 0; }
+html #homeView .today-dash .today-hero .today-step { padding: 10px 14px; background: var(--ts-tile-bg); box-shadow: none; }
+html #homeView .today-dash .today-hero .today-step.next { background: color-mix(in srgb, var(--ts-hero-ink) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ts-hero-ink) 35%, transparent); }
+html #homeView .today-dash .today-hero .today-step b { color: var(--ts-hero-ink); }
+html #homeView .today-dash .today-hero .today-step small { color: var(--ts-hero-sub); }
+html #homeView .today-dash .today-hero .today-step-n { background: var(--ts-hero-ink); color: var(--ts-hero-btn-ink); }
+html #homeView .today-dash .today-hero .today-step button.primary { border-radius: var(--ts-btn-radius, 999px); background: var(--ts-hero-btn); color: var(--ts-hero-btn-ink); }
+html #homeView .today-dash .today-hero .today-step button.secondary { border-radius: var(--ts-btn-radius, 999px); background: color-mix(in srgb, var(--ts-hero-ink) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ts-hero-ink) 32%, transparent); color: var(--ts-hero-ink); }
+html #homeView .today-dash .today-hero .today-start-dismiss { justify-self: end; color: var(--ts-hero-sub); }
+
+/* 今天的进度 */
+html #homeView .today-dash .today-progress .today-meter { display: grid; gap: 10px; margin: auto 0 0; }
+html #homeView .today-dash .today-progress .today-meter[hidden] { display: none; }
+html #homeView .today-meter-num b { color: var(--ink); font: var(--ts-num-weight) 40px/1 var(--ts-num-font); font-variant-numeric: tabular-nums; }
+html #homeView .today-meter-num small { margin-left: 6px; color: var(--muted); font-size: 13px; }
+html #homeView .today-dash .today-progress .today-bar { max-width: none; }
+html #homeView .today-dash .today-progress .today-bar [data-part="review"] { background: var(--ts-bar-now); }
+html #homeView .today-dash .today-progress .today-bar [data-part="plan"] { background: color-mix(in srgb, var(--ts-bar-now) 45%, var(--canvas)); }
+html #homeView .today-dash .today-progress #todayMeterText { white-space: normal; }
+html #homeView .today-dash .today-progress .today-summary { max-width: none; margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
+
+/* 专注 */
+html #homeView .today-dash #todayFocus .today-focus { display: flex; flex: 1; flex-direction: column; padding: 0; box-shadow: none; }
+html #homeView .today-dash #todayFocus .today-focus-top { margin-top: auto; }
+html #homeView .today-dash #todayFocus .today-focus-top b { font: var(--ts-num-weight) 32px/1.15 var(--ts-num-font); }
+html #homeView .today-dash #todayFocus:has(.today-focus.running) { box-shadow: inset 0 0 0 1.5px var(--today-tomato), var(--ts-card-shadow); }
+html #homeView .today-dash #todayFocus:has(.today-focus.running) .today-focus-top b { color: var(--today-tomato); }
+html #homeView .today-dash #todayFocus .today-focus-start { border-radius: var(--ts-btn-radius, 9px); }
+
+/* 计划：卡片里不再套一层边框 */
+html #homeView .today-dash #todayPlans .today-plans { gap: 4px; }
+html #homeView .today-dash #todayPlans .today-plan { border-radius: 0; box-shadow: none; }
+html #homeView .today-dash #todayPlans .today-plan + .today-plan { border-top: 1px solid var(--line); padding-top: 6px; }
+html #homeView .today-dash #todayPlans .today-plan-head { padding: 2px 0 8px; }
+html #homeView .today-dash #todayPlans .today-task { padding: 0 4px 0 2px; border-radius: 8px; border-top: 0; box-shadow: 0 -1px 0 var(--line); }
+html #homeView .today-dash #todayPlans .today-task:hover { box-shadow: none; }
+html #homeView .today-dash #todayPlans :is(.today-add-row, .today-task-more) { padding: 0 2px; border-radius: 8px; border-top: 1px dashed var(--line); }
+html #homeView .today-dash #todayPlans .today-add { padding: 8px 0; }
+html #homeView .today-dash #todayPlans .today-plan-empty { flex: 1; align-items: flex-start; flex-direction: column; padding: 4px 0; box-shadow: none; }
+html #homeView .today-dash #todayPlans .today-plan-count { font: 600 18px/1 var(--ts-num-font); color: var(--ink); }
+
+/* 本周：柱状图 */
+html #homeView .today-dash .home-week-panel .today-week { flex: 1; align-items: end; gap: 10px; min-height: 150px; }
+html #homeView .today-dash .home-week-panel .today-week div { height: 100%; grid-template-rows: 1fr auto; align-items: end; }
+html #homeView .today-dash .home-week-panel .today-week i { height: 100%; border-radius: 8px; background: color-mix(in srgb, var(--hover) 70%, transparent); }
+html #homeView .today-dash .home-week-panel .today-week i::after { border-radius: 8px; background: var(--ts-bar); min-height: 4px; }
+html #homeView .today-dash .home-week-panel .today-week div.today i { box-shadow: none; }
+html #homeView .today-dash .home-week-panel .today-week div.today i::after { background: var(--ts-bar-now); }
+html #homeView .today-week-summary { flex: none; color: var(--muted); font-size: 12.5px; }
+
+/* 最近的笔记 */
+html #homeView .today-dash .home-recent-notes .home-recent-note { min-height: 52px; border-radius: 10px; }
+html #homeView .today-dash .home-recent-notes .home-recent-note > svg { width: 34px; height: 34px; padding: 8px; border-radius: 10px; background: color-mix(in srgb, var(--blue) 10%, var(--canvas)); color: var(--blue); }
+
+@media (max-width: 1180px) {
+  html #homeView .today-dash { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html #homeView .today-hero { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) {
+  html #homeView .today-dash { grid-template-columns: minmax(0, 1fr); }
+  html #homeView :is(.today-wide, .today-hero) { grid-column: auto; }
+}
+/* tokens.css 用带 id 的 :is 给次要文字定了颜色，主卡片里要压过它。 */
+html[data-theme] #homeView .today-dash .today-hero :is(#homePlanDetail span, #homePlanEstimate, .today-review-count small) { color: var(--ts-hero-sub); }
+/* 进度卡不显示时，专注卡补满这一行。 */
+html #homeView .today-dash:has(> #todayProgress[hidden]) > #todayFocus { grid-column: span 2; }

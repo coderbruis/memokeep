@@ -1,5 +1,5 @@
-// 「今天」首页（design/prototype/today-home-20261109.md）：
-// 一句话总结 + 当天进度；左边复习和各计划今天的任务，右边专注、本周节奏、继续写。
+// 「今天」首页（design/prototype/today-home-20261109.md，看板布局见 ui-styles-c-20261209.html）：
+// 第一行是复习主卡片、今天的进度和专注；下面是计划任务、本周、最近的笔记和版本扩展。
 (function expose(root) {
   function createTodayFeatures({ state, config, actions, env }) {
     const P = root.MemoKeepPlans, Pomo = root.MemoKeepPomodoro;
@@ -77,13 +77,20 @@
       sentence.hidden = !parts.length;
       const total = m.reviewsDone + m.remainingCards + m.planTotal, done = m.reviewsDone + m.planDone;
       meter.hidden = !total;
+      // 没有任何待办和记录时整张进度卡不显示。
+      const card = config.$('#todayProgress');
+      if (card) card.hidden = !total && !parts.length;
       if (!total) return;
+      const num = config.$('#todayMeterDone');
+      if (num) { num.textContent = String(done); config.$('#todayMeterTotal').textContent = `/ ${total} 项`; }
       const width = value => `${(value / total * 100).toFixed(2)}%`;
       meter.querySelector('[data-part="review"]').style.width = width(m.reviewsDone);
       meter.querySelector('[data-part="plan"]').style.width = width(m.planDone);
       const text = `已完成 ${done} / ${total} 项${m.focus ? ` · 专注 ${Pomo.formatMinutes(m.focus)}` : ''}`;
       meter.querySelector('.today-bar').setAttribute('aria-label', text);
-      config.$('#todayMeterText').innerHTML = `已完成 <b>${done}</b> / ${total} 项${m.focus ? ` · 专注 <b>${e(Pomo.formatMinutes(m.focus))}</b>` : ''}`;
+      config.$('#todayMeterText').innerHTML = num
+        ? `复习 <b>${m.reviewsDone}</b> · 计划 <b>${m.planDone}</b>${m.focus ? ` · 专注 <b>${e(Pomo.formatMinutes(m.focus))}</b>` : ''}`
+        : `已完成 <b>${done}</b> / ${total} 项${m.focus ? ` · 专注 <b>${e(Pomo.formatMinutes(m.focus))}</b>` : ''}`;
     }
 
     function renderStart(m) {
@@ -114,7 +121,10 @@
       if (!host) return;
       const show = m.loaded && !m.remainingCards && !m.remainingTasks && m.reviewsDone + m.planDone > 0;
       host.hidden = !show;
+      // 全部完成时，这张卡代替复习主卡片；睡前回顾入口跟过来。
+      config.$('#homeReviewPanel')?.toggleAttribute('hidden', show);
       if (!show) { host.innerHTML = ''; return; }
+      const bedtime = globalThis.MemoKeepReviewRhythm ? MemoKeepReviewRhythm.bedtimeIds(data(), config.now()).length : 0;
       const today = actions.todayKey(config.now());
       const notes = (data().documents || []).filter(doc => doc.updatedAt && actions.todayKey(new Date(doc.updatedAt).getTime()) === today).length;
       const tomorrowEnd = new Date(config.now()); tomorrowEnd.setHours(24 + 23, 59, 59, 999);
@@ -124,7 +134,8 @@
       host.innerHTML = `<span class="today-done-seal" aria-hidden="true">${icon('check')}</span><div><h2>今天全部完成</h2>
         <p>${m.plans.length ? `${m.plans.length > 1 ? '所有计划' : '计划'}都已打卡，` : ''}连续学习第 ${Math.max(1, learningStreak())} 天。</p>
         <div class="today-done-facts">${facts.map(([value, label]) => `<span><b>${value}</b>${label}</span>`).join('')}</div>
-        <p class="today-done-next">明天：${dueTomorrow ? `${dueTomorrow} 张卡片到期` : '没有卡片到期'}${planNames.length ? ` · ${planNames.map(e).join('、')}继续` : ''}</p></div>`;
+        <p class="today-done-next">明天：${dueTomorrow ? `${dueTomorrow} 张卡片到期` : '没有卡片到期'}${planNames.length ? ` · ${planNames.map(e).join('、')}继续` : ''}</p>
+        ${bedtime ? `<button type="button" class="today-hero-btn" data-today-bedtime title="今天复习过的卡片快速回想一遍，不改复习排期">${icon('moon')}睡前回顾 · ${bedtime} 张</button>` : ''}</div>`;
     }
 
     function renderReview(m) {
@@ -226,6 +237,8 @@
       config.$('#homeWeekSummary').textContent = `${total} 次回忆 · ${active} 天参与`;
       const streak = learningStreak();
       config.$('#homeStreak').innerHTML = streak ? `${icon('sparkles')}连续学习 <b>${streak} 天</b>` : '今天学一点，开始连续';
+      const tile = config.$('#todayHeroStreak');
+      if (tile) tile.textContent = String(streak);
     }
 
     let recentRequest = 0;
