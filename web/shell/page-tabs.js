@@ -115,7 +115,7 @@
 
     function tabMarkup(tab, active) {
       const info = pageTabInfo(tab.view); if (!info) return '';
-      const label = `${info.plugin ? '插件 › ' : ''}${info.label}`;
+      const label = info.label;
       const title = info.available ? label : `${label}（已停用，点击管理插件）`;
       const disabled = tabActionPending() ? ' disabled' : '';
       const pinned = tab.id === PINNED;
@@ -132,6 +132,8 @@
       const top = config.$('#workspacePageTabs'), shell = config.$('.shell');
       if (!shell || config.isNoteWindow) return;
       const current = activePageTabId();
+      // 从笔记编辑器退回目录页（如关闭最后一篇笔记或删掉当前笔记）时，确保当前页面已登记为正式标签，避免回退成无关闭按钮的 .workspace-titlebar 并排在「首页」前面。
+      if (current && !state.shell.pageTabs.some(tab => tab.id === current)) rememberPageTab(currentView());
       const active = state.shell.pageTabs.some(tab => tab.id === current) ? current : null;
       // 值没变就不写：.shell 上的属性一改，整棵界面都要重算样式（笔记里每次回车都会走到这里）。
       if (active) { if (shell.dataset.pageTabActive !== active) shell.dataset.pageTabActive = active; } else if ('pageTabActive' in shell.dataset) delete shell.dataset.pageTabActive;

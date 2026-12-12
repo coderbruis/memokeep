@@ -22,7 +22,8 @@ html :is(.section-title h1, .hero h1, .settings-navigation h1, .appearance-panel
   letter-spacing: -.015em;
 }
 html .appearance-panel h2 { font-size: 24px; line-height: 1.4; }
-html :is(.section-title h1, .hero h1, .note-directory-title h2) { font-size: 28px; line-height: 1.35; }
+html :is(.section-title h1, .hero h1) { font-size: 28px; line-height: 1.35; }
+html .note-directory-title h2 { font-size: 24px; line-height: 1.3; }
 html .settings-navigation h1 { font-size: 18px; }
 html .note-title-input { font-family: var(--ui-font); font-weight: var(--ui-weight-heading); }
 html :is(.document-summary h3, .memo-item-title strong, .sidebar-search-results strong) { font-weight: var(--ui-weight-medium); }

@@ -254,8 +254,9 @@ test('desktop DOM-first and native-first delivery each produce one authorized pr
     if (order === 'dom-first') {
       const event = await domDrop([browserFile]);
       assert.equal(event.defaultPrevented, true);
-      assert.equal($('#filePreviewView').classList.contains('hidden'), true, 'Waiting for OS delivery must not create an unauthorized preview');
-      assert.match(toasts.at(-1).message, /正在等待系统/);
+      assert.ok($('#filePreviewContent').innerHTML.includes('file-preview-loading'), 'Waiting for OS delivery shows only a loading screen');
+      assert.doesNotMatch($('#filePreviewContent').innerHTML, /DOM 副本/, 'Waiting for OS delivery must not create an unauthorized preview');
+      assert.equal(browserReads, 0);
       await nativeDrop([nativeFile]);
     } else {
       await nativeDrop([nativeFile]);

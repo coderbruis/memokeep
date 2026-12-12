@@ -241,16 +241,15 @@ html dialog#workspaceSearchDialog { max-height: min(560px, 76dvh); }
 @media (prefers-reduced-motion: reduce) { .product-search-dialog[open] { animation: none; } .product-search-scope { transition: none; } }
 
 /* Directory and note chrome are quiet; authored document formatting is untouched. */
-html #librariesView.note-directory-view { padding: 32px clamp(24px, 4vw, 56px) 0; }
-html #librariesView.note-directory-view > .workspace-grid { max-width: var(--product-page-width); }
-html .note-directory-title h2 { color: var(--ink); font-size: 28px; letter-spacing: -.025em; }
-html .note-directory-header-actions #newNoteBtn { min-height: 39px; height: auto; font-size: 13px; }
-html .note-directory-toolbar { gap: 12px; border-color: var(--line); }
+html #librariesView.note-directory-view { padding: 36px clamp(24px, 4vw, 52px) 0; }
+html #librariesView.note-directory-view > .workspace-grid { max-width: 960px; }
+html .note-directory-title h2 { color: var(--ink); font-size: 25px; letter-spacing: -.025em; }
+html .note-directory-header-actions #newNoteBtn { min-height: 34px; height: 34px; font-size: 13px; }
+html .note-directory-toolbar { gap: 12px; border-color: transparent; }
 html .note-directory-list .document-summary { border-color: var(--line); border-radius: 0; box-shadow: none; }
-html .note-directory-grid .document-summary { border-color: var(--line); border-radius: 10px; background: var(--canvas); box-shadow: none; }
-html .document-summary h3 { color: var(--ink); font-size: 15px; line-height: 1.6; }
-html .document-summary p { color: var(--muted); line-height: 1.8; }
-html .note-directory-results-heading { color: var(--muted); font-size: 12px; }
+html .note-directory-grid .document-summary { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+html .document-summary h3 { color: var(--ink); font-size: 15px; line-height: 1.5; }
+html .document-summary p { color: var(--muted); line-height: 1.7; }
 html .note-tabs-bar { min-width: 0; border-color: var(--line); background: var(--sidebar); box-shadow: inset 0 -1px var(--line); }
 html .note-tab-close, html .note-tab-add { color: var(--muted); border-radius: 5px; }
 html .note-tab-close:hover, html .note-tab-add:hover { color: var(--ink); background: var(--hover); }
@@ -414,7 +413,24 @@ html #cardDialog .primary { color: var(--canvas); background: var(--blue); borde
 html #cardDialog .secondary { color: var(--ink); background: var(--canvas); border-color: var(--line); }
 html #cardDialog :is(.ce-tags, .ce-tag) { background: var(--product-soft); border-color: var(--line); color: var(--ink); }
 html #cardDialog #cardTagDraft { background: transparent; }
-html .toast { max-width: min(520px, calc(100vw - 32px)); padding: 12px 18px; border-radius: 9px; line-height: 1.6; font-size: 13px; }
+html .toast {
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 11px 18px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: color-mix(in srgb, var(--blue) 6%, var(--ts-card-bg, var(--canvas)));
+  color: var(--ink);
+  box-shadow: 0 12px 32px rgb(26 36 90 / 14%), 0 2px 6px rgb(26 36 90 / 6%);
+  backdrop-filter: blur(14px);
+  line-height: 1.55;
+  font-size: 13px;
+  font-weight: 500;
+}
+html .toast.error {
+  border-color: color-mix(in srgb, var(--red, #e5484d) 34%, var(--line));
+  background: color-mix(in srgb, var(--red, #e5484d) 10%, var(--ts-card-bg, var(--canvas)));
+  color: color-mix(in srgb, var(--red, #d94348) 82%, var(--ink));
+}
 
 @media (min-width: 901px) {
   html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: 220px minmax(0, 1fr); }

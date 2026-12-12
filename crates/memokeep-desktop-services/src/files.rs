@@ -15,7 +15,6 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 const BRIDGE_BUDGET: usize = 8 * 1024 * 1024;
 const MAX_PENDING: i64 = 256;
 const OVERFLOW_KEY: &str = "notice:overflow";
@@ -38,8 +37,6 @@ pub enum FileError {
     InvalidGrant,
     #[error("文件名无效")]
     InvalidName,
-    #[error("文件超过 5 MB，没有打开")]
-    TooLarge,
     #[error("文件不是有效的 UTF-8 文本")]
     InvalidUtf8,
     #[error("不允许读取或覆盖符号链接")]
@@ -258,14 +255,8 @@ fn open_child(_directory: &File, _name: &str) -> Result<File, FileError> {
 
 fn read_text(file: &mut File) -> Result<String, FileError> {
     let before = file.metadata()?;
-    if before.len() > MAX_BYTES as u64 {
-        return Err(FileError::TooLarge);
-    }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BYTES {
-        return Err(FileError::TooLarge);
-    }
+    file.read_to_end(&mut bytes)?;
     let after = file.metadata()?;
     if before.len() != after.len() || before.modified()? != after.modified()? {
         return Err(FileError::SourceChanged);
@@ -281,9 +272,6 @@ fn prepare(path: &Path) -> Result<Grant, FileError> {
     }
     if !original.is_file() {
         return Err(FileError::InvalidSource);
-    }
-    if original.len() > MAX_BYTES as u64 {
-        return Err(FileError::TooLarge);
     }
     let source = path.canonicalize()?;
     let rechecked = fs::symlink_metadata(path)?;
@@ -593,14 +581,8 @@ struct TargetSnapshot {
 
 fn snapshot(file: &mut File) -> Result<TargetSnapshot, FileError> {
     let before = file.metadata()?;
-    if before.len() > MAX_BYTES as u64 {
-        return Err(FileError::TooLarge);
-    }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BYTES {
-        return Err(FileError::TooLarge);
-    }
+    file.read_to_end(&mut bytes)?;
     let after = file.metadata()?;
     if before.len() != after.len() || before.modified()? != after.modified()? {
         return Err(FileError::SourceChanged);
@@ -837,9 +819,6 @@ pub fn save_original(
     confirmation: Option<&str>,
 ) -> Result<SaveResult, FileError> {
     validate_name(file_name)?;
-    if content.len() > MAX_BYTES {
-        return Err(FileError::TooLarge);
-    }
     let mut db = connect(database)?;
     let grant = read_grant(&db, token)?;
     let directory = open_directory(&grant)?;

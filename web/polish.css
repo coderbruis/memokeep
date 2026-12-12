@@ -31,9 +31,9 @@ html[data-theme] body #memosView .memo-item { background: transparent; }
 html[data-theme] body #memosView .memo-item:hover { background: var(--hover); }
 html[data-theme] body #memosView .memo-item.completed .memo-item-title { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 
-/* Note grid: cards respond to pointing without moving the layout. */
-html[data-theme] .note-directory-card { transition: border-color .16s ease, box-shadow .16s ease; }
-html[data-theme] .note-directory-card:hover { border-color: color-mix(in srgb, var(--blue) 35%, var(--line)); box-shadow: 0 1px 2px rgb(16 24 40 / 4%), 0 6px 16px -6px rgb(16 24 40 / 12%); }
+/* Note grid: cards lift subtly on hover (Craft gallery style). */
+html[data-theme] .note-directory-card { transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+html[data-theme] .note-directory-card:hover:not(.is-renaming) { transform: translateY(-2px); border-color: color-mix(in srgb, var(--blue) 48%, var(--line)); box-shadow: 0 10px 24px rgb(16 24 40 / 10%), 0 2px 6px rgb(16 24 40 / 5%); }
 
 /* Review: no tinted header band; a visible progress rail. */
 html[data-theme] #reviewDialog .dialog-head { background: transparent; }

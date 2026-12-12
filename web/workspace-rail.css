@@ -82,7 +82,8 @@
   /* 面板：只显示当前分区。没有标 data-pane 的（版本另加的入口）一直显示。 */
   html:not(.note-window) .shell > header[data-pane="notes"] > nav > [data-pane]:not([data-pane="notes"]),
   html:not(.note-window) .shell > header[data-pane="memory"] > nav > [data-pane]:not([data-pane="memory"]),
-  html:not(.note-window) .shell > header[data-pane="plugins"] > nav > [data-pane]:not([data-pane="plugins"]) { display: none !important; }
+  html:not(.note-window) .shell > header[data-pane="plugins"] > nav > [data-pane]:not([data-pane="plugins"]),
+  html:not(.note-window) .shell > header[data-pane="settings"] > nav > [data-pane]:not([data-pane="settings"]) { display: none !important; }
   html:not(.note-window) .shell > header > .sidebar-topbar,
   html:not(.note-window) .shell > header > nav > :is(#sidebarNotesHeading, #sidebarLearningHeading),
   html:not(.note-window) .shell > header .sidebar-plugin-heading,
@@ -90,12 +91,12 @@
   html:not(.note-window) .shell:not(.sidebar-collapsed) > header .shell-search-button { margin-top: 2px; }
   html:not(.note-window) .shell > header .sidebar-plugin-group { margin-top: 0; padding-top: 0; border-top: 0; }
 
-  /* 面板第一行：插件分区时在左侧显示当前分区/插件名，右侧放操作按钮；其他分区只留右侧按钮。 */
+  /* 面板第一行：插件/设置分区时在左侧显示当前分区名，右侧放操作按钮；其他分区只留右侧按钮。 */
   html:not(.note-window) .shell > header .workspace-pane-head { display: flex; flex: none; align-items: center; justify-content: flex-end; height: 34px; margin: 0 0 4px; padding: 0; }
-  html:not(.note-window) .shell > header[data-pane="plugins"] .workspace-pane-head { justify-content: space-between; padding-left: 4px; }
-  /* 非插件分区名只给读屏用；插件分区（恒定二级面板）在顶行显示清晰标题。 */
+  html:not(.note-window) .shell > header:is([data-pane="plugins"], [data-pane="settings"]) .workspace-pane-head { justify-content: space-between; padding-left: 4px; }
+  /* 非插件/设置分区名只给读屏用；插件与设置分区在顶行显示清晰标题。 */
   .workspace-pane-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  html:not(.note-window) .shell > header[data-pane="plugins"] .workspace-pane-title { position: static; width: auto; height: auto; overflow: hidden; clip-path: none; text-overflow: ellipsis; color: var(--ink); font-size: 13.5px; font-weight: 650; }
+  html:not(.note-window) .shell > header:is([data-pane="plugins"], [data-pane="settings"]) .workspace-pane-title { position: static; width: auto; height: auto; overflow: hidden; clip-path: none; text-overflow: ellipsis; color: var(--ink); font-size: 13.5px; font-weight: 650; }
   html:not(.note-window) .shell > header .workspace-pane-actions { display: flex; flex: none; align-items: center; gap: 2px; }
   html:not(.note-window) .shell > header .workspace-pane-actions .sidebar-action-bar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 2px; width: auto; margin: 0; }
   /* 新建笔记、目录走首页和知识库里的入口，这一行只留定位和展开全部。 */
@@ -185,6 +186,34 @@ html .workspace-rail-launcher .workspace-rail-launcher-search input:focus { min-
 /* 番茄钟挪到图标栏的插件区，侧栏底部那一条不再显示（窄屏仍用底部那条）。 */
 @media (min-width: 681px) {
   html:not(.note-window) .shell > header > #pomodoroPill { display: none; }
+  /* 设置分类已迁移到二级侧栏，桌面端隐藏设置页内的重复左侧栏，让内容区自然铺满。 */
+  html:not(.note-window) #settingsView .settings-navigation { display: none !important; }
+  html:not(.note-window) #settingsView .appearance-layout { grid-template-columns: minmax(0, 1fr) !important; }
+  .settings-rail-submenu { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
+  .settings-rail-sub-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 500;
+    text-align: left; cursor: pointer; transition: background .14s ease, color .14s ease;
+  }
+  .settings-rail-sub-item[hidden] { display: none !important; }
+  .settings-rail-sub-item:hover { background: var(--hover); }
+  .settings-rail-sub-item.active {
+    background: var(--ts-sel-bg, var(--selected));
+    color: var(--ts-sel-ink, var(--blue));
+    font-weight: 600;
+  }
+  .settings-rail-pro {
+    display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px;
+    background: var(--selected); color: var(--blue);
+    font-size: 10.5px; font-weight: 650; letter-spacing: .04em;
+  }
+  .settings-rail-sub-item.active .settings-rail-pro {
+    background: rgb(255 255 255 / 22%); color: var(--ts-sel-ink, #fff);
+  }
+}
+@media (max-width: 680px) {
+  .settings-rail-submenu { display: none !important; }
 }
 .workspace-rail-item.is-running { color: var(--blue); }
 .workspace-rail-item.is-running.is-break { color: #2f9a6a; }

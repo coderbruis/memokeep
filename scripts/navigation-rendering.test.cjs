@@ -38,13 +38,13 @@ test('primary libraries and cards navigation render the destination once after l
   assert.equal(h.counts.leave, 2);
 });
 
-test('a sidebar directory click uses showView as the single page-render owner', async () => {
+test('a sidebar directory click only expands the tree and does not take over the page', async () => {
   const h = fixture();
   await h.knowledge.handleKnowledgeTreeClick({ target: { closest: selector => selector === '[data-tree-library]' ? { dataset: { treeLibrary: 'folder' } } : null } });
-  assert.equal(h.counts.libraries, 1);
+  assert.equal(h.counts.libraries, 0);
   assert.equal(h.counts.tree, 1);
   assert.equal(h.state.knowledge.selectedLibraryId, 'folder');
-  assert.equal(h.counts.leave, 1);
+  assert.equal(h.counts.leave, 0);
 });
 
 test('the shell mirrors the visible page and note editor state for CSS without :has()', () => {

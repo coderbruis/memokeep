@@ -6,8 +6,8 @@
   // 插件多了以后图标栏只放固定的几个，其余收进「全部」面板（design/prototype/plugin-overflow-20261208.html 方案 A）。
   const PINNED_KEY = 'memokeep-rail-pinned';
   const DEFAULT_PINNED = 4;
-  const PANES = { notes: '笔记', memory: '记忆', plugins: '插件' };
-  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins' };
+  const PANES = { notes: '笔记', memory: '记忆', plugins: '插件', settings: '设置' };
+  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', settings: 'settings' };
 
   function init() {
     if (document.documentElement.classList.contains('note-window')) return;
@@ -40,7 +40,10 @@
     if (noteActions && actions) { noteActions.dataset.paneActions = 'notes'; actions.prepend(noteActions); }
 
     let pane = 'notes';
-    try { if (PANES[localStorage.getItem(PANE_KEY)]) pane = localStorage.getItem(PANE_KEY); } catch {}
+    try {
+      const saved = localStorage.getItem(PANE_KEY);
+      if (saved && saved !== 'settings' && PANES[saved]) pane = saved;
+    } catch {}
 
     const pluginButtons = () => [...header.querySelectorAll('#sidebarPluginItems .nav[data-view]')];
     const isPluginView = view => pluginButtons().some(button => button.dataset.view === view);
@@ -98,7 +101,47 @@
       syncSubmenu();
       syncPaneActions(next);
       syncActive();
-      if (save) { try { localStorage.setItem(PANE_KEY, next); } catch {} }
+      if (save && next !== 'settings') { try { localStorage.setItem(PANE_KEY, next); } catch {} }
+    }
+
+    // 桌面端将设置分类导航镜像到二级侧栏，避免设置页出现双侧栏。
+    const settingsSubmenu = header.querySelector('#sidebarSettingsSubmenu');
+    const settingsNav = document.querySelector('#settingsView .settings-navigation');
+    function syncSettingsSubmenu() {
+      if (!settingsSubmenu || !settingsNav) return;
+      const sources = [...settingsNav.querySelectorAll('button[data-settings-panel]')];
+      settingsSubmenu.replaceChildren(...sources.map(src => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'settings-rail-sub-item';
+        const active = src.getAttribute('aria-pressed') === 'true';
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+        btn.hidden = src.hidden;
+        btn.dataset.settingsPanel = src.dataset.settingsPanel;
+        const label = src.querySelector(':scope > span:first-child')?.textContent.trim() || src.textContent.trim();
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = label;
+        btn.append(labelSpan);
+        const proBadge = src.querySelector('.ds-pro');
+        if (proBadge) {
+          const badge = document.createElement('span');
+          badge.className = 'settings-rail-pro';
+          badge.textContent = proBadge.textContent.trim();
+          btn.append(badge);
+        }
+        btn.onclick = () => src.click();
+        return btn;
+      }));
+    }
+    if (settingsNav && settingsSubmenu) {
+      syncSettingsSubmenu();
+      new MutationObserver(syncSettingsSubmenu).observe(settingsNav, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-pressed', 'hidden', 'class']
+      });
     }
 
     // 插件（含内置「提醒」）可在 nav 或 #sidebarPluginItems 中声明子菜单（data-nav-submenu="页面名"）。

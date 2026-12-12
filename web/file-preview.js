@@ -1,8 +1,64 @@
+const LARGE_PREVIEW_CHARS = 160_000;
+
+function waitNextPaint() {
+  if (typeof window.requestAnimationFrame !== 'function') return Promise.resolve();
+  return new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+}
+
+function formatPreviewFileSize(chars) {
+  const bytes = typeof chars === 'number' ? chars : 0;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function splitMarkdownChunks(text, targetSize = 140_000) {
+  const lines = text.split(/\r\n?|\n/);
+  const chunks = [];
+  let buffer = [];
+  let size = 0;
+  let fence = null;
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1][0];
+      else if (trimmed[0] === fence && trimmed.slice(fenceMatch[1].length).trim() === '') fence = null;
+    }
+    buffer.push(line);
+    size += line.length + 1;
+    if (!fence && size >= targetSize && trimmed === '') {
+      chunks.push(buffer.join('\n'));
+      buffer = [];
+      size = 0;
+    }
+  }
+  if (buffer.length) chunks.push(buffer.join('\n'));
+  return chunks;
+}
+
 function droppedNoteHtml(fileName, content) {
   if (/\.txt$/i.test(fileName)) {
     return content.split(/\r\n?|\n/).map(line => `<p>${applicationShell.actions.escapeHtml(line) || '<br>'}</p>`).join('');
   }
   return applicationShell.actions.sanitizeRichNoteContent(applicationShell.actions.markdownToRichHtml(content));
+}
+
+async function renderDroppedNoteHtmlAsync(fileName, content, { onProgress, isCancelled } = {}) {
+  if (!content) return '';
+  if (content.length <= LARGE_PREVIEW_CHARS || /\.txt$/i.test(fileName)) {
+    return droppedNoteHtml(fileName, content);
+  }
+  const chunks = splitMarkdownChunks(content);
+  if (chunks.length <= 1) return droppedNoteHtml(fileName, content);
+  const parts = [];
+  for (let i = 0; i < chunks.length; i++) {
+    if (isCancelled?.()) return null;
+    parts.push(droppedNoteHtml(fileName, chunks[i]));
+    onProgress?.(Math.round(((i + 1) / chunks.length) * 100));
+    if (i + 1 < chunks.length) await new Promise(resolve => window.setTimeout(resolve, 0));
+  }
+  return parts.join('');
 }
 
 async function saveDroppedNote(source, requestedTitle, libraryId) {
@@ -15,7 +71,9 @@ async function saveDroppedNote(source, requestedTitle, libraryId) {
   const timestamp = new Date().toISOString();
   const id = source.openedId || applicationShell.config.uid();
   const content = source.content;
-  const noteContent = droppedNoteHtml(source.fileName, content);
+  const noteContent = source.renderedFor === content && typeof source.renderedHtml === 'string'
+    ? source.renderedHtml
+    : await renderDroppedNoteHtmlAsync(source.fileName, content);
   await application.persistence.transact(candidate => {
     if (!candidate.knowledgeBases.some(library => library.id === libraryId)) throw new Error('目标知识库目录已不存在，请重新选择');
     const index = candidate.documents.findIndex(document => document.id === id);
@@ -123,40 +181,88 @@ function bindFileDropPreview() {
     for (const file of files) nativeDropWait.names.delete(file.name);
     if (!nativeDropWait.names.size) clearNativeDropWait();
   };
+  const showPreviewLoading = (heading, detail = '') => {
+    content.classList.remove('file-preview-plain');
+    content.innerHTML = `<div class="file-preview-loading" role="status" aria-live="polite"><span class="file-preview-spinner" aria-hidden="true"></span><strong class="file-preview-loading-title">${applicationShell.actions.escapeHtml(heading)}</strong>${detail ? `<span class="file-preview-loading-detail">${applicationShell.actions.escapeHtml(detail)}</span>` : ''}</div>`;
+  };
+  const updatePreviewLoading = (heading, detail = '') => {
+    const titleEl = content.querySelector('.file-preview-loading-title');
+    const detailEl = content.querySelector('.file-preview-loading-detail');
+    if (titleEl) titleEl.textContent = heading;
+    if (detailEl && detail) detailEl.textContent = detail;
+  };
   const waitForNativeFiles = files => {
     const received = new Set(queue.filter(file => file.nativeFile).map(file => file.name));
     if (source?.fileToken) received.add(source.fileName);
     const names = new Set(files.map(file => file.name).filter(name => !received.has(name)));
     if (!names.size) return;
     clearNativeDropWait();
-    nativeDropWait = { names, timer: window.setTimeout(() => {
+    const showingWaitScreen = !dropReceiver && !source && !document.querySelector('dialog[open]');
+    nativeDropWait = { names, showingWaitScreen, timer: window.setTimeout(() => {
+      const wasWaiting = nativeDropWait?.showingWaitScreen;
       nativeDropWait = null;
+      if (wasWaiting && !source && !view.classList.contains('hidden')) applicationShell.actions.showView('libraries');
       applicationShell.actions.showToast('系统未能接收拖入文件，请重新拖入后再试。当前内容已保留。', true);
-    }, 5000) };
-    applicationShell.actions.showToast('正在等待系统读取拖入文件…');
+    }, 20000) };
+    if (showingWaitScreen) {
+      const first = [...names][0] || '文件';
+      applicationShell.config.$('#filePreviewSource').textContent = `${first}${names.size > 1 ? ` 等 ${names.size} 个文件` : ''}`;
+      status.textContent = '正在读取文件…';
+      showPreviewLoading('正在读取文件…', first);
+      skip.textContent = '关闭';
+      applicationShell.actions.showView('filePreview');
+    } else {
+      applicationShell.actions.showToast('正在等待系统读取拖入文件…');
+    }
   };
   let editing = false;
-  const setEditing = value => {
+  const setEditing = async value => {
     hideOutlineTooltip();
     editing = value;
     if (value) { editor.value = source?.content || ''; content.classList.add('hidden'); editor.classList.remove('hidden'); editButton.textContent = '完成编辑'; editor.focus(); }
     else {
-      if (source) {
-        source.content = editor.value;
-        content.innerHTML = droppedNoteHtml(source.fileName, source.content);
-        updateOutline();
-      }
       editor.classList.add('hidden');
       content.classList.remove('hidden');
       editButton.textContent = '编辑';
-      if (source && !/\.txt$/i.test(source.fileName)) void renderPreviewDiagrams(content);
+      if (source) {
+        const nextContent = editor.value;
+        const changed = nextContent !== source.content;
+        source.content = nextContent;
+        if (changed || source.renderedFor !== nextContent) {
+          const token = generation;
+          if (nextContent.length > LARGE_PREVIEW_CHARS) {
+            setBusy(true);
+            status.textContent = '正在更新预览…';
+            showPreviewLoading('正在更新预览…', `${source.fileName} · ${formatPreviewFileSize(nextContent.length)}`);
+            await waitNextPaint();
+          }
+          const html = await renderDroppedNoteHtmlAsync(source.fileName, nextContent, {
+            isCancelled: () => token !== generation,
+            onProgress: pct => updatePreviewLoading(`正在更新预览… ${pct}%`)
+          });
+          if (token !== generation || html === null) return;
+          source.renderedHtml = html;
+          source.renderedFor = nextContent;
+          content.innerHTML = html || '（空文档）';
+          updateOutline();
+          status.textContent = '尚未保存';
+          setBusy(false);
+        }
+        if (!/\.txt$/i.test(source.fileName)) void renderPreviewDiagrams(content);
+      }
     }
   };
   // 文件预览没有标签：切到别的标签只是把它隐藏，当前文件并没有关闭。之后再拖入时
   // 先显示新文件，隐藏的文件（连同未保存的修改）和它后面的队列排在新文件之后。
   const takeHiddenPreview = () => {
     if (!source || !view.classList.contains('hidden')) return [];
-    if (editing) setEditing(false);
+    if (editing) {
+      source.content = editor.value;
+      editing = false;
+      editor.classList.add('hidden');
+      content.classList.remove('hidden');
+      editButton.textContent = '编辑';
+    }
     const hidden = source;
     source = null;
     ++generation;
@@ -208,19 +314,35 @@ function bindFileDropPreview() {
     const file = queue.shift(), token = ++generation;
     title.value = file.name.replace(/\.(md|markdown|txt)$/i, '').slice(0, 100) || '未命名笔记';
     applicationShell.config.$('#filePreviewSource').textContent = `${file.name}${queue.length ? ` · 后续还有 ${queue.length} 个文件` : ''}`;
-    content.textContent = '';
     status.textContent = '正在读取文件…';
+    showPreviewLoading('正在加载预览…', file.name);
     skip.textContent = queue.length ? '跳过此文件' : '关闭';
     setBusy(true);
     applicationShell.actions.showView('filePreview');
+    await waitNextPaint();
+    if (token !== generation) return;
     try {
       const text = (await file.text()).replace(/^\uFEFF/, '');
       if (token !== generation) return;
+      const isLarge = text.length > LARGE_PREVIEW_CHARS;
+      if (isLarge) {
+        status.textContent = `正在解析大文件（${formatPreviewFileSize(text.length)}）…`;
+        updatePreviewLoading('正在解析文档…', `${file.name} · ${formatPreviewFileSize(text.length)}`);
+        await waitNextPaint();
+        if (token !== generation) return;
+      }
       source = { fileName: file.name, content: text, ...(file.nativeFile ? {
         openedId: file.nativeFile.id, fileToken: file.nativeFile.token,
       } : {}) };
       content.classList.toggle('file-preview-plain', /\.txt$/i.test(file.name));
-      content.innerHTML = droppedNoteHtml(file.name, text);
+      const html = await renderDroppedNoteHtmlAsync(file.name, text, {
+        isCancelled: () => token !== generation,
+        onProgress: pct => updatePreviewLoading(`正在渲染预览… ${pct}%`)
+      });
+      if (token !== generation || html === null) return;
+      source.renderedHtml = html;
+      source.renderedFor = text;
+      content.innerHTML = html;
       updateOutline();
       if (!text) content.textContent = '（空文档）';
       if (!/\.txt$/i.test(file.name)) void renderPreviewDiagrams(content);
@@ -253,7 +375,7 @@ function bindFileDropPreview() {
   const saveToOriginalDirectory = async requestedTitle => {
     hideSaveMenu();
     if (busy || !source) return;
-    if (editing) setEditing(false);
+    if (editing) await setEditing(false);
     setBusy(true); fileSaveStatus('正在保存到原文件目录…');
     let fileSaved = false;
     try {
@@ -292,7 +414,7 @@ function bindFileDropPreview() {
   saveAsCancels.forEach(button => { button.onclick = () => { if (!busy) saveAsDialog.close(); }; });
   document.addEventListener('click', event => { if (!event.target.closest('.file-preview-save-wrap')) { saveMenu.classList.add('hidden'); openSave.setAttribute('aria-expanded', 'false'); } });
   applicationShell.config.$('#filePreviewCancelSave').onclick = () => { if (!busy) dialog.close(); };
-  editButton.onclick = () => { if (!busy && source) setEditing(!editing); };
+  editButton.onclick = () => { if (!busy && source) void setEditing(!editing); };
   skip.onclick = () => { if (!busy) void next(); };
   applicationShell.config.$('#filePreviewCancel').onclick = () => { if (!busy) dialog.close(); };
   applicationShell.config.$('#filePreviewNewLibrary').onclick = () => applicationShell.actions.openLibraryDialog();
@@ -307,7 +429,7 @@ function bindFileDropPreview() {
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || !source) return;
-    if (editing) setEditing(false);
+    if (editing) await setEditing(false);
     setBusy(true);
     saveStatus.textContent = '正在保存…';
     try {
@@ -355,8 +477,13 @@ function bindFileDropPreview() {
     if (Array.isArray(names)) noteDrop(names.filter(name => typeof name === 'string').slice(0, 100));
   });
   window.memoKeepDesktop?.onNativeFileError?.(message => {
+    const wasWaiting = nativeDropWait?.showingWaitScreen;
     clearNativeDropWait();
     clearDrag();
+    if (!source && (busy || wasWaiting)) {
+      if (busy) setBusy(false);
+      if (!view.classList.contains('hidden')) applicationShell.actions.showView('libraries');
+    }
     const reason = typeof message === 'string' ? message.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 240) : '';
     applicationShell.actions.showToast(reason || '系统无法接收拖入文件，请重试。当前内容已保留。', true);
   });

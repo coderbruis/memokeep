@@ -652,11 +652,22 @@ function noteTagLastUsed(tag, index = noteTagIndex()) { return index.byTag.get(t
 function renderNoteTagHome() {
   const index = noteTagIndex();
   const { taggedCount } = index;
+  const tagTotal = applicationShell.state.persistence.data.noteTags.length;
   const untaggedCount = applicationShell.state.persistence.data.documents.length - taggedCount;
-  applicationShell.config.$('#libraryContent').innerHTML = `<header class="note-directory-heading note-tag-home-heading"><div class="note-directory-heading-copy"><div class="note-directory-title"><h2>标签</h2></div><div class="library-meta"><span>${applicationShell.state.persistence.data.noteTags.length} 个标签</span><span>${taggedCount} 篇笔记</span></div></div><div class="note-directory-header-actions"><button type="button" class="primary note-tag-create" data-new-note-tag>${noteTagIcon('plus')}新建标签</button></div></header>
-  <section class="note-directory note-tag-home" aria-label="标签目录"><div class="note-directory-toolbar"><label class="note-directory-search">${noteDirectoryIcon('search')}<input id="noteTagHomeSearch" type="search" placeholder="搜索标签" aria-label="搜索标签" value="${noteDirectoryAttribute(noteTagHomeSearch)}"></label><label class="note-directory-sort">${noteDirectoryIcon('sort')}<select id="noteTagHomeSort" aria-label="标签排序"><option value="recent">最近使用</option><option value="name">按名称排序</option></select></label><button type="button" class="note-tag-untagged" data-note-tag-open="untagged">未设置标签的笔记 <span>${untaggedCount}</span> ›</button></div>
+  applicationShell.config.$('#libraryContent').innerHTML = `<header class="note-directory-heading note-tag-home-heading">
+    <div class="note-directory-heading-copy"><div class="note-directory-title"><h2>标签</h2><span class="note-directory-count">${tagTotal} 个标签 · ${taggedCount} 篇笔记</span></div></div>
+    <div class="note-directory-head-right">
+      <div class="note-directory-controls">
+        <label class="note-directory-search">${noteDirectoryIcon('search')}<input id="noteTagHomeSearch" type="search" placeholder="筛选标签" aria-label="搜索标签" value="${noteDirectoryAttribute(noteTagHomeSearch)}"></label>
+        <label class="note-directory-sort"><select id="noteTagHomeSort" aria-label="标签排序"><option value="recent">最近使用</option><option value="name">按名称</option></select></label>
+        ${untaggedCount > 0 ? `<button type="button" class="note-tag-untagged" data-note-tag-open="untagged">未设标签 <span>${untaggedCount}</span></button>` : ''}
+      </div>
+      <div class="note-directory-header-actions"><button type="button" class="primary note-tag-create" data-new-note-tag>${noteTagIcon('plus')}新建标签</button></div>
+    </div>
+  </header>
+  <section class="note-directory note-tag-home" aria-label="标签目录">
   <div class="note-directory-scroll" role="region" aria-label="标签列表" tabindex="0"><div id="noteTagHomeResults" class="note-tag-home-grid"></div></div>
-  <footer class="note-directory-footer"><p id="noteTagHomeStatus" class="note-directory-status" role="status" aria-live="polite" aria-atomic="true"></p><div class="note-directory-footer-controls"><span class="note-directory-page-size">每页 ${NOTE_TAG_PAGE_SIZE} 个标签</span><nav id="noteTagHomePagination" class="note-directory-pagination" aria-label="标签分页"></nav></div></footer></section><div id="noteTagHomeMenu" class="note-directory-menu" popover="auto" role="menu" aria-label="标签操作"></div>`;
+  <footer class="note-directory-footer" hidden><p id="noteTagHomeStatus" class="note-directory-status" role="status" aria-live="polite" aria-atomic="true"></p><div class="note-directory-footer-controls"><span class="note-directory-page-size">每页 ${NOTE_TAG_PAGE_SIZE} 个标签</span><nav id="noteTagHomePagination" class="note-directory-pagination" aria-label="标签分页"></nav></div></footer></section><div id="noteTagHomeMenu" class="note-directory-menu" popover="auto" role="menu" aria-label="标签操作"></div>`;
   let resultKey, resultTags;
   const update = (resetScroll = true) => {
     const query = noteTagHomeSearch.trim().toLocaleLowerCase();
@@ -674,10 +685,19 @@ function renderNoteTagHome() {
     applicationShell.config.$('#noteTagHomeResults').innerHTML = pageTags.map(tag => {
       const id = noteDirectoryAttribute(tag.id), name = noteDirectoryAttribute(tag.name), timestamp = noteTagLastUsed(tag, index);
       const count = index.byTag.get(tag.id).documents.length;
-      return `<article class="note-tag-home-card" data-note-tag-card="${id}"><button type="button" class="note-tag-card-open" data-note-tag-open="${id}" aria-label="打开标签：${name}"><span class="note-tag-card-icon">${noteTagIcon()}</span><h3 title="${name}">${applicationShell.actions.escapeHtml(tag.name)}</h3><p>${count} 篇笔记</p><footer><span>${timestamp ? `更新于 ${applicationShell.actions.formatDate(timestamp)}` : '还没有笔记'}</span>${noteTagIcon('arrow-right')}</footer></button><button type="button" class="note-directory-more note-tag-card-more" data-note-tag-menu="${id}" aria-label="${name}的标签操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></article>`;
+      const dateText = timestamp ? applicationShell.actions.formatDate(timestamp) : '暂无笔记';
+      return `<article class="note-tag-home-card" data-note-tag-card="${id}"><button type="button" class="note-tag-card-open" data-note-tag-open="${id}" aria-label="打开标签：${name}"><h3 title="${name}">${applicationShell.actions.escapeHtml(tag.name)}</h3><footer><time>${dateText}</time>${count > 0 ? `<span class="note-directory-card-memory">${count} 篇笔记</span>` : ''}</footer></button><button type="button" class="note-directory-more note-tag-card-more" data-note-tag-menu="${id}" aria-label="${name}的标签操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></article>`;
     }).join('') || `<div class="note-directory-empty">${noteDirectoryIcon(query ? 'search' : 'tag')}<h3>${query ? '没有找到标签' : '暂无标签'}</h3><button type="button" class="primary" ${query ? 'data-clear-tag-search' : 'data-new-note-tag'}>${query ? '清空搜索' : '新建标签'}</button></div>`;
-    applicationShell.config.$('#noteTagHomeStatus').textContent = `${query ? `找到 ${tags.length} 个标签（共 ${applicationShell.state.persistence.data.noteTags.length} 个）` : `共 ${tags.length} 个标签`}${tags.length ? ` · 当前 ${offset + 1}–${offset + pageTags.length} 个` : ''}`;
-    applicationShell.config.$('#noteTagHomePagination').innerHTML = renderNoteDirectoryPagination(noteTagHomePage, pageCount, 'note-tag-home', 'noteTagHomeResults');
+    const showPagination = tags.length > NOTE_TAG_PAGE_SIZE;
+    const footer = applicationShell.config.$('.note-tag-home .note-directory-footer');
+    if (footer) footer.hidden = !showPagination;
+    if (showPagination) {
+      applicationShell.config.$('#noteTagHomeStatus').textContent = `${query ? `找到 ${tags.length} 个标签（共 ${applicationShell.state.persistence.data.noteTags.length} 个）` : `共 ${tags.length} 个标签`} · 当前 ${offset + 1}–${offset + pageTags.length} 个`;
+      applicationShell.config.$('#noteTagHomePagination').innerHTML = renderNoteDirectoryPagination(noteTagHomePage, pageCount, 'note-tag-home', 'noteTagHomeResults');
+    } else {
+      applicationShell.config.$('#noteTagHomeStatus').textContent = '';
+      applicationShell.config.$('#noteTagHomePagination').innerHTML = '';
+    }
     // 第一次画时列表是刚建的，本来就在顶部；这时再设 scrollTop 会让浏览器在脚本中途先排一次版。
     if (resetScroll) applicationShell.config.$('.note-tag-home .note-directory-scroll').scrollTop = 0;
     applicationShell.config.$('[data-clear-tag-search]')?.addEventListener('click', () => { applicationShell.config.$('#noteTagHomeSearch').value = ''; applicationShell.config.$('#noteTagHomeSearch').dispatchEvent(new Event('input')); applicationShell.config.$('#noteTagHomeSearch').focus(); });
@@ -722,12 +742,5 @@ function renderNoteTagHome() {
 }
 
 function renderTaggedNoteList(documents) {
-  if (noteDirectoryPreference.view === 'card') return `<div class="document-list note-directory-grid note-tag-note-list">${documents.map(doc => renderNoteDirectoryCard(doc, application.state.knowledge.libraryById(doc.knowledgeBaseId)?.name || '未分类知识库')).join('')}</div>`;
-  return `<div class="document-list note-directory-list note-tag-note-list">${documents.map(doc => {
-    const id = noteDirectoryAttribute(doc.id), title = noteDirectoryAttribute(doc.title), preview = noteDirectoryPreview(doc);
-    const libraryName = application.state.knowledge.libraryById(doc.knowledgeBaseId)?.name || '未分类知识库';
-    const timestamp = noteDirectoryTimestamp(doc);
-    const more = `<div class="document-actions"><button type="button" class="note-directory-more" data-note-directory-menu="${id}" aria-label="${title}的更多操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>`;
-    return `<article class="document-row note-tag-note-row" data-document-row="${id}" data-open-document-row="${id}" role="button" tabindex="0" aria-label="打开笔记：${title}"><span class="doc-icon">${noteFileIcon(doc)}</span><div class="document-summary"><div class="note-file-title-row"><h3 title="${title}">${applicationShell.actions.escapeHtml(doc.title)}</h3></div><p class="note-tag-note-excerpt">${applicationShell.actions.escapeHtml(preview.text || preview.heading || (preview.diagram ? '包含图表' : '暂无正文'))}</p></div><div class="note-tag-note-meta"><span class="note-tag-note-source" title="${noteDirectoryAttribute(libraryName)}">${noteDirectoryIcon('folder')}<span>${applicationShell.actions.escapeHtml(libraryName)}</span></span>${renderDocumentNoteTags(doc)}</div><time class="note-tag-note-time">${timestamp ? applicationShell.actions.formatDate(timestamp) : '未记录时间'}</time>${more}</article>`;
-  }).join('')}</div>`;
+  return `<div class="document-list note-directory-grid note-tag-note-list">${documents.map(doc => renderNoteDirectoryCard(doc, application.state.knowledge.libraryById(doc.knowledgeBaseId)?.name || '未分类知识库')).join('')}</div>`;
 }

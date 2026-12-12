@@ -1,6 +1,6 @@
 // Directory controls share one result set; previews never mount saved note HTML.
 const NOTE_DIRECTORY_PREFERENCE_KEY = 'memokeep-note-directory-v1';
-const NOTE_DIRECTORY_PAGE_SIZE = 10;
+const NOTE_DIRECTORY_PAGE_SIZE = 20;
 const noteDirectorySearches = new Map();
 const noteDirectoryFileTypes = new Map();
 const noteDirectoryPreviewCache = new Map();
@@ -12,14 +12,12 @@ let noteDirectoryMenuPointerDown = null;
 let noteDirectoryPreference = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(NOTE_DIRECTORY_PREFERENCE_KEY));
-    return { view: saved?.view === 'list' ? 'list' : 'card', sort: ['recent', 'oldest', 'name'].includes(saved?.sort) ? saved.sort : 'recent' };
-  } catch { return { view: 'card', sort: 'recent' }; }
+    return { sort: ['recent', 'oldest', 'name'].includes(saved?.sort) ? saved.sort : 'recent' };
+  } catch { return { sort: 'recent' }; }
 })();
 
 function noteDirectoryIcon(name) {
   const paths = {
-    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/>',
-    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     more: '<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',
     sort: '<path d="M8 4v16m-4-4 4 4 4-4M15 5h6m-6 5h4m-4 5h2"/>'
   };
@@ -95,24 +93,24 @@ function renderNoteDirectoryPagination(page, pageCount, prefix = 'note-directory
 function renderNoteDirectory(library, docs, items, structuredItems) {
   const libraryId = noteDirectoryAttribute(library.id);
   const fileTypes = new Map(Object.values(MemoKeepNoteFiles.types).map(type => [type.id, type]));
-  docs.forEach(doc => { const type = MemoKeepNoteFiles.of(doc); fileTypes.set(type.id, type); });
+  const usedTypes = new Set();
+  docs.forEach(doc => { const type = MemoKeepNoteFiles.of(doc); fileTypes.set(type.id, type); usedTypes.add(type.id); });
+  const showFileTypeFilter = usedTypes.size > 1 || (noteDirectoryFileTypes.get(library.id) || 'all') !== 'all';
   const childError = library.noteTagScope ? '' : MemoKeepDirectoryTree.creationError(applicationShell.state.persistence.data.knowledgeBases, library.id);
   return `${library.noteTagScope ? `<nav class="note-tag-breadcrumb" aria-label="当前位置"><button type="button" data-note-tag-home>标签</button><span aria-hidden="true">/</span><span aria-current="page">${applicationShell.actions.escapeHtml(library.name)}</span></nav>` : ''}<header class="note-directory-heading">
-    <div class="note-directory-heading-copy"><div class="note-directory-title">${library.noteTagScope ? noteDirectoryIcon('tag') : ''}<h2>${applicationShell.actions.escapeHtml(library.name)}</h2><span class="badge">${applicationShell.actions.escapeHtml(library.noteTagScope ? `${docs.length} 篇笔记` : applicationShell.config.typeLabels[library.type] || '通用')}</span></div>
+    <div class="note-directory-heading-copy"><div class="note-directory-title">${library.noteTagScope ? noteDirectoryIcon('tag') : ''}<h2>${applicationShell.actions.escapeHtml(library.name)}</h2><span id="noteDirectoryCount" class="note-directory-count">${docs.length} 篇笔记</span></div>
     </div>
-    <div class="note-directory-header-actions"><button type="button" class="note-directory-more" data-note-directory-menu="library" aria-label="目录操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>
+    <div class="note-directory-head-right">
+      <div class="note-directory-controls"><label class="note-directory-search">${noteDirectoryIcon('search')}<input id="noteDirectorySearch" type="search" aria-label="筛选目录内笔记" placeholder="筛选目录内笔记" value="${noteDirectoryAttribute(noteDirectorySearches.get(library.id) || '')}"></label>
+        <label class="note-directory-sort"><select id="noteDirectorySort" aria-label="笔记排序"><option value="recent">最近更新</option><option value="name">按名称</option><option value="oldest">最早更新</option></select></label>
+        <label class="note-directory-file-type"${showFileTypeFilter ? '' : ' hidden'}><select id="noteDirectoryFileType" aria-label="文件类型筛选"><option value="all">全部类型</option>${[...fileTypes.values()].map(type => `<option value="${noteDirectoryAttribute(type.id)}">${applicationShell.actions.escapeHtml(type.label)}</option>`).join('')}</select></label>
+      </div>
+      <div class="note-directory-header-actions"><button type="button" class="note-directory-more" data-note-directory-menu="library" aria-label="目录操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>
+    </div>
   </header>
   <section class="note-directory" data-note-directory-library="${libraryId}" aria-label="笔记目录">
-    <div class="note-directory-toolbar">
-      <div class="note-directory-controls"><label class="note-directory-search">${noteDirectoryIcon('search')}<input id="noteDirectorySearch" type="search" aria-label="搜索当前目录" placeholder="搜索当前目录" value="${noteDirectoryAttribute(noteDirectorySearches.get(library.id) || '')}"></label>
-        <label class="note-directory-sort">${noteDirectoryIcon('sort')}<select id="noteDirectorySort" aria-label="笔记排序"><option value="recent">最近更新</option><option value="name">按名称排序</option><option value="oldest">最早更新</option></select></label>
-        <label class="note-directory-file-type"><select id="noteDirectoryFileType" aria-label="文件类型筛选"><option value="all">全部类型</option>${[...fileTypes.values()].map(type => `<option value="${noteDirectoryAttribute(type.id)}">${applicationShell.actions.escapeHtml(type.label)}</option>`).join('')}</select></label>
-        <div class="note-directory-view-switch" role="group" aria-label="目录视图"><button type="button" data-note-directory-view="list" aria-pressed="${noteDirectoryPreference.view === 'list'}">${noteDirectoryIcon('list')}列表</button><button type="button" data-note-directory-view="card" aria-pressed="${noteDirectoryPreference.view === 'card'}">${noteDirectoryIcon('grid')}卡片</button></div>
-      </div>
-    </div>
-    <h3 class="note-directory-results-heading">${library.noteTagScope ? '关联笔记' : '全部笔记'} <span id="noteDirectoryCount" class="note-directory-count">${docs.length}</span></h3>
     <div class="note-directory-scroll" tabindex="0" role="region" aria-label="笔记内容"><div id="noteDirectoryResults"></div>${structuredItems}</div>
-    <footer class="note-directory-footer"><p id="noteDirectoryStatus" class="note-directory-status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <footer class="note-directory-footer" hidden><p id="noteDirectoryStatus" class="note-directory-status" role="status" aria-live="polite" aria-atomic="true"></p>
       <div class="note-directory-footer-controls"><span class="note-directory-page-size">每页 ${NOTE_DIRECTORY_PAGE_SIZE} 篇</span><nav id="noteDirectoryPagination" class="note-directory-pagination" aria-label="笔记分页"></nav></div>
     </footer>
   </section>
@@ -141,18 +139,18 @@ function noteDirectoryCardCount(doc) {
 
 function renderNoteDirectoryCard(doc, libraryName) {
   const id = noteDirectoryAttribute(doc.id), title = noteDirectoryAttribute(doc.title);
-  const preview = noteDirectoryPreview(doc);
-  const summary = [preview.heading, preview.text].filter(Boolean).join(' · ')
-    || (preview.diagram ? '包含图表' : '暂无正文');
   const timestamp = noteDirectoryTimestamp(doc);
   const date = timestamp ? applicationShell.actions.formatDate(timestamp) : '未记录时间';
   const count = noteDirectoryCardCount(doc);
+  const tagsHtml = renderDocumentNoteTags(doc, 2);
+  const metaHtml = libraryName || tagsHtml
+    ? `<div class="note-directory-card-meta">${libraryName ? `<span class="note-tag-note-source" title="${noteDirectoryAttribute(libraryName)}">${noteDirectoryIcon('folder')}<span>${applicationShell.actions.escapeHtml(libraryName)}</span></span>` : ''}${tagsHtml}</div>`
+    : '';
   return `<article class="document-row note-directory-card${libraryName ? ' note-tag-note-row' : ''}" data-document-row="${id}" data-open-document-row="${id}" role="button" tabindex="0" aria-label="打开笔记：${title}">
-    <div class="note-directory-card-top"><span class="note-directory-card-kind"><span class="note-directory-card-icon">${noteFileIcon(doc)}</span>${applicationShell.actions.escapeHtml(MemoKeepNoteFiles.of(doc).label)}</span><div class="document-actions"><button type="button" class="note-directory-more" data-note-directory-menu="${id}" aria-label="${title}的更多操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div></div>
+    <div class="document-actions note-directory-card-actions"><button type="button" class="note-directory-more" data-note-directory-menu="${id}" aria-label="${title}的更多操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>
     <div class="document-summary"><div class="note-file-title-row"><h3 title="${title}">${title}</h3></div></div>
-    <div class="note-directory-preview"><p>${applicationShell.actions.escapeHtml(summary)}</p></div>
-    <div class="note-directory-card-meta">${libraryName ? `<span class="note-tag-note-source" title="${noteDirectoryAttribute(libraryName)}">${noteDirectoryIcon('folder')}<span>${applicationShell.actions.escapeHtml(libraryName)}</span></span>` : ''}${renderDocumentNoteTags(doc, 2)}</div>
-    <footer class="note-directory-card-footer"><time${timestamp ? ` datetime="${new Date(timestamp).toISOString()}"` : ''}>${timestamp ? '更新于 ' : ''}${date}</time><span class="note-directory-card-memory">${noteDirectoryIcon('layers')}${count} 张卡片</span><span class="note-directory-card-open" aria-hidden="true">${noteDirectoryIcon('arrow-right')}</span></footer>
+    ${metaHtml}
+    <footer class="note-directory-card-footer"><time${timestamp ? ` datetime="${new Date(timestamp).toISOString()}"` : ''}>${date}</time>${count > 0 ? `<span class="note-directory-card-memory">${count} 张卡片</span>` : ''}</footer>
   </article>`;
 }
 
@@ -166,22 +164,7 @@ function noteDirectorySubPath(doc, library) {
 
 function renderDocumentList(documents, library) {
   if (library?.noteTagScope) return renderTaggedNoteList(documents);
-  const cards = noteDirectoryPreference.view === 'card';
-  if (cards) return `<div class="document-list note-directory-grid">${documents.map(doc => renderNoteDirectoryCard(doc, noteDirectorySubPath(doc, library))).join('')}</div>`;
-  const rows = documents.map(doc => {
-    const id = noteDirectoryAttribute(doc.id), title = noteDirectoryAttribute(doc.title);
-    const size = applicationShell.actions.formatBytes(doc.metadata?.size ?? new TextEncoder().encode(String(doc.content || '')).length);
-    const count = noteDirectoryCardCount(doc), subPath = noteDirectorySubPath(doc, library);
-    const timestamp = noteDirectoryTimestamp(doc);
-    const date = timestamp ? applicationShell.actions.formatDate(timestamp) : '未记录时间';
-    const more = `<div class="document-actions"><button type="button" class="note-directory-more" data-note-directory-menu="${id}" aria-label="${title}的更多操作" aria-haspopup="menu" aria-expanded="false">${noteDirectoryIcon('more')}</button></div>`;
-    return `<article class="document-row" data-document-row="${id}" data-open-document-row="${id}" role="button" tabindex="0" aria-label="打开笔记：${title}">
-      <span class="doc-icon" aria-hidden="true">${noteFileIcon(doc)}</span>
-      <div class="document-summary"><div class="note-file-title-row"><h3 title="${title}">${title}</h3></div><p>${applicationShell.actions.escapeHtml(MemoKeepNoteFiles.of(doc).label)}${subPath ? `<span class="note-directory-sub-path" title="${noteDirectoryAttribute(subPath)}"> · ${applicationShell.actions.escapeHtml(subPath)}</span>` : ''}</p>${renderDocumentNoteTags(doc)}</div>
-      <span class="note-directory-cell note-directory-size">${size}</span><span class="note-directory-cell note-directory-card-count">${noteDirectoryIcon('layers')}${count} 张</span><time class="note-directory-cell">${date}</time>${more}
-    </article>`;
-  }).join('');
-  return `<div class="note-directory-list-heading" aria-hidden="true"><span>笔记名称</span><span class="note-directory-size">文件大小</span><span class="note-directory-card-count">记忆卡片</span><span>更新时间</span><span></span></div><div class="document-list note-directory-list">${rows}</div>`;
+  return `<div class="document-list note-directory-grid">${documents.map(doc => renderNoteDirectoryCard(doc, noteDirectorySubPath(doc, library))).join('')}</div>`;
 }
 
 function mountNoteDirectory(library, docs) {
@@ -209,7 +192,7 @@ function mountNoteDirectory(library, docs) {
     root.querySelectorAll('.note-directory-menu:popover-open').forEach(menu => menu.hidePopover());
     root.querySelectorAll('[data-note-directory-menu]').forEach(button => button.setAttribute('aria-expanded', 'false'));
     const query = (noteDirectorySearches.get(library.id) || '').trim().toLocaleLowerCase();
-    const { view, sort } = noteDirectoryPreference;
+    const { sort } = noteDirectoryPreference;
     const fileType = noteDirectoryFileTypes.get(library.id) || 'all';
     const key = JSON.stringify([query, sort, fileType]);
     if (key !== resultKey) {
@@ -227,13 +210,20 @@ function mountNoteDirectory(library, docs) {
     noteDirectoryPage = Math.min(Math.max(noteDirectoryPage, 1), pageCount);
     const offset = (noteDirectoryPage - 1) * NOTE_DIRECTORY_PAGE_SIZE;
     const pageDocuments = filtered.slice(offset, offset + NOTE_DIRECTORY_PAGE_SIZE);
-    applicationShell.config.$('#noteDirectoryCount').textContent = filtered.length;
-    root.querySelectorAll('[data-note-directory-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.noteDirectoryView === view)));
+    applicationShell.config.$('#noteDirectoryCount').textContent = `${filtered.length} 篇笔记`;
     applicationShell.config.$('#noteDirectoryResults').innerHTML = filtered.length ? renderDocumentList(pageDocuments, library)
       : `<div class="note-directory-empty">${noteDirectoryIcon(query ? 'search' : 'file-text')}<h3>${query ? '没有找到相关笔记' : library.noteTagScope ? '还没有关联笔记' : '还没有笔记'}</h3><button type="button" class="${query ? 'secondary' : 'primary'}" data-note-directory-empty="${query ? 'clear' : !applicationShell.state.persistence.data.knowledgeBases.length ? 'library' : 'new'}">${query ? '清空搜索' : !applicationShell.state.persistence.data.knowledgeBases.length ? '新建知识库' : '新建笔记'}</button></div>`;
-    const total = query ? `找到 ${filtered.length} 篇笔记（共 ${docs.length} 篇）` : `共 ${docs.length} 篇笔记`;
-    applicationShell.config.$('#noteDirectoryStatus').textContent = `${total}${filtered.length ? ` · 当前 ${offset + 1}–${offset + pageDocuments.length} 篇` : ''}`;
-    applicationShell.config.$('#noteDirectoryPagination').innerHTML = renderNoteDirectoryPagination(noteDirectoryPage, pageCount);
+    const showPagination = filtered.length > NOTE_DIRECTORY_PAGE_SIZE;
+    const footer = root.querySelector('.note-directory-footer');
+    if (footer) footer.hidden = !showPagination;
+    if (showPagination) {
+      const total = query ? `找到 ${filtered.length} 篇笔记（共 ${docs.length} 篇）` : `共 ${docs.length} 篇笔记`;
+      applicationShell.config.$('#noteDirectoryStatus').textContent = `${total} · 当前 ${offset + 1}–${offset + pageDocuments.length} 篇`;
+      applicationShell.config.$('#noteDirectoryPagination').innerHTML = renderNoteDirectoryPagination(noteDirectoryPage, pageCount);
+    } else {
+      applicationShell.config.$('#noteDirectoryStatus').textContent = '';
+      applicationShell.config.$('#noteDirectoryPagination').innerHTML = '';
+    }
     root.querySelector('.note-directory-scroll').scrollTop = 0;
   };
   applicationShell.config.$('#noteDirectoryFileType').value = noteDirectoryFileTypes.get(library.id) || 'all';
@@ -258,9 +248,6 @@ function mountNoteDirectory(library, docs) {
       || root.querySelector('#noteDirectoryPagination [aria-current="page"]');
     nextFocus?.focus({ preventScroll: true });
   };
-  root.querySelectorAll('[data-note-directory-view]').forEach(button => {
-    button.onclick = () => { noteDirectoryPreference.view = button.dataset.noteDirectoryView; persist(); update(); };
-  });
   root.querySelectorAll('.note-directory-menu').forEach(menu => menu.addEventListener('toggle', event => {
     if (event.newState !== 'closed' || !menu.isConnected) return;
     const trigger = [...root.querySelectorAll('[data-note-directory-menu]')].find(button => button.dataset.noteDirectoryMenu === menu.dataset.noteDirectoryTrigger);
@@ -360,5 +347,5 @@ function handleNoteDirectoryClick(event) {
   if (emptyAction === 'clear') {
     const input = applicationShell.config.$('#noteDirectorySearch'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); return true;
   }
-  return Boolean(event.target.closest('[data-note-directory-view], .document-rename-input'));
+  return Boolean(event.target.closest('.document-rename-input, .document-rename-actions, .is-renaming'));
 }

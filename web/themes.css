@@ -3,6 +3,25 @@
    这里补上底色、浮起的侧栏面板、内容区、标签、选中与悬停，以及看板主卡片和图表用的 --ts-* 变量。
    「经典」不设 data-ui-style，保持原来的样子。 */
 
+/* 经典模式（无 data-ui-style）：用主色混合加深选中胶囊，避免浅灰底上选中态过弱。 */
+html[data-theme]:not([data-ui-style]) {
+  --ts-sel-bg: color-mix(in srgb, var(--blue) 14%, var(--canvas));
+  --ts-sel-ink: var(--blue);
+  --ts-sel-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent);
+}
+html[data-theme][data-appearance="dark"]:not([data-ui-style]) {
+  --ts-sel-bg: color-mix(in srgb, var(--blue) 22%, var(--canvas));
+  --ts-sel-ink: color-mix(in srgb, var(--blue) 88%, #fff);
+  --ts-sel-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 30%, transparent);
+}
+html[data-theme]:not([data-ui-style]) .workspace-rail-item.is-active,
+html[data-theme]:not([data-ui-style]) .shell > header > nav :is(.nav.active, .note-tag-nav.active, .tree-library-row.is-row-active, .tree-document-row.is-row-active, .card-tree-row.selected, .plan-nav-item.active, .memo-sub-item.active, .settings-rail-sub-item.active) {
+  background: var(--ts-sel-bg);
+  color: var(--ts-sel-ink);
+  box-shadow: var(--ts-sel-shadow);
+  font-weight: 600;
+}
+
 /* ---------- 各套风格的变量 ---------- */
 html[data-ui-style] {
   --ts-gap: 10px;
@@ -29,7 +48,7 @@ html[data-ui-style="mint"] {
   --ts-dock-bg: linear-gradient(180deg, rgb(255 255 255 / 88%) 0%, rgb(222 243 243 / 78%) 100%); --ts-dock-line: rgb(255 255 255 / 90%); --ts-dock-shadow: 0 10px 30px rgb(40 80 100 / 8%);
   --ts-stage-bg: rgb(255 255 255 / 62%); --ts-stage-line: rgb(255 255 255 / 90%);
   --ts-card-line: rgb(227 233 239 / 90%); --ts-card-shadow: 0 1px 2px rgb(30 60 80 / 4%), 0 8px 24px rgb(30 60 80 / 5%);
-  --ts-sel-bg: #ffffff; --ts-sel-ink: var(--ink); --ts-sel-shadow: 0 1px 2px rgb(20 60 80 / 8%), 0 4px 14px rgb(20 60 80 / 8%);
+  --ts-sel-bg: #d2efe9; --ts-sel-ink: #0b5d56; --ts-sel-shadow: inset 0 0 0 1px rgb(15 122 114 / 16%), 0 2px 8px rgb(15 122 114 / 8%);
   --ts-badge-bg: #d6f25e; --ts-badge-ink: #1c2733; --ts-btn-radius: 999px;
   --ts-hero-bg: linear-gradient(135deg, #74cdcf 0%, #4fb2b8 55%, #3a9aa3 100%); --ts-hero-ink: #ffffff; --ts-hero-sub: rgb(255 255 255 / 88%); --ts-hero-btn: #d6f25e; --ts-hero-btn-ink: #1c2733;
   --ts-hero-orb: radial-gradient(circle at 35% 35%, rgb(255 255 255 / 34%), rgb(160 235 230 / 18%) 45%, transparent 70%); --ts-tile-bg: rgb(255 255 255 / 22%);
@@ -41,7 +60,7 @@ html[data-ui-style="mint"][data-appearance="dark"] {
   --ts-wall: radial-gradient(55% 50% at 12% 8%, #123336 0%, transparent 70%), radial-gradient(50% 55% at 92% 95%, #1a2240 0%, transparent 70%), #0d141b;
   --ts-dock-bg: linear-gradient(180deg, rgb(25 36 46 / 90%) 0%, rgb(17 44 48 / 85%) 100%); --ts-dock-line: rgb(255 255 255 / 6%); --ts-dock-shadow: 0 0 #0000;
   --ts-stage-bg: rgb(22 33 43 / 72%); --ts-stage-line: rgb(255 255 255 / 5%); --ts-card-line: #26333f; --ts-card-shadow: 0 0 #0000;
-  --ts-sel-bg: rgb(255 255 255 / 10%); --ts-sel-ink: #ffffff; --ts-sel-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  --ts-sel-bg: rgb(79 209 197 / 18%); --ts-sel-ink: #c6f7f2; --ts-sel-shadow: inset 0 0 0 1px rgb(79 209 197 / 24%);
   --ts-hero-bg: linear-gradient(135deg, #1f7d82 0%, #165c66 60%, #103f4a 100%); --ts-tile-bg: rgb(255 255 255 / 10%); --ts-hero-orb: radial-gradient(circle at 35% 35%, rgb(160 235 230 / 28%), rgb(160 235 230 / 8%) 45%, transparent 70%);
   --ts-bar: #3d5232; --ts-bar-now: #62d0d3; --ts-dock-hover: rgb(255 255 255 / 6%); --focus-timer: #ff7a7e;
 }
@@ -172,15 +191,18 @@ html[data-ui-style] body { background: var(--ts-wall); }
        看板卡片单独用 --ts-card-bg。 */
     --canvas: var(--ts-stage);
   }
-  /* workspace-design.css 在侧栏展开时把左上角一律改成直角，这里改回圆角；只有第一个标签是当前页时才和标签连成直角。 */
+  /* workspace-design.css 在侧栏展开时把左上角一律改成直角，这里改回圆角；只有第一个标签（或 .workspace-titlebar）是当前页时才和标签连成直角。 */
   html[data-ui-style]:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: var(--ts-radius); }
-  html[data-ui-style]:not(.note-window) .shell[data-first-tab-active]:not(.sidebar-collapsed) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
+  html[data-ui-style]:not(.note-window) .shell[data-first-tab-active]:not(.sidebar-collapsed) > .view:not(.has-note-tabs),
+  html[data-ui-style]:not(.note-window) .shell:not([data-page-tab-active]):not(.sidebar-collapsed):not([data-libraries~="has-note-tabs"]):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
   html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { --workspace-content-radius: var(--ts-radius); }
   html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view { margin: 0 !important; border-width: 1px 0 0 1px; border-radius: var(--ts-radius) 0 0 0; box-shadow: none; }
   html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header { margin: 0 !important; border-radius: 0; box-shadow: none; }
   html[data-ui-style]:not(.note-window) .shell .workspace-page-tab,
+  html[data-ui-style]:not(.note-window) .shell .workspace-titlebar,
   html[data-ui-style]:not(.note-window) .shell #noteTabsBar { --page-tab-surface: var(--ts-stage); --note-tab-surface: var(--ts-stage); }
-  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab.is-active { --line: var(--ts-stage-line); border-color: var(--ts-stage-line); background: var(--ts-stage); }
+  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab.is-active,
+  html[data-ui-style]:not(.note-window) .shell .workspace-titlebar { --line: var(--ts-stage-line); border-color: var(--ts-stage-line); background: var(--ts-stage); }
   /* 收起侧栏、插件页只剩图标栏时，面板要放得下图标按钮：列宽 = 图标栏 + 两边留白 */
   html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed:not([data-libraries~="card-editor-immersive"]) { grid-template-columns: calc(var(--workspace-rail-width) + 2 * var(--ts-gap)) minmax(0, 1fr); }
   html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed .workspace-rail-item.is-current::before { display: none; }

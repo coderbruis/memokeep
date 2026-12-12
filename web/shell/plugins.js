@@ -29,24 +29,6 @@
         if (!button.querySelector('.plugin-nav-origin')) button.insertAdjacentHTML('beforeend', '<svg class="plugin-nav-origin" aria-hidden="true"><use href="#icon-puzzle"></use></svg>');
       }
       config.$('#sidebarPluginEmpty').hidden = catalog.some(item => item.nav && isPluginEnabled(item.feature));
-      config.$$('[data-workspace-page]').forEach(title => {
-        const name = actions.editionNavigationSection?.(title.dataset.workspacePage) || title.dataset.workspacePage;
-        const manifest = catalog.find(item => item.nav?.view === name);
-        if (!manifest || title.querySelector('.workspace-plugin-origin')) return;
-        title.classList.add('has-plugin-origin');
-        title.insertAdjacentHTML('afterbegin', '<span class="workspace-plugin-origin"><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg><span>插件</span><svg class="plugin-breadcrumb-chevron" aria-hidden="true"><use href="#icon-chevron-right"></use></svg></span>');
-      });
-      const page = config.$('.shell > .view:not(.hidden)');
-      const section = page?.id.replace(/View$/, '');
-      const name = actions.editionNavigationSection?.(section) || section;
-      if (!catalog.some(item => item.nav?.view === name) || page.querySelector('.plugin-page-manage')) return;
-      const button = env.document.createElement('button');
-      button.type = 'button'; button.className = 'plugin-page-manage'; button.dataset.pluginManager = 'mine';
-      button.innerHTML = '<svg aria-hidden="true"><use href="#icon-puzzle"></use></svg><span>管理插件</span>';
-      if (!actions.mountEditionPluginToolbar?.(page, button)) {
-        const toolbar = env.document.createElement('div'); toolbar.className = 'plugin-page-toolbar'; toolbar.append(button);
-        page.prepend(toolbar);
-      }
     }
 
     function syncPluginState() {

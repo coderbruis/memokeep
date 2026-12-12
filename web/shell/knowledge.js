@@ -140,6 +140,8 @@
           ${isRenamingLibrary ? '' : `<span class="tree-quick-add"><button type="button" data-tree-quick="folder" data-tree-target-id="${library.id}" ${depth >= env.MemoKeepDirectoryTree.MAX_DEPTH ? 'disabled title="最多 5 层，已达上限"' : `title="在「${actions.escapeHtml(library.name)}」里新建目录"`} aria-label="在${actions.escapeHtml(library.name)}里新建目录"><svg aria-hidden="true"><use href="#icon-folder-plus"></use></svg></button><button type="button" data-tree-quick="note" data-tree-target-id="${library.id}" title="在「${actions.escapeHtml(library.name)}」里新建笔记" aria-label="在${actions.escapeHtml(library.name)}里新建笔记"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg></button></span>`}
           <button class="tree-more" data-tree-menu-button="library" data-tree-menu-id="${library.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${actions.escapeHtml(library.name)}的更多操作">•••</button>
           <div class="tree-item-menu" popover="auto" role="menu" aria-label="知识库操作">
+            <button role="menuitem" data-tree-action="overview" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-book-open"></use></svg><span>查看目录概览</span></button>
+            <div class="tree-menu-separator" role="separator"></div>
             <button data-tree-action="rename" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>
             <button role="menuitem" data-tree-action="copy" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>复制知识库</span></button>
             <button role="menuitem" data-tree-action="export" data-tree-target-type="library" data-tree-target-id="${library.id}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><span>导出笔记</span><small class="tree-menu-hint">含子目录</small></button>
@@ -232,19 +234,27 @@
       input.className = 'document-rename-input';
       input.value = document.title;
       input.maxLength = 100;
+      input.spellcheck = false;
+      input.autocomplete = 'off';
       input.setAttribute('aria-label', '重命名笔记');
       heading.replaceWith(input);
       row.classList.add('is-renaming');
       let settled = false;
-      const finish = async saveRename => {
+      const finish = async (saveRename, fromBlur = false) => {
         if (settled) return;
-        if (saveRename && !input.value.trim()) {
+        const nextName = input.value.trim();
+        if (saveRename && !nextName) {
+          if (fromBlur) {
+            settled = true;
+            actions.renderLibraries();
+            return;
+          }
           actions.showToast('笔记名称不能为空', true);
           input.focus();
           return;
         }
         settled = true;
-        if (!saveRename) {
+        if (!saveRename || nextName === document.title) {
           actions.renderLibraries();
           return;
         }
@@ -252,11 +262,17 @@
         input.dataset.treeRenameId = documentId;
         await actions.commitTreeRename(input);
       };
+      const footer = row.classList.contains('note-directory-card') ? row.querySelector('.note-directory-card-footer') : null;
+      if (footer) {
+        footer.innerHTML = '<div class="document-rename-actions"><button type="button" class="document-rename-cancel">取消</button><button type="button" class="document-rename-save">保存</button></div>';
+        footer.querySelector('.document-rename-cancel').onmousedown = event => { event.preventDefault(); event.stopPropagation(); finish(false); };
+        footer.querySelector('.document-rename-save').onmousedown = event => { event.preventDefault(); event.stopPropagation(); finish(true); };
+      }
       input.onkeydown = event => {
         if (event.key === 'Enter') { event.preventDefault(); finish(true); }
         if (event.key === 'Escape') { event.preventDefault(); finish(false); }
       };
-      input.onblur = () => finish(true);
+      input.onblur = () => finish(true, true);
       input.focus();
       input.select();
     }
@@ -505,7 +521,7 @@
       if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
       const library = env.application.state.knowledge.libraryById(libraryId);
       if (!library) { actions.showToast('所属目录已不存在', true); return; }
-      env.selectedNoteTagId = null;
+      env.selectedNoteTagId = tagId || null;
       state.knowledge.selectedLibraryId = library.id;
       state.knowledge.collapsedLibraryIds.delete(library.id);
       actions.saveCollapsedLibraryIds();
@@ -600,8 +616,6 @@
 
     function renderTreeDocumentMenu(id) {
       return `
-            <button role="menuitem" data-tree-action="open-window" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-arrow-up-right"></use></svg><span>在新窗口打开</span></button>
-            <div class="tree-menu-separator" role="separator"></div>
             <button data-tree-action="rename" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>
             <button role="menuitem" data-tree-action="move" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>移动到…</span></button>
             <button role="menuitem" data-tree-action="export" data-tree-target-type="document" data-tree-target-id="${env.noteDirectoryAttribute(id)}"><svg aria-hidden="true"><use href="#icon-file-text"></use></svg><span>导出笔记</span></button>
@@ -656,11 +670,19 @@
       if (type === 'library') {
         const library = env.application.state.knowledge.libraryById(id);
         if (!library) return;
+        if (library.name === nextName) {
+          actions.cancelTreeRename();
+          return;
+        }
         library.name = nextName;
         library.updatedAt = timestamp;
       } else {
         const document = actions.documentById(id);
         if (!document) return;
+        if (document.title === nextName) {
+          actions.cancelTreeRename();
+          return;
+        }
         document.title = nextName;
         document.updatedAt = timestamp;
 
@@ -721,6 +743,16 @@
       const type = actionButton.dataset.treeTargetType;
       const id = actionButton.dataset.treeTargetId;
       actions.closeTreeItemMenus();
+
+      if (action === 'overview' && type === 'library') {
+        if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+        env.selectedNoteTagId = null;
+        state.knowledge.selectedLibraryId = id;
+        actions.showView('libraries');
+        actions.renderSidebarKnowledgeTree();
+        env.application.views.cardEditor.fillLibrarySelects();
+        return;
+      }
 
       if (action === 'new-folder' && type === 'library') {
         if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
@@ -816,11 +848,14 @@
       if (!libraryButton) return;
 
       const libraryId = libraryButton.dataset.treeLibrary;
-      if (!await env.application.editor.session.leaveActiveNoteEditor()) return;
+      // 方案 A：点击左侧目录只展开/收起，不主动抢占右侧画布或生成「知识库」标签；
+      // 若当前已经在目录概览页，则顺带切换概览内容；其他页面按需通过顶层「知识库」或目录菜单「查看目录概览」打开。
       actions.toggleSidebarLibrary(libraryId);
-      env.selectedNoteTagId = null;
       state.knowledge.selectedLibraryId = libraryId;
-      actions.showView('libraries');
+      const inDirectoryOverview = !config.$('#librariesView')?.classList.contains('hidden') && !state.editor.editingMarkdownDocumentId && !env.selectedNoteTagId;
+      if (inDirectoryOverview) {
+        actions.renderLibraries();
+      }
       actions.renderSidebarKnowledgeTree();
       env.application.views.cardEditor.fillLibrarySelects();
     }
@@ -1034,7 +1069,7 @@
         actions.showToast('笔记要放在目录里，先给目录起个名字');
         startInlineFolder(null);
       };
-      config.$('#newNoteBtn').onclick = event => env.requestNewNoteFile({ kind: 'knowledge', libraryId: env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)?.id || state.persistence.data.knowledgeBases[0]?.id, tagId: env.selectedNoteTagId }, event.currentTarget);
+      config.$('#newNoteBtn').onclick = event => void quickNewNote({ kind: 'knowledge', libraryId: env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)?.id || state.persistence.data.knowledgeBases[0]?.id, tagId: env.selectedNoteTagId && !['all', 'untagged'].includes(env.selectedNoteTagId) ? env.selectedNoteTagId : null }, event.currentTarget);
       config.$('#libraryForm').onsubmit = actions.handleCreateLibrary;
       config.$('#newNoteNameForm').onsubmit = actions.handleNewNoteNameSubmit;
       config.$('#markdownImportInput').onchange = async event => {

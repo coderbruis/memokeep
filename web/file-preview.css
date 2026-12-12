@@ -8,6 +8,21 @@
 .file-preview-form h2 { margin: 0; }
 .file-preview-form .hint { margin: 0; overflow-wrap: anywhere; }
 .file-preview-content { flex: 1; min-height: 100px; height: auto; overflow: auto; padding: 20px 24px; border: 1px solid #e2e6eb; border-radius: 10px; background: #fafbfc; overflow-wrap: anywhere; }
+.file-preview-loading {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; min-height: min(360px, 60vh); padding: 40px 20px; text-align: center;
+  color: var(--muted, #6b7280);
+}
+.file-preview-spinner {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--blue, #3452f0) 18%, var(--line, #e2e6eb));
+  border-top-color: var(--blue, #3452f0);
+  animation: file-preview-spin .75s linear infinite;
+}
+@keyframes file-preview-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .file-preview-spinner { animation-duration: 1.8s; } }
+.file-preview-loading-title { font-size: 14px; font-weight: 600; color: var(--ink, #1a1f36); }
+.file-preview-loading-detail { max-width: 360px; font-size: 12px; color: var(--muted, #6b7280); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-preview-editor { flex: 1; min-height: 100px; width: 100%; resize: none; overflow: auto; padding: 20px 24px; border: 1px solid #9fcaf5; border-radius: 10px; background: #fff; color: #29313a; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; outline: none; box-shadow: 0 0 0 3px rgba(47,141,245,.12); }
 .file-preview-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .file-preview-body > .file-preview-content, .file-preview-body > .file-preview-editor { width: 100%; }

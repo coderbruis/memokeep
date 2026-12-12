@@ -127,7 +127,7 @@ function groupFixture({ view = 'settings', cancelNotes = false } = {}) {
       calls.push(only ? ['closeNoteTabGroup', action, id, only] : ['closeNoteTabGroup', action, id]);
       if (!cancelNotes) env.openNoteTabs = env.openNoteTabs.filter(tab => only ? !only.includes(tab.id) : action === 'others' ? tab.id === id : action === 'current' ? tab.id !== id : false);
     },
-    async activateNoteTab(id) { calls.push(['activateNoteTab', id]); show('libraries'); return true; },
+    async activateNoteTab(id) { calls.push(['activateNoteTab', id]); state.editor.editingMarkdownDocumentId = id; show('libraries'); return true; },
   };
   const state = { shell: {}, editor: { editingMarkdownDocumentId: null }, persistence: { dataSavePending: false } };
   const actions = { escapeHtml, showView: name => { calls.push(['showView', name]); show(name); }, showToast() {}, rememberOpenNotes() {}, documentById: id => ({ id }) };

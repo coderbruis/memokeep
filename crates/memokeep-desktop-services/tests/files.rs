@@ -93,14 +93,13 @@ fn pending_paths_are_deduplicated_but_user_can_reopen_after_ack() -> Result<(), 
 }
 
 #[test]
-fn missing_bad_utf8_and_oversize_files_do_not_block_other_files() -> Result<(), Box<dyn Error>> {
+fn missing_and_bad_utf8_files_do_not_block_large_or_other_files() -> Result<(), Box<dyn Error>> {
     let (dir, db, source) = fixture()?;
     let missing = dir.path().join("不存在.md");
     let bad = dir.path().join("编码.txt");
     fs::write(&bad, [0xff, 0xfe, 0])?;
     let big = dir.path().join("很大.md");
-    let file = fs::File::create(&big)?;
-    file.set_len(files::MAX_BYTES as u64 + 1)?;
+    fs::write(&big, "a".repeat(6 * 1024 * 1024))?;
     let sources = [missing, bad, big, source].map(|path| path.to_string_lossy().into_owned());
     assert_eq!(
         files::enqueue(&db, &sources, None, Origin::System, None)?.added,
@@ -108,7 +107,8 @@ fn missing_bad_utf8_and_oversize_files_do_not_block_other_files() -> Result<(), 
     );
     let pending = files::pending(&db)?;
     assert_eq!(pending.len(), 4);
-    assert!(pending[..3].iter().all(|row| row.error.is_some()));
+    assert!(pending[..2].iter().all(|row| row.error.is_some()));
+    assert!(pending[2].content.as_ref().is_some_and(|c| c.len() == 6 * 1024 * 1024));
     assert!(pending[3].content.is_some());
     for row in pending {
         files::acknowledge(&db, &row.id)?;
@@ -201,16 +201,14 @@ fn unsafe_names_and_oversize_writes_cannot_escape_authorized_directory(
             "{name}"
         );
     }
-    assert!(matches!(
-        files::save_original(
-            &db,
-            &permission,
-            "large.md",
-            &"x".repeat(files::MAX_BYTES + 1),
-            None
-        ),
-        Err(FileError::TooLarge)
-    ));
+    let saved = files::save_original(
+        &db,
+        &permission,
+        "large.md",
+        &"x".repeat(6 * 1024 * 1024),
+        None,
+    )?;
+    assert!(saved.saved);
     Ok(())
 }
 
@@ -354,8 +352,8 @@ fn queue_bridge_budget_pages_large_files_without_losing_pending_rows() -> Result
 {
     let (dir, db, first) = fixture()?;
     let second = dir.path().join("second.md");
-    fs::write(&first, "a".repeat(files::MAX_BYTES))?;
-    fs::write(&second, "b".repeat(files::MAX_BYTES))?;
+    fs::write(&first, "a".repeat(5 * 1024 * 1024))?;
+    fs::write(&second, "b".repeat(5 * 1024 * 1024))?;
     let input = [first, second].map(|path| path.to_string_lossy().into_owned());
     files::enqueue(&db, &input, None, Origin::Drop, None)?;
     let pending = files::pending(&db)?;

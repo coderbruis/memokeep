@@ -106,11 +106,6 @@ html #cardsView .card-management-table th { padding-block: 13px; background: var
 html #cardsView .card-management-table tbody tr:hover { background: var(--hover); }
 html #cardsView .card-filter-chips button { min-height: 34px; border-radius: 5px; }
 html #cardsView .card-filter-chips button[aria-pressed=true] { background: var(--selected); }
-html .note-directory-grid { gap: 16px; }
-html .note-directory-grid .note-directory-card { min-height: 220px; padding: 21px; border-radius: 8px; background: var(--canvas); box-shadow: none; }
-html .note-directory-grid .note-directory-card:hover { border-color: var(--blue); background: var(--canvas); }
-html .note-directory-card-icon { border-radius: 5px; color: var(--muted); background: var(--hover); }
-html .note-directory-toolbar { margin-top: 24px; padding-block: 17px; }
 html .memo-controls { padding: 12px 0 20px; }
 html .memo-item { border-radius: 7px; }
 html #settingsView .settings-navigation { background: var(--workspace-surface); padding-inline: 18px; }
