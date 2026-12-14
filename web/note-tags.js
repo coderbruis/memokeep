@@ -170,15 +170,24 @@ function renderSidebarNoteTags() {
   }
 }
 
+function activeNoteTagSource(editingDocId = applicationShell.state.editor.editingMarkdownDocumentId) {
+  if (!editingDocId || applicationShell.state.editor.editingCardNotebookId) return null;
+  if (!selectedNoteTagId || !noteTagById(selectedNoteTagId)) return null;
+  const doc = applicationShell.state.persistence.data.documents.find(item => item.id === editingDocId);
+  return Array.isArray(doc?.tagIds) && doc.tagIds.includes(selectedNoteTagId) ? selectedNoteTagId : null;
+}
+
 function syncNoteTagSelection(section = applicationShell.config.$('.shell > .view:not(.hidden)')?.id.replace(/View$/, '')) {
   const editingDocId = applicationShell.state.editor.editingMarkdownDocumentId;
-  const selected = section === 'libraries' && Boolean(selectedNoteTagId) && !applicationShell.state.editor.editingCardNotebookId;
+  const inLibraries = section === 'libraries' && !applicationShell.state.editor.editingCardNotebookId;
+  const activeTagSource = inLibraries ? activeNoteTagSource(editingDocId) : null;
+  const selected = inLibraries && Boolean(selectedNoteTagId) && (!editingDocId || Boolean(activeTagSource));
   applicationShell.config.$('#noteTagsNav')?.classList.toggle('active', selected);
   let hasTagChild = false;
   let hasActiveTagDoc = false;
   applicationShell.config.$$('#noteTagTree .tree-library-group').forEach(group => group.classList.remove('has-active-doc'));
   applicationShell.config.$$('#noteTagTree [data-note-tag-document]').forEach(button => {
-    const active = section === 'libraries' && !applicationShell.state.editor.editingCardNotebookId && Boolean(editingDocId) && button.dataset.noteTagDocument === editingDocId;
+    const active = Boolean(activeTagSource) && button.dataset.noteTagDocument === editingDocId && button.dataset.sourceNoteTag === activeTagSource;
     button.classList.toggle('active', active);
     button.closest('.tree-document-row')?.classList.toggle('is-row-active', active);
     if (active) {
@@ -579,7 +588,12 @@ function bindNoteTagEvents() {
     const button = event.target.closest('[data-note-tag-document]');
     if (button) {
       const doc = applicationShell.state.persistence.data.documents.find(doc => doc.id === button.dataset.noteTagDocument);
-      if (doc && await applicationShell.actions.openMarkdownNoteEditor(doc)) { selectedNoteTagId = button.dataset.sourceNoteTag; applicationShell.actions.syncSidebarSelection(); }
+      if (doc && await applicationShell.actions.openMarkdownNoteEditor(doc)) {
+        selectedNoteTagId = button.dataset.sourceNoteTag;
+        const tab = openNoteTabs.find(item => item.id === doc.id);
+        if (tab) tab.sourceNoteTagId = selectedNoteTagId;
+        applicationShell.actions.syncSidebarSelection();
+      }
     }
   };
   applicationShell.config.$('#noteTagTree').onpointerdown = event => {

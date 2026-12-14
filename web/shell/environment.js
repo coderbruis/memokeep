@@ -141,6 +141,7 @@
       get validateNewNoteFileName() { return validateNewNoteFileName; },
       get setTimeout() { return (...args) => setTimeout(...args); },
       get structuredClone() { return (...args) => structuredClone(...args); },
+      get activeNoteTagSource() { return activeNoteTagSource; },
       get syncNoteTagSelection() { return syncNoteTagSelection; },
       get updateSidebarDirectoryToggle() { return updateSidebarDirectoryToggle; },
       get window() { return window; },

@@ -15,7 +15,13 @@ function noteDraftTab(id = applicationShell.state.editor.editingMarkdownDocument
 function rememberNoteTab(document, cardNotebookId = null) {
   const id = document?.id || 'new';
   let tab = openNoteTabs.find(tab => tab.id === id);
-  if (!tab) { tab = { id, cardNotebookId, scrollTop: 0 }; openNoteTabs.push(tab); }
+  if (!tab) {
+    const sourceNoteTagId = !cardNotebookId && selectedNoteTagId && noteTagById(selectedNoteTagId) && Array.isArray(document?.tagIds) && document.tagIds.includes(selectedNoteTagId)
+      ? selectedNoteTagId
+      : null;
+    tab = { id, cardNotebookId, scrollTop: 0, sourceNoteTagId };
+    openNoteTabs.push(tab);
+  }
   tab.cardNotebookId = cardNotebookId;
   return tab;
 }
@@ -29,7 +35,11 @@ async function activateNoteTab(id) {
   if (!tab) return false;
   const document = applicationShell.actions.documentById(id);
   if (!document && id !== 'new') { application.views.tabs.renderNoteTabs(); applicationShell.actions.showToast('笔记已不存在', true); return false; }
-  return applicationShell.actions.openMarkdownNoteEditor(document, '', null, tab.cardNotebookId);
+  const nextTagId = tab.sourceNoteTagId ?? null;
+  if (!await applicationShell.actions.openMarkdownNoteEditor(document, '', null, tab.cardNotebookId)) return false;
+  selectedNoteTagId = nextTagId;
+  applicationShell.actions.syncSidebarSelection();
+  return true;
 }
 
 async function closeNoteTab(id, batch = false) {

@@ -159,6 +159,7 @@
       actions.syncEditionNavigation?.(section);
       let hasKnowledgeChild = false;
       const activeDocGroups = new Set();
+      const activeTagSource = section === 'libraries' && !cardEditor ? env.activeNoteTagSource?.(state.editor.editingMarkdownDocumentId) : null;
       config.$$('#knowledgeTree [data-tree-library]').forEach(button => {
         const active = section === 'libraries' && !env.selectedNoteTagId && !state.editor.editingMarkdownDocumentId && button.dataset.treeLibrary === state.knowledge.selectedLibraryId;
         select(button, 'active', active);
@@ -166,7 +167,7 @@
         if (active) hasKnowledgeChild = true;
       });
       config.$$('#knowledgeTree [data-tree-document]').forEach(button => {
-        const active = section === 'libraries' && button.dataset.treeDocument === state.editor.editingMarkdownDocumentId;
+        const active = section === 'libraries' && !activeTagSource && button.dataset.treeDocument === state.editor.editingMarkdownDocumentId;
         select(button, 'active', active);
         button.closest('.tree-document-row')?.classList.toggle('is-row-active', active);
         if (active) {
@@ -252,8 +253,12 @@
       const doc = actions.documentById(id);
       if (!doc) { actions.showToast('这篇笔记已移除', true); return false; }
       state.knowledge.selectedLibraryId = doc.knowledgeBaseId;
+      env.selectedNoteTagId = null;
       const notebook = (state.persistence.data.cardNotebooks || []).find(note => note.sourceDocumentId === doc.id);
       if (!await actions.openMarkdownNoteEditor(doc, '', null, notebook?.id || null)) return false;
+      const tab = env.openNoteTabs?.find(item => item.id === doc.id);
+      if (tab) tab.sourceNoteTagId = null;
+      actions.syncSidebarSelection();
       if (history) config.$('#noteHistoryButton')?.click();
       return true;
     }

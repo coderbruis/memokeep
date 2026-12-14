@@ -426,6 +426,36 @@
         && !session.richEditor.root.contains(env.window.document.activeElement)));
       // 关掉系统的拼写检查、自动纠正和自动大写：macOS 会在编辑区弹出「Aasd ×」这类改写气泡，还会把句首字母改成大写。
       for (const [name, value] of [['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off']]) session.richEditor.root.setAttribute(name, value);
+      // 聚焦空白笔记时把 DOM 选区明确落位到首段 <p> 内第 0 位（不能停在外层 .ql-editor 上），
+      // 避免 macOS WKWebView 在空行点击/聚焦后不绘制闪烁光标。
+      const ensureBlankCaret = () => {
+        if (session.disposed || session.richEditorLoading) return;
+        const root = session.richEditor.root;
+        if (!root.classList.contains('ql-blank') || env.window.document.activeElement !== root) return;
+        const firstBlock = root.firstElementChild;
+        const sel = env.window.getSelection?.();
+        if (!firstBlock || !sel) return;
+        const range = env.window.document.createRange();
+        range.setStart(firstBlock, 0);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      };
+      session.richEditor.root.addEventListener('focus', () => env.window.requestAnimationFrame(ensureBlankCaret));
+      session.richEditor.root.addEventListener('mouseup', () => {
+        if (session.richEditor.root.classList.contains('ql-blank')) env.window.requestAnimationFrame(ensureBlankCaret);
+      });
+      // 点击正文下方的空白画布时也自动聚焦到编辑区末尾，方便新笔记随点随写。
+      session.richEditorColumn?.addEventListener('mousedown', event => {
+        if (event.button !== 0 || session.disposed || session.richEditorLoading) return;
+        if (config.$('#librariesView')?.classList.contains('note-reading')) return;
+        if (event.target.closest('#noteRichEditor, .note-document-heading, .note-tag-control, #noteRichToolbar, button, a, input, select, textarea, [popover]')) return;
+        event.preventDefault();
+        session.richEditor.focus();
+        const end = Math.max(0, session.richEditor.getLength() - 1);
+        session.richEditor.setSelection(end, 0, 'silent');
+        env.window.requestAnimationFrame(ensureBlankCaret);
+      });
       // 要点块（note-gist.js）给段落打的显示标记，序列化时会去掉，不算内容变化：
       // 否则打开笔记时要点块刚打完标记，保存快照就得把整篇重新序列化一遍。
       const displayOnlyAttributes = new Set(['data-gist', 'data-gist-hide', 'data-gist-gap', 'data-quote']);

@@ -28,6 +28,8 @@
       state.knowledge.knowledgeTreeCollapsed = false;
       state.knowledge.selectedLibraryId = document.knowledgeBaseId;
       env.selectedNoteTagId = null;
+      const locatedTab = env.openNoteTabs?.find(item => item.id === document.id);
+      if (locatedTab) locatedTab.sourceNoteTagId = null;
       actions.saveCollapsedLibraryIds();
       env.localStorage.setItem('memokeep-knowledge-tree-collapsed', 'false');
       if (state.shell.sidebarCollapsed) {
@@ -839,7 +841,12 @@
         const documentId = documentButton.dataset.treeDocument;
         const document = actions.documentById(documentId);
         if (document) {
-          if (await actions.openMarkdownNoteEditor(document)) { env.selectedNoteTagId = null; actions.syncSidebarSelection(); }
+          if (await actions.openMarkdownNoteEditor(document)) {
+            env.selectedNoteTagId = null;
+            const tab = env.openNoteTabs?.find(item => item.id === document.id);
+            if (tab) tab.sourceNoteTagId = null;
+            actions.syncSidebarSelection();
+          }
         }
         return;
       }

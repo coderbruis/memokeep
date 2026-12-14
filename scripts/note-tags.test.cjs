@@ -160,3 +160,47 @@ test('an empty tag tree never inspects note assignments', () => {
   f.run('noteTagTreeExpanded = true; renderSidebarNoteTags()');
   assert.match(f.tree.innerHTML, /还没有标签/);
 });
+
+test('sidebar tag selection highlights only the active source tag for the edited note', () => {
+  const window = domino.createWindow('<div class="shell"><section id="librariesView" class="view"></section><div class="note-tag-nav-group"><button id="noteTagsNav"></button><div id="noteTagTree"></div></div></div>');
+  Object.defineProperty(window.Element.prototype, 'dataset', {
+    configurable: true,
+    get() {
+      const map = {};
+      for (const attr of this.attributes || []) {
+        if (attr.name.startsWith('data-')) {
+          const key = attr.name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          map[key] = attr.value;
+        }
+      }
+      return map;
+    }
+  });
+  const data = {
+    noteTags: [{ id: 'tag-a', name: '算法' }, { id: 'tag-b', name: '批量卡片' }],
+    documents: [{ id: 'note-1', title: 'Agent核心架构', tagIds: ['tag-a', 'tag-b'] }]
+  };
+  const f = fixture(data, undefined, window.document);
+  f.context.applicationShell.config.$ = selector => window.document.querySelector(selector);
+  f.context.applicationShell.config.$$ = selector => Array.from(window.document.querySelectorAll(selector));
+  f.context.applicationShell.state.editor.editingMarkdownDocumentId = 'note-1';
+  f.run("noteTagTreeExpanded = true; expandedNoteTagIds.add('tag-a'); expandedNoteTagIds.add('tag-b'); renderSidebarNoteTags()");
+
+  // Opened from knowledge base (selectedNoteTagId is null): no tag row should be highlighted.
+  assert.equal(f.run("activeNoteTagSource('note-1')"), null);
+  assert.equal(window.document.querySelectorAll('#noteTagTree [data-note-tag-document].active').length, 0);
+  assert.equal(window.document.querySelectorAll('#noteTagTree .tree-document-row.is-row-active').length, 0);
+
+  // Opened from tag-b: only the row under tag-b is highlighted, not tag-a.
+  f.run("selectedNoteTagId = 'tag-b'; syncNoteTagSelection('libraries')");
+  assert.equal(f.run("activeNoteTagSource('note-1')"), 'tag-b');
+  const activeButtons = Array.from(window.document.querySelectorAll('#noteTagTree [data-note-tag-document].active'));
+  assert.deepEqual(activeButtons.map(btn => btn.dataset.sourceNoteTag), ['tag-b']);
+  assert.equal(window.document.querySelectorAll('#noteTagTree .tree-document-row.is-row-active').length, 1);
+
+  // If tag-b is removed from the note while editing, tag selection clears so knowledge tree can take over.
+  data.documents[0].tagIds = ['tag-a'];
+  f.run("syncNoteTagSelection('libraries')");
+  assert.equal(f.run("activeNoteTagSource('note-1')"), null);
+  assert.equal(window.document.querySelectorAll('#noteTagTree [data-note-tag-document].active').length, 0);
+});

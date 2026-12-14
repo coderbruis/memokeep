@@ -1904,6 +1904,7 @@ button, a, input, select, textarea, dialog {
   margin: 0;
   padding: 34px var(--note-editor-gutter) 110px;
   color: #2c3035;
+  caret-color: var(--blue, #3452f0);
   font-size: 14px;
   line-height: 1.8;
   overflow: visible;
@@ -1913,6 +1914,14 @@ button, a, input, select, textarea, dialog {
   left: var(--note-editor-gutter);
   color: #a7abb1;
   font-style: normal;
+  pointer-events: none;
+  transition: opacity .1s ease;
+}
+#noteRichEditor .ql-editor.ql-blank:focus::before {
+  opacity: 0;
+}
+#noteRichEditor .ql-editor.ql-blank > p {
+  min-height: 1.8em;
 }
 #noteRichEditor .ql-editor ol,
 #noteRichEditor .ql-editor ul {

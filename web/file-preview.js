@@ -109,6 +109,11 @@ async function saveDroppedNoteToOriginalDirectory(source, requestedTitle) {
 function bindFileDropPreview() {
   const dialog = applicationShell.config.$('#filePreviewDialog'), form = applicationShell.config.$('#filePreviewForm');
   const title = applicationShell.config.$('#filePreviewName'), library = applicationShell.config.$('#filePreviewLibrary');
+  const libraryChips = applicationShell.config.$('#filePreviewLibraryChips');
+  const fileExt = applicationShell.config.$('#filePreviewExt');
+  const inlineLibRow = applicationShell.config.$('#filePreviewInlineLibRow');
+  const inlineLibName = applicationShell.config.$('#filePreviewInlineLibName');
+  const inlineLibCreate = applicationShell.config.$('#filePreviewInlineLibCreate');
   const saveAsDialog = applicationShell.config.$('#filePreviewSaveAsDialog'), saveAsForm = applicationShell.config.$('#filePreviewSaveAsForm');
   const saveAsName = applicationShell.config.$('#filePreviewSaveAsName'), saveAsStatus = applicationShell.config.$('#filePreviewSaveAsStatus');
   const saveAsSubmit = applicationShell.config.$('#filePreviewSaveAsSubmit');
@@ -271,14 +276,82 @@ function bindFileDropPreview() {
     queue = [];
     return pending;
   };
+  const isSavePopoverOpen = () => !dialog.classList.contains('hidden');
+  const closeSavePopover = () => {
+    dialog.classList.add('hidden');
+    if (inlineLibRow) inlineLibRow.hidden = true;
+    openSave.setAttribute('aria-expanded', 'false');
+  };
+  const renderLibraryChips = entries => {
+    if (!libraryChips) return;
+    const activeId = library.value;
+    libraryChips.innerHTML = entries.map(({ item }) => {
+      const id = applicationShell.actions.escapeHtml(item.id);
+      const label = applicationShell.actions.escapeHtml(MemoKeepDirectoryTree.label(applicationShell.state.persistence.data.knowledgeBases, item.id));
+      const active = item.id === activeId;
+      return `<button type="button" class="file-preview-lib-chip${active ? ' active' : ''}" data-preview-lib="${id}" role="radio" aria-checked="${active}" title="${label}"><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>${label}</span></button>`;
+    }).join('') || '<span class="file-preview-lib-empty">暂无知识库，点击右上角「+ 新建」</span>';
+  };
   const refreshLibraries = () => {
     const selected = library.value || applicationShell.state.knowledge.selectedLibraryId;
-    library.innerHTML = '<option value="">请选择知识库</option>' + MemoKeepDirectoryTree.entries(applicationShell.state.persistence.data.knowledgeBases).map(({ item }) =>
+    const entries = MemoKeepDirectoryTree.entries(applicationShell.state.persistence.data.knowledgeBases);
+    library.innerHTML = '<option value="">请选择知识库</option>' + entries.map(({ item }) =>
       `<option value="${applicationShell.actions.escapeHtml(item.id)}">${applicationShell.actions.escapeHtml(MemoKeepDirectoryTree.label(applicationShell.state.persistence.data.knowledgeBases, item.id))}</option>`).join('');
     library.value = application.state.knowledge.libraryById(selected) ? selected : (applicationShell.state.persistence.data.knowledgeBases[0]?.id || '');
+    renderLibraryChips(entries);
     submit.disabled = busy || !source || !applicationShell.state.persistence.data.knowledgeBases.length;
-    if (!applicationShell.state.persistence.data.knowledgeBases.length) saveStatus.textContent = '暂无知识库，请先新建一个知识库。';
+    saveStatus.textContent = applicationShell.state.persistence.data.knowledgeBases.length ? '' : '暂无知识库，请先点击「+ 新建」创建。';
   };
+  if (libraryChips) {
+    libraryChips.onclick = event => {
+      if (busy) return;
+      const chip = event.target.closest('[data-preview-lib]');
+      if (!chip) return;
+      library.value = chip.dataset.previewLib;
+      libraryChips.querySelectorAll('[data-preview-lib]').forEach(btn => {
+        const on = btn === chip;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-checked', String(on));
+      });
+    };
+  }
+  const createInlineLibrary = async () => {
+    if (busy || !inlineLibName) return;
+    const raw = inlineLibName.value.trim().slice(0, 50);
+    if (!raw) { inlineLibName.focus(); return; }
+    const existing = applicationShell.state.persistence.data.knowledgeBases.find(
+      item => !item.parentId && item.name.trim().toLocaleLowerCase() === raw.toLocaleLowerCase()
+    );
+    if (existing) {
+      library.value = existing.id;
+      inlineLibName.value = '';
+      inlineLibRow.hidden = true;
+      refreshLibraries();
+      applicationShell.actions.showToast(`已选中已有目录「${existing.name}」`);
+      return;
+    }
+    const id = applicationShell.config.uid();
+    const now = new Date().toISOString();
+    await application.persistence.transact(candidate => {
+      candidate.knowledgeBases.push({
+        id, name: raw, parentId: null, type: 'general', description: '', createdAt: now, updatedAt: now
+      });
+    });
+    applicationShell.state.knowledge.selectedLibraryId = id;
+    library.value = id;
+    inlineLibName.value = '';
+    inlineLibRow.hidden = true;
+    applicationShell.actions.renderSidebarKnowledgeTree?.();
+    refreshLibraries();
+    applicationShell.actions.showToast(`已新建目录「${raw}」`);
+  };
+  if (inlineLibCreate) inlineLibCreate.onclick = () => { void createInlineLibrary(); };
+  if (inlineLibName) {
+    inlineLibName.onkeydown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void createInlineLibrary(); }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); inlineLibRow.hidden = true; title.focus(); }
+    };
+  }
   const setBusy = value => {
     busy = value;
     title.disabled = library.disabled = skip.disabled = applicationShell.config.$('#filePreviewNewLibrary').disabled = value;
@@ -354,20 +427,28 @@ function bindFileDropPreview() {
       if (token === generation) { setBusy(false); openSave.focus(); }
     }
   };
-  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   saveAsDialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  const hideSaveMenu = () => { saveMenu.classList.add('hidden'); openSave.setAttribute('aria-expanded', 'false'); };
+  const hideSaveMenu = () => { saveMenu.classList.add('hidden'); if (!isSavePopoverOpen()) openSave.setAttribute('aria-expanded', 'false'); };
   const openLibrarySaveDialog = () => {
     if (busy || !source) return;
     hideSaveMenu();
     saveStatus.textContent = '';
+    if (fileExt) fileExt.textContent = source.fileName.match(/\.(md|markdown|txt)$/i)?.[0] || '.md';
+    if (inlineLibRow) inlineLibRow.hidden = true;
     refreshLibraries();
-    dialog.showModal();
+    dialog.classList.remove('hidden');
+    openSave.setAttribute('aria-expanded', 'true');
     title.focus();
     title.select();
   };
   saveLibrary.onclick = openLibrarySaveDialog;
-  openSave.onclick = () => { if (!busy && source) { saveMenu.classList.toggle('hidden'); openSave.setAttribute('aria-expanded', String(!saveMenu.classList.contains('hidden'))); } };
+  openSave.onclick = () => {
+    if (busy || !source) return;
+    if (isSavePopoverOpen()) { closeSavePopover(); return; }
+    if (!source.fileToken) { openLibrarySaveDialog(); return; }
+    saveMenu.classList.toggle('hidden');
+    openSave.setAttribute('aria-expanded', String(!saveMenu.classList.contains('hidden')));
+  };
   const fileSaveStatus = message => {
     status.textContent = message;
     if (saveAsDialog.open) saveAsStatus.textContent = message;
@@ -412,14 +493,27 @@ function bindFileDropPreview() {
   };
   saveAsForm.onsubmit = async event => { event.preventDefault(); if (!busy) await saveToOriginalDirectory(saveAsName.value); };
   saveAsCancels.forEach(button => { button.onclick = () => { if (!busy) saveAsDialog.close(); }; });
-  document.addEventListener('click', event => { if (!event.target.closest('.file-preview-save-wrap')) { saveMenu.classList.add('hidden'); openSave.setAttribute('aria-expanded', 'false'); } });
-  applicationShell.config.$('#filePreviewCancelSave').onclick = () => { if (!busy) dialog.close(); };
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.file-preview-save-wrap')) {
+      saveMenu.classList.add('hidden');
+      if (!busy && isSavePopoverOpen()) closeSavePopover();
+      else openSave.setAttribute('aria-expanded', 'false');
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !busy && isSavePopoverOpen()) { event.preventDefault(); closeSavePopover(); openSave.focus(); }
+  });
+  applicationShell.config.$('#filePreviewCancelSave').onclick = () => { if (!busy) closeSavePopover(); };
   editButton.onclick = () => { if (!busy && source) void setEditing(!editing); };
-  skip.onclick = () => { if (!busy) void next(); };
-  applicationShell.config.$('#filePreviewCancel').onclick = () => { if (!busy) dialog.close(); };
-  applicationShell.config.$('#filePreviewNewLibrary').onclick = () => applicationShell.actions.openLibraryDialog();
+  skip.onclick = () => { if (!busy) { closeSavePopover(); void next(); } };
+  applicationShell.config.$('#filePreviewCancel').onclick = () => { if (!busy) closeSavePopover(); };
+  applicationShell.config.$('#filePreviewNewLibrary').onclick = () => {
+    if (busy || !inlineLibRow) return;
+    inlineLibRow.hidden = !inlineLibRow.hidden;
+    if (!inlineLibRow.hidden) { inlineLibName.value = ''; inlineLibName.focus(); }
+  };
   applicationShell.config.$('#libraryDialog').addEventListener('close', () => {
-    if (!dialog.open) return;
+    if (!isSavePopoverOpen()) return;
     library.value = applicationShell.state.knowledge.selectedLibraryId || '';
     saveStatus.textContent = '';
     refreshLibraries();
@@ -438,7 +532,7 @@ function bindFileDropPreview() {
       applicationShell.state.knowledge.knowledgeTreeCollapsed = false;
       applicationShell.state.knowledge.collapsedLibraryIds.delete(note.knowledgeBaseId);
       applicationShell.actions.saveCollapsedLibraryIds();
-      dialog.close();
+      closeSavePopover();
       applicationShell.actions.openMarkdownNoteEditor(note);
       applicationShell.actions.showToast(`已保存“${note.title}”`);
       setBusy(false);
