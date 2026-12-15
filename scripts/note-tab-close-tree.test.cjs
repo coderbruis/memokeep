@@ -12,7 +12,7 @@ function load({ active }) {
     applicationShell: {
       state: { editor: { editingMarkdownDocumentId: active, saveActiveNoteEditor: async () => true }, persistence: { dataSavePending: false } },
       actions: { renderSidebarKnowledgeTree: () => { calls.tree += 1; }, documentById: id => (id === 'saved' ? { id } : null),
-        openMarkdownNoteEditor: async () => true, renderLibraries() {}, updateNoteWindowTitle() {}, showUnsavedNoteDialog: async () => 'discard' },
+        openMarkdownNoteEditor: async () => true, syncSidebarSelection() {}, renderLibraries() {}, updateNoteWindowTitle() {}, showUnsavedNoteDialog: async () => 'discard' },
       config: { $: () => ({ classList: { contains: () => false, toggle() {} }, focus() {} }) },
     },
     application: { views: { tabs: { renderNoteTabs: () => { calls.tabs += 1; } } },

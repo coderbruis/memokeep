@@ -16,5 +16,5 @@ function run(command, args) {
 const tests = fs.readdirSync(__dirname).filter(file => file.endsWith('.test.cjs')).sort()
   .map(file => path.join(__dirname, file));
 run(process.execPath, ['--test', ...tests]);
-run('cargo', ['clippy', '--locked', '-p', 'memokeep-storage', '-p', 'memokeep-desktop-services', '--all-targets', '--all-features', '--', '-D', 'warnings']);
-run('cargo', ['test', '--locked', '-p', 'memokeep-storage', '-p', 'memokeep-desktop-services', '--all-features']);
+run('cargo', ['clippy', '--locked', '-p', 'memokeep-ink', '-p', 'memokeep-ink-wasm', '-p', 'memokeep-storage', '-p', 'memokeep-desktop-services', '--all-targets', '--all-features', '--', '-D', 'warnings']);
+run('cargo', ['test', '--locked', '-p', 'memokeep-ink', '-p', 'memokeep-ink-wasm', '-p', 'memokeep-storage', '-p', 'memokeep-desktop-services', '--all-features']);

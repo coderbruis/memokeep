@@ -1,0 +1,178 @@
+//! `memokeep-ink` 的 WASM 绑定。只做数据搬运，规则全部在 `memokeep-ink`。
+//!
+//! 构建：`node scripts/build-ink-wasm.cjs`（输出 ES 模块，给 Web Worker 加载）。
+
+pub mod flat;
+
+use flat::{Encoded, Header};
+use wasm_bindgen::prelude::*;
+
+fn js_err(e: memokeep_ink::InkError) -> JsError {
+    JsError::new(&e.to_string())
+}
+
+/// 笔画格式版本。
+#[wasm_bindgen(js_name = formatVersion)]
+pub fn format_version() -> u8 {
+    memokeep_ink::FORMAT_VERSION
+}
+
+/// 笔画属性：工具、颜色、宽度、标记位和扁笔尖参数。书写中和提交时用同一个对象。
+#[wasm_bindgen]
+#[derive(Clone, Copy)]
+pub struct StrokeStyle(Header);
+
+#[wasm_bindgen]
+impl StrokeStyle {
+    /// `flags` 与笔画格式相同（bit3 为扁笔尖）；没有扁笔尖时 `nib_flatness`、`nib_angle` 被忽略。
+    #[wasm_bindgen(constructor)]
+    pub fn new(tool: u8, color: u32, width: f64, flags: u8, nib_flatness: f64, nib_angle: f64) -> StrokeStyle {
+        StrokeStyle(Header { tool, color, width, flags, nib_flatness, nib_angle })
+    }
+    #[wasm_bindgen(getter)]
+    pub fn tool(&self) -> u8 {
+        self.0.tool
+    }
+    #[wasm_bindgen(getter)]
+    pub fn color(&self) -> u32 {
+        self.0.color
+    }
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> f64 {
+        self.0.width
+    }
+    #[wasm_bindgen(getter)]
+    pub fn flags(&self) -> u8 {
+        self.0.flags
+    }
+    #[wasm_bindgen(getter, js_name = nibFlatness)]
+    pub fn nib_flatness(&self) -> f64 {
+        self.0.nib_flatness
+    }
+    #[wasm_bindgen(getter, js_name = nibAngle)]
+    pub fn nib_angle(&self) -> f64 {
+        self.0.nib_angle
+    }
+}
+
+/// 一笔编码结果。
+#[wasm_bindgen]
+pub struct EncodedStroke(Encoded);
+
+#[wasm_bindgen]
+impl EncodedStroke {
+    /// v1 二进制，写进元素的 `payload`。
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes.clone()
+    }
+    /// `[min_x, min_y, max_x, max_y]`，含笔宽。
+    #[wasm_bindgen(getter)]
+    pub fn bounds(&self) -> Vec<f64> {
+        self.0.bounds.to_vec()
+    }
+}
+
+/// 解码得到的一笔。
+#[wasm_bindgen]
+pub struct DecodedStroke {
+    style: StrokeStyle,
+    points: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl DecodedStroke {
+    #[wasm_bindgen(getter)]
+    pub fn style(&self) -> StrokeStyle {
+        self.style
+    }
+    /// 每点 6 个数：`x, y, pressure, tilt, azimuth, t`。
+    #[wasm_bindgen(getter)]
+    pub fn points(&self) -> Vec<f64> {
+        self.points.clone()
+    }
+}
+
+fn wrap(list: Vec<Encoded>) -> Vec<EncodedStroke> {
+    list.into_iter().map(EncodedStroke).collect()
+}
+
+/// 输入处理：按压力灵敏度换算压力（`pressure_gain` 1 为不变，0 为粗细固定），再防抖（`stabilization` 0–1）。
+/// 书写中每帧和抬笔时都对整笔原始点调用，结果用于显示和 [`commit_stroke`]。
+#[wasm_bindgen(js_name = prepareInput)]
+pub fn prepare_input(points: &[f64], pressure_gain: f64, stabilization: f64) -> Result<Vec<f64>, JsError> {
+    flat::prepare_input(points, pressure_gain, stabilization).map_err(js_err)
+}
+
+/// 抬笔提交：去冗余点、切分（超过 4096 点）、量化并编码。`points` 是 [`prepare_input`] 的结果。
+#[wasm_bindgen(js_name = commitStroke)]
+pub fn commit_stroke(style: &StrokeStyle, points: &[f64], min_distance: f64) -> Result<Vec<EncodedStroke>, JsError> {
+    flat::commit(style.0, points, min_distance).map(wrap).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = decodeStroke)]
+pub fn decode_stroke(bytes: &[u8]) -> Result<DecodedStroke, JsError> {
+    let s = memokeep_ink::decode(bytes).map_err(js_err)?;
+    Ok(DecodedStroke { style: StrokeStyle(flat::header_of(&s)), points: flat::points_of(&s) })
+}
+
+/// 书写中的笔画轮廓（未提交），扁平 `x0, y0, x1, y1, …`。
+#[wasm_bindgen(js_name = outlinePoints)]
+pub fn outline_points(style: &StrokeStyle, points: &[f64]) -> Result<Vec<f64>, JsError> {
+    let s = flat::to_stroke(style.0, points).map_err(js_err)?;
+    Ok(flat::outline_flat(&s))
+}
+
+/// 已存储笔画的轮廓。
+#[wasm_bindgen(js_name = outlineBytes)]
+pub fn outline_bytes(bytes: &[u8]) -> Result<Vec<f64>, JsError> {
+    flat::outline_of_bytes(bytes).map_err(js_err)
+}
+
+/// 渲染用：工具、颜色和轮廓。
+#[wasm_bindgen]
+pub struct RenderedStroke {
+    tool: u8,
+    color: u32,
+    polygon: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl RenderedStroke {
+    #[wasm_bindgen(getter)]
+    pub fn tool(&self) -> u8 {
+        self.tool
+    }
+    #[wasm_bindgen(getter)]
+    pub fn color(&self) -> u32 {
+        self.color
+    }
+    /// 扁平 `x0, y0, x1, y1, …`。
+    #[wasm_bindgen(getter)]
+    pub fn polygon(&self) -> Vec<f64> {
+        self.polygon.clone()
+    }
+}
+
+#[wasm_bindgen(js_name = renderStroke)]
+pub fn render_stroke(bytes: &[u8]) -> Result<RenderedStroke, JsError> {
+    let (tool, color, polygon) = flat::render_bytes(bytes).map_err(js_err)?;
+    Ok(RenderedStroke { tool, color, polygon })
+}
+
+/// 橡皮沿路径擦：`circles` 为扁平的圆心 `x0, y0, x1, y1, …`，半径相同。没擦到返回 `undefined`。
+#[wasm_bindgen(js_name = erasePath)]
+pub fn erase_path(bytes: &[u8], circles: &[f64], r: f64) -> Result<Option<Vec<EncodedStroke>>, JsError> {
+    Ok(flat::erase_path(bytes, circles, r).map_err(js_err)?.map(wrap))
+}
+
+#[wasm_bindgen(js_name = hitTest)]
+pub fn hit_test(bytes: &[u8], x: f64, y: f64, tolerance: f64) -> Result<bool, JsError> {
+    flat::hit_bytes(bytes, x, y, tolerance).map_err(js_err)
+}
+
+/// 橡皮擦：在圆的边界上切断。没擦到返回 `undefined`；擦到返回剩下的几段（空数组表示整笔擦掉）。
+#[wasm_bindgen(js_name = eraseStroke)]
+pub fn erase_stroke(bytes: &[u8], cx: f64, cy: f64, r: f64) -> Result<Option<Vec<EncodedStroke>>, JsError> {
+    Ok(flat::erase_bytes(bytes, cx, cy, r).map_err(js_err)?.map(wrap))
+}

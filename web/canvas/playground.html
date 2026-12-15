@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>画布调试</title>
+<link rel="stylesheet" href="canvas.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #FFFDF8; overscroll-behavior: none; }
+  #canvas { position: fixed; inset: 0; }
+  .dev { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 10; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.1), 0 6px 18px rgba(0,0,0,.08); font: 11px/1.6 ui-monospace, Menlo, monospace; color: #3a3833; pointer-events: none; white-space: pre; }
+  .dev b { color: #1B1F27; }
+  .dev .err { color: #B42318; }
+</style>
+</head>
+<body>
+<div id="canvas"></div>
+<div class="dev" id="dev">加载笔迹核心…</div>
+<script src="tools.js"></script>
+<script src="memory-store.js"></script>
+<script src="ink-client.js"></script>
+<script src="canvas-editor.js"></script>
+<script>
+'use strict';
+// 画布调试页：内存存储（刷新即清空）+ 真实的笔迹 Worker（WASM）。
+// 用 `npm run canvas:dev` 启动，在 iPad 的 Safari 打开终端里显示的局域网地址。
+(async () => {
+  const dev = document.getElementById('dev');
+  const params = new URLSearchParams(location.search);
+  try {
+    const store = MemoKeepCanvas.createMemoryCanvasStore();
+    await store.createCanvas('playground', '调试画布');
+    const ink = MemoKeepInk.startInkWorker(new URL('../', location.href));
+    let fps = 0, frames = 0, last = performance.now();
+    (function tick(now) { frames++; if (now - last >= 1000) { fps = frames; frames = 0; last = now; } requestAnimationFrame(tick); })(last);
+    const editor = MemoKeepCanvas.mountCanvasEditor(document.getElementById('canvas'), {
+      store, ink, canvasId: 'playground', deviceId: 'playground', readOnly: params.has('readonly'),
+      onStats: s => {
+        dev.innerHTML =
+          `笔画 <b>${s.strokes}</b>　缩放 <b>${Math.round(s.zoom * 100)}%</b>　帧率 <b>${fps}</b>\n` +
+          `预览往返 <b>${s.previewMs.toFixed(1)}</b> ms　抬笔提交 <b>${s.commitMs.toFixed(1)}</b> ms\n` +
+          `输入 <b>${s.pointer || '—'}</b>　合并事件 ${s.coalesced === null ? '—' : s.coalesced ? '支持' : '不支持'}　预测点 ${s.predicted === null ? '—' : s.predicted ? '支持' : '不支持'}\n` +
+          `${s.saving ? '保存中…' : '已保存（内存，刷新清空）'}` + (s.error ? `\n<span class="err">${s.error}</span>` : '');
+      },
+    });
+    window.canvasEditor = editor;
+  } catch (error) {
+    dev.innerHTML = `<span class="err">启动失败：${error.message}</span>`;
+  }
+})();
+</script>
+</body>
+</html>

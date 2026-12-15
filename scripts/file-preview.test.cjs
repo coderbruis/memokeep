@@ -174,26 +174,27 @@ const flowchart = 'flowchart TD\nA[开始] --> B[完成]';
 const sequence = 'sequenceDiagram\n用户->>服务: 保存笔记';
 const fence = source => `\`\`\`mermaid\n${source}\n\`\`\``;
 
-test('drop opens preview; Save opens the destination menu and cancelling library save preserves preview', async () => {
+test('drop opens preview; Save opens the library popover and cancelling it preserves preview', async () => {
   const { $, click, drop, state } = setupPreview();
   await drop('示例.txt', '原文内容');
   assert.equal($('#filePreviewView').classList.contains('hidden'), false);
-  assert.equal($('#filePreviewDialog').open, false);
+  assert.equal($('#filePreviewDialog').classList.contains('hidden'), true);
   assert.equal($('#filePreviewContent').innerHTML, '<p>原文内容</p>');
   assert.equal(state.documents.length, 1);
+  // 浏览器拖入没有原文件授权：点「保存」直接打开保存到知识库的气泡，不显示原路径菜单。
   click('#filePreviewOpenSave');
-  assert.equal($('#filePreviewSaveMenu').classList.contains('hidden'), false);
-  assert.equal($('#filePreviewDialog').open, false);
-  click('#filePreviewSaveLibrary');
-  assert.equal($('#filePreviewDialog').open, true);
+  assert.equal($('#filePreviewSaveMenu').classList.contains('hidden'), true);
+  assert.equal($('#filePreviewDialog').classList.contains('hidden'), false);
   assert.equal($('#filePreviewName').value, '示例');
   click('#filePreviewCancelSave');
-  assert.equal($('#filePreviewDialog').open, false);
+  assert.equal($('#filePreviewDialog').classList.contains('hidden'), true);
   assert.equal($('#filePreviewView').classList.contains('hidden'), false);
   assert.equal($('#filePreviewContent').innerHTML, '<p>原文内容</p>');
   click('#filePreviewOpenSave');
-  click('#filePreviewSaveLibrary');
-  assert.equal($('#filePreviewDialog').open, true);
+  assert.equal($('#filePreviewDialog').classList.contains('hidden'), false);
+  // 再点一次「保存」收起气泡。
+  click('#filePreviewOpenSave');
+  assert.equal($('#filePreviewDialog').classList.contains('hidden'), true);
 });
 
 test('unchanged Markdown edit round trips retain Mermaid viewers and exact source', async () => {

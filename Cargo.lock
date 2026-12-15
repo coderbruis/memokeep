@@ -2073,6 +2073,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "memokeep-ink"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "memokeep-ink-wasm"
+version = "0.1.0"
+dependencies = [
+ "memokeep-ink",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "memokeep-storage"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,19 @@
+[package]
+name = "memokeep-ink-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "memokeep-ink 的 WASM 绑定，给 WebView 里的 Web Worker 使用。"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+memokeep-ink = { path = "../memokeep-ink" }
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

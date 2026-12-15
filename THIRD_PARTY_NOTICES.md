@@ -18,6 +18,12 @@ Mermaid 的浏览器文件保留了上游捆绑声明，包括 Lodash、DOMPurif
 
 Quill 的依赖还包括 Parchment（BSD-3-Clause）、quill-delta（MIT）、fast-diff（Apache-2.0）、EventEmitter3（MIT）与 Lodash（MIT）。这些依赖各自的原始许可文件随 npm 包提供；重新生成浏览器包时也应一并保留。
 
+## 参考的算法
+
+| 组件 | 用途 | 许可证与保留的声明 |
+| --- | --- | --- |
+| perfect-freehand（Steve Ruiz） | `crates/memokeep-ink` 的笔画轮廓算法参考其思路（路径跟随平滑、按压力计算半径、沿法线偏移、半圆笔帽），以 Rust 重新实现 | MIT；Copyright (c) 2021 Stephen Ruiz Ltd |
+
 ## npm 运行时依赖
 
 以下版本取自 `package-lock.json`。其中部分组件同时以浏览器文件形式随源码提供。
@@ -38,5 +44,6 @@ Quill 的依赖还包括 Parchment（BSD-3-Clause）、quill-delta（MIT）、fa
 | Tauri | 2.12.7 | MIT 或 Apache-2.0 |
 | Wry | 0.57.3 | MIT 或 Apache-2.0 |
 | esbuild | 0.28.2 | MIT |
+| wasm-bindgen | 0.2.130 | MIT 或 Apache-2.0（笔迹核心的 WASM 绑定及生成的 JS 胶水代码） |
 
 Rust 依赖版本见 `Cargo.lock`，npm 依赖版本见相应锁文件。分发应用及重新生成浏览器文件时，保留各依赖所要求的许可证和版权声明。

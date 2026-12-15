@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 pub mod backup;
+pub mod canvas;
 pub mod images;
 pub mod pomodoro;
 pub mod publishing;

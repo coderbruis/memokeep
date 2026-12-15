@@ -7,6 +7,7 @@
   "scripts": {
     "start": "npm --prefix apps/desktop start",
     "web": "node scripts/serve.cjs",
+    "canvas:dev": "node scripts/canvas-dev.cjs",
     "check": "node scripts/check.cjs",
     "test": "node scripts/test.cjs",
     "test:js": "node --test scripts/*.test.cjs",

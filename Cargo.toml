@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/memokeep-storage", "crates/memokeep-desktop-services", "crates/memokeep-tauri", "apps/desktop/src-tauri"]
+members = ["crates/memokeep-ink", "crates/memokeep-ink-wasm", "crates/memokeep-storage", "crates/memokeep-desktop-services", "crates/memokeep-tauri", "apps/desktop/src-tauri"]
 resolver = "2"
 
 [workspace.lints.rust]
