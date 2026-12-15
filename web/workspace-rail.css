@@ -81,11 +81,12 @@
 
   /* 面板：只显示当前分区。没有标 data-pane 的（版本另加的入口）一直显示。 */
   html:not(.note-window) .shell > header[data-pane="notes"] > nav > [data-pane]:not([data-pane="notes"]),
+  html:not(.note-window) .shell > header[data-pane="canvas"] > nav > [data-pane]:not([data-pane="canvas"]),
   html:not(.note-window) .shell > header[data-pane="memory"] > nav > [data-pane]:not([data-pane="memory"]),
   html:not(.note-window) .shell > header[data-pane="plugins"] > nav > [data-pane]:not([data-pane="plugins"]),
   html:not(.note-window) .shell > header[data-pane="settings"] > nav > [data-pane]:not([data-pane="settings"]) { display: none !important; }
   html:not(.note-window) .shell > header > .sidebar-topbar,
-  html:not(.note-window) .shell > header > nav > :is(#sidebarNotesHeading, #sidebarLearningHeading),
+  html:not(.note-window) .shell > header > nav > :is(#sidebarNotesHeading, #sidebarCanvasHeading, #sidebarLearningHeading),
   html:not(.note-window) .shell > header .sidebar-plugin-heading,
   html:not(.note-window) .shell > header #sidebarFootSettings { display: none !important; }
   html:not(.note-window) .shell:not(.sidebar-collapsed) > header .shell-search-button { margin-top: 2px; }

@@ -1,4 +1,4 @@
-// 侧栏左边的图标栏：笔记 / 记忆两个分区，下面是插件区（内置的提醒 + 已启用的插件）。
+// 侧栏左边的图标栏：笔记 / 画布 / 记忆三个固定分区，下面是插件区（内置的提醒 + 已启用的插件）。
 // 原型 design/prototype/sidebar-nav-c-20261208.html（方案 C）。
 // 图标栏只负责切换右边面板显示哪一组；打开页面仍交给面板里原来的按钮，事件和状态不另写一套。
 (function workspaceRail() {
@@ -6,8 +6,8 @@
   // 插件多了以后图标栏只放固定的几个，其余收进「全部」面板（design/prototype/plugin-overflow-20261208.html 方案 A）。
   const PINNED_KEY = 'memokeep-rail-pinned';
   const DEFAULT_PINNED = 4;
-  const PANES = { notes: '笔记', memory: '记忆', plugins: '插件', settings: '设置' };
-  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', canvas: 'plugins', settings: 'settings' };
+  const PANES = { notes: '笔记', canvas: '画布', memory: '记忆', plugins: '插件', settings: '设置' };
+  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', canvas: 'canvas', settings: 'settings' };
 
   function init() {
     if (document.documentElement.classList.contains('note-window')) return;
@@ -87,6 +87,10 @@
         }
         const preferred = lastPaneView.notes === 'libraries' ? 'start' : lastPaneView.notes;
         (header.querySelector(`nav .nav[data-view="${preferred}"]`) || header.querySelector('nav .nav[data-view="start"]'))?.click();
+        return;
+      }
+      if (targetPane === 'canvas') {
+        header.querySelector('nav .nav[data-view="canvas"]')?.click();
         return;
       }
       if (targetPane === 'memory') {
@@ -247,11 +251,9 @@
           saved.splice(at < 0 ? 0 : at + 1, 0, 'pomodoro');
           savePinned(saved);
         }
-        // 画布是后来加的内置项：已经自己调过固定项的，补一次放在「番茄钟」后面。
-        if (Array.isArray(saved) && !saved.includes('canvas') && !localStorage.getItem(`${PINNED_KEY}-canvas`)) {
-          localStorage.setItem(`${PINNED_KEY}-canvas`, '1');
-          const at = saved.indexOf('pomodoro');
-          saved.splice(at < 0 ? saved.length : at + 1, 0, 'canvas');
+        // 画布曾短暂放在插件区，现在是和笔记、记忆并列的固定分区：从插件固定项里去掉。
+        if (Array.isArray(saved) && saved.includes('canvas')) {
+          saved.splice(saved.indexOf('canvas'), 1);
           savePinned(saved);
         }
         if (Array.isArray(saved)) return saved;
@@ -416,7 +418,7 @@
         const onRailLink = Boolean(rail.querySelector('.workspace-rail-item[data-view-link].is-active'));
         const onPluginView = paneForViews() === 'plugins';
         const onUtilityView = isUtilityView();
-        // 当前在插件、设置、回收站、插件管理或文件预览等页面时，点「笔记 / 记忆」直接切回对应分区主视图，保持单一焦点且侧栏宽度不跳动。
+        // 当前在插件、设置、回收站、插件管理或文件预览等页面时，点「笔记 / 画布 / 记忆」直接切回对应分区主视图，保持单一焦点且侧栏宽度不跳动。
         if (onPluginView || onRailLink || onUtilityView) {
           setPane(next);
           if (userCollapsed()) toggleCollapsed();
