@@ -31,6 +31,9 @@ test('内存画布存储：视口查询、层级排序、批量原子、墓碑',
   // 一批里有非法操作：整批不生效。
   await assert.rejects(store.applyOps('c', [{ op: 'delete', elementId: 'b' }, { op: 'add', element: el('x', box(1, 1, 0, 0)) }]), /无效/);
   await assert.rejects(store.applyOps('c', [{ op: 'update', element: el('b', box(0, 0, 1, 1)) }]), /不可修改/);
+  // 错误带错误码，编辑器据此区分「存储明确拒绝」和「暂时失败、稍后重试」。
+  await assert.rejects(store.applyOps('c', [{ op: 'nope' }]), error => error.code === 'INVALID_DATA');
+  await assert.rejects(store.queryViewport('missing', box(0, 0, 1, 1)), error => error.code === 'NOT_FOUND');
   assert.equal((await store.queryViewport('c', box(0, 0, 50, 50))).length, 2);
 
   // 删除后迟到的新增不会复活。

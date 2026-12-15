@@ -50,6 +50,9 @@
 .mkc-corner { position: absolute; top: 18px; display: flex; gap: 10px; z-index: 4; }
 .mkc-corner-right { right: 18px; }
 .mkc-round { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.mkc-finger.on { color: var(--mkc-accent); box-shadow: var(--mkc-glass-s), inset 0 0 0 1.5px var(--mkc-accent); }
+.mkc-toast { position: absolute; left: 50%; bottom: 78px; transform: translate(-50%, 8px); z-index: 6; padding: 9px 16px; font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+.mkc-toast.on { opacity: 1; transform: translate(-50%, 0); }
 .mkc-zoom { position: absolute; right: 18px; bottom: 18px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px; font-size: 13px; }
 .mkc-zoom span { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .mkc-zoom button { width: 34px; height: 34px; border-radius: 50%; font-size: 18px; }
@@ -82,3 +85,36 @@
 .mkc-check { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; margin-top: 10px; border-radius: 16px; background: #F6F4EF; font-size: 14px; }
 .mkc-check input { width: 18px; height: 18px; accent-color: var(--mkc-accent); }
 .mkc-hint { margin: 10px 4px 0; font-size: 12px; line-height: 1.6; color: var(--mkc-mut); }
+
+/* 应用里的画布页面：列表 + 编辑器 */
+#canvasView.mk-canvas-page { position: relative; padding: 0 !important; overflow: hidden; display: flex; flex-direction: column; height: 100%; min-height: 0; }
+#canvasView.mk-canvas-page.hidden { display: none; }
+.mk-canvas-home { flex: 1; overflow: auto; padding: 44px clamp(24px, 5vw, 76px); }
+.mk-canvas-home[hidden], .mk-canvas-board[hidden] { display: none; }
+.mk-canvas-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; max-width: 1080px; margin: 0 auto 22px; }
+.mk-canvas-head h1 { margin: 0; font-size: 26px; color: var(--ink, #1B1F27); }
+.mk-canvas-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted, #8A8578); }
+.mk-canvas-new { border: 0; border-radius: 10px; padding: 9px 16px; background: var(--accent, var(--blue, #2F6BDE)); color: var(--on-accent, #fff); font: inherit; font-size: 14px; cursor: pointer; }
+.mk-canvas-notice { max-width: 1080px; margin: 0 auto 16px; padding: 10px 14px; border-radius: 10px; background: #FFF6E5; color: #8A5A00; font-size: 13px; }
+.mk-canvas-notice[hidden] { display: none; }
+.mk-canvas-grid { max-width: 1080px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.mk-canvas-empty { grid-column: 1 / -1; color: var(--muted, #8A8578); font-size: 14px; text-align: center; padding: 60px 0; }
+.mk-canvas-card { position: relative; border-radius: 14px; background: var(--canvas, #fff); box-shadow: 0 0 0 1px var(--line, rgba(0,0,0,.08)); cursor: pointer; overflow: hidden; transition: box-shadow .15s, transform .15s; }
+.mk-canvas-card:hover, .mk-canvas-card:focus-visible { box-shadow: 0 0 0 1px var(--line, rgba(0,0,0,.08)), 0 8px 22px rgba(20,20,40,.08); outline: none; }
+.mk-canvas-thumb { height: 128px; display: grid; place-items: center; background: #FFFDF8 radial-gradient(circle, #DDD6C6 1px, transparent 1.2px) 0 0 / 16px 16px; }
+.mk-canvas-thumb svg { width: 64px; height: 64px; fill: none; stroke: #9AA3B5; stroke-width: 1.4; stroke-linecap: round; }
+.mk-canvas-meta { padding: 10px 12px 12px; display: grid; gap: 3px; }
+.mk-canvas-meta strong { font-size: 14px; color: var(--ink, #1B1F27); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-canvas-meta span { font-size: 12px; color: var(--muted, #8A8578); display: flex; gap: 8px; align-items: center; }
+.mk-canvas-meta em { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(0,0,0,.06); }
+.mk-canvas-card.is-readonly .mk-canvas-thumb { filter: grayscale(.6); opacity: .8; }
+.mk-canvas-actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+.mk-canvas-card:hover .mk-canvas-actions, .mk-canvas-card:focus-within .mk-canvas-actions { opacity: 1; }
+.mk-canvas-card.is-readonly .mk-canvas-actions { opacity: 1; }
+.mk-canvas-actions button { border: 0; border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 12px; background: rgba(255,255,255,.92); box-shadow: 0 0 0 1px rgba(0,0,0,.08); cursor: pointer; color: var(--ink, #1B1F27); }
+.mk-canvas-actions button[data-act="delete"]:hover { color: #B42318; }
+.mk-canvas-board { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mk-canvas-bar { position: absolute; left: 16px; top: 16px; z-index: 6; display: flex; align-items: center; gap: 10px; pointer-events: none; }
+.mk-canvas-back { pointer-events: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer; color: #1B1F27; background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.7)); box-shadow: 0 10px 30px rgba(20,20,40,.12), 0 0 0 .5px rgba(0,0,0,.09); }
+.mk-canvas-title { font-size: 13px; color: #6B6659; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-canvas-stage { position: relative; flex: 1; min-height: 0; }

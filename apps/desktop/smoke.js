@@ -59,6 +59,63 @@ async function checkFieldPatches(bridge) {
   }
 }
 
+const canvasTitle = '画布 1';
+const everywhere = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 };
+const canvasError = async (run, code, label) => {
+  try { await run(); } catch (error) { assert(error?.code === code, `${label}：${error?.code} ${error?.message}`); return; }
+  throw new Error(`${label}：应被拒绝`);
+};
+
+// 画布：经应用页面新建并书写（真实 WebView 里的笔迹 Worker + WASM），再校验 Rust 存储、限额与只读。
+async function checkCanvasWrite(bridge) {
+  applicationShell.actions.showView('canvas');
+  const view = document.querySelector('#canvasView');
+  await until(() => !view.classList.contains('hidden') && view.querySelector('.mk-canvas-new'), '画布页面');
+  view.querySelector('.mk-canvas-new').click();
+  await until(() => view.querySelector('.mkc-wet'), '打开新画布');
+  const [info] = await bridge.canvas.listCanvases();
+  assert(info?.title === canvasTitle && info.writable, '新画布应写入画布库');
+  const wet = view.querySelector('.mkc-wet'), box = wet.getBoundingClientRect();
+  const pointer = (type, x, y) => wet.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', clientX: box.left + x, clientY: box.top + y, pressure: 0.5, bubbles: true }));
+  pointer('pointerdown', 200, 200);
+  for (let i = 1; i <= 20; i++) pointer('pointermove', 200 + i * 10, 200 + Math.sin(i / 3) * 12);
+  pointer('pointerup', 400, 200);
+  let elements = [];
+  const deadline = Date.now() + 12_000;
+  while (!elements.length && Date.now() < deadline) {
+    elements = await bridge.canvas.queryViewport(info.canvasId, everywhere);
+    if (!elements.length) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert(elements.length === 1 && elements[0].kind === 'stroke' && elements[0].payload[0] === 1, '书写的笔画应以 v1 格式写入画布库');
+  view.querySelector('.mk-canvas-back').click();
+  await until(() => !view.querySelector('.mkc-wet') && view.querySelector('.mk-canvas-card'), '返回画布列表');
+
+  // 免费版 3 张可写：再建 2 张可以，第 4 张被 Rust 拒绝。
+  await bridge.canvas.createCanvas('smoke-canvas-2', '第二张');
+  await bridge.canvas.createCanvas('smoke-canvas-3', '第三张');
+  await canvasError(() => bridge.canvas.createCanvas('smoke-canvas-4', '第四张'), 'CANVAS_QUOTA', '超出免费版画布数量');
+  // 换选可写后，原画布只读，写入被拒绝；再换回来。
+  await bridge.canvas.chooseWritable(['smoke-canvas-2', 'smoke-canvas-3']);
+  assert((await bridge.canvas.listCanvases()).find(c => c.canvasId === info.canvasId)?.writable === false, '换选后原画布应只读');
+  await canvasError(() => bridge.canvas.applyOps(info.canvasId, [{ op: 'delete', elementId: elements[0].elementId, version: '1@smoke' }]), 'CANVAS_READ_ONLY', '只读画布写入');
+  await bridge.canvas.chooseWritable([info.canvasId, 'smoke-canvas-2']);
+  await bridge.canvas.deleteCanvas('smoke-canvas-3');
+  await canvasError(() => bridge.canvas.deleteCanvas('missing'), 'NOT_FOUND', '删除不存在的画布');
+}
+
+async function checkCanvasReload(bridge) {
+  const canvases = await bridge.canvas.listCanvases();
+  const info = canvases.find(c => c.title === canvasTitle);
+  assert(info?.writable && canvases.length === 2, '重开后应读取画布列表和可写名单');
+  const [stroke] = await bridge.canvas.queryViewport(info.canvasId, everywhere);
+  assert(stroke?.payload instanceof Uint8Array, '重开后应读取笔画');
+  const ink = MemoKeepInk.startInkWorker(new URL('./', document.baseURI));
+  try {
+    const [rendered] = await ink.render([stroke.payload]);
+    assert(rendered?.polygon.length > 8, 'WebView 中的笔迹 Worker 应能渲染已存笔画');
+  } finally { ink.terminate(); }
+}
+
 async function check() {
   const phase = await invoke('smoke_phase');
   await until(() => typeof applicationShell !== 'undefined' && applicationShell.state.persistence.applicationDataReady
@@ -81,6 +138,7 @@ async function check() {
     return;
   }
   if (phase === 'reload') {
+    await checkCanvasReload(bridge);
     assert(existing.documents.some(row => row.id === id && row.metadata.noteContent.includes(changed)), '重开后应读取笔记');
     assert(existing.reviewRecords.some(row => row.cardId === cardId && row.rating === 'good'), '重开后应读取复习记录');
     assert(existing.memos.some(memo => memo.title === memoTitle), '重开后应读取备忘');
@@ -230,6 +288,7 @@ async function check() {
   document.querySelector('#appConfirmSubmit').click();
   await until(() => actions.documentById(id), '恢复撤销后重新载入工作区');
   assert((await bridge.read()).documents.some(note => note.id === id), '撤销应还原笔记');
+  await checkCanvasWrite(bridge);
   try {
     await invoke('plugin:memokeep-workspace|read', { scope: 'ios-local' });
     throw new Error('桌面不应能读取 iOS 范围');

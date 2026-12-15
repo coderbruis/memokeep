@@ -6,7 +6,7 @@
 <title>画布调试</title>
 <link rel="stylesheet" href="canvas.css">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #FFFDF8; overscroll-behavior: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #FFFDF8; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
   #canvas { position: fixed; inset: 0; }
   .dev { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 10; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.1), 0 6px 18px rgba(0,0,0,.08); font: 11px/1.6 ui-monospace, Menlo, monospace; color: #3a3833; pointer-events: none; white-space: pre; }
   .dev b { color: #1B1F27; }

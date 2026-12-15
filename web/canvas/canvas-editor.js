@@ -23,13 +23,17 @@
     card: '<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/>',
     undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
     redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+    finger: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5V9a1.5 1.5 0 0 1 3 0v2"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L4 15a1.5 1.5 0 0 1 2.4-1.8L9 15.5"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   };
   const svg = (d, extra = '') => `<svg class="mkc-ico" viewBox="0 0 24 24" ${extra}>${d}</svg>`;
   const GRIP = '<svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>';
   const SIZE_STEPS = [0.6, 1, 1.6];
   const MIN_ZOOM = 0.2, MAX_ZOOM = 6;
-  const DOCK_KEY = 'memokeep.canvas.dock', PENS_KEY = 'memokeep.canvas.pens';
+  // 存储明确拒绝、重试也不会成功的错误码；其余写入错误视为暂时的，稍后重试。
+  const REJECTED = new Set(['CANVAS_READ_ONLY', 'NOT_FOUND', 'PERMISSION_DENIED', 'INVALID_DATA', 'CANVAS_QUOTA']);
+  const RETRY_MIN = 2000, RETRY_MAX = 30000;
+  const DOCK_KEY = 'memokeep.canvas.dock', PENS_KEY = 'memokeep.canvas.pens', FINGER_KEY = 'memokeep.canvas.finger';
 
   // UUIDv7：时间有序，连续写入时数据库索引插入集中在末尾。
   function uuidv7() {
@@ -51,7 +55,7 @@
   }
 
   function mountCanvasEditor(root, options) {
-    const { store, ink, canvasId, deviceId = 'web', onStats = () => {} } = options;
+    const { store, ink, canvasId, deviceId = 'web', onStats = () => {}, onError = () => {} } = options;
     let readOnly = !!options.readOnly;
     root.classList.add('mkc');
     root.innerHTML = `
@@ -76,9 +80,11 @@
         <span class="mkc-group mkc-sizes"></span>
       </div>
       <div class="mkc-corner mkc-corner-right">
+        <button class="mkc-round mkc-glass mkc-finger" data-act="finger">${svg(ICON.finger)}</button>
         <button class="mkc-round mkc-glass" data-act="undo" title="撤销">${svg(ICON.undo)}</button>
         <button class="mkc-round mkc-glass" data-act="redo" title="重做">${svg(ICON.redo)}</button>
       </div>
+      <div class="mkc-toast mkc-glass"></div>
       <div class="mkc-readonly mkc-glass">${svg(ICON.lock, 'style="width:16px;height:16px"')}<span>只读：免费版可写 3 张画布，这张不在其中</span></div>
       <div class="mkc-pop mkc-pen-pop">
         <h3 class="mkc-pop-title">钢笔</h3>
@@ -117,7 +123,11 @@
     let color = COLORS.includes(savedPens.color) ? savedPens.color : COLORS[0];
     const eraser = { mode: 'partial', size: 16, hlOnly: false };
     let dock = readJson(DOCK_KEY, 'top');
-    let penSeen = false; // 用过 Apple Pencil 之后，手指只用来平移缩放（防误触）。
+    // 手指书写：开（默认）时手指和电容笔都能写；关时手指只平移缩放（防手掌误触）。
+    // 检测到 Apple Pencil 时自动关闭，除非用户手动选过。
+    const savedFinger = readJson(FINGER_KEY, null);
+    let fingerDraws = savedFinger ? savedFinger.draws !== false : true;
+    let fingerManual = !!savedFinger?.manual;
 
     const cache = new Map(); // elementId → { element, path, tool, color }
     let visible = [];        // 当前视口内的缓存条目，按层级排序
@@ -133,9 +143,23 @@
     let busy = 0; // 排队中的修改数：有修改进行中时推迟视口查询，避免还没写入的本地修改被查询结果覆盖。
     const enqueue = task => {
       busy++;
-      chain = chain.then(task).catch(error => { stats.error = String(error?.message || error); report(); }).finally(() => { busy--; });
+      chain = chain.then(task).catch(error => {
+        stats.error = String(error?.message || error);
+        report();
+        // 存储明确拒绝（画布变为只读、已删除等）：本地改动不可能再写入，丢掉并按存储里的内容重新加载。
+        // 其他错误（如笔迹 Worker 出错）只影响这一步，保留已有内容和撤销记录。
+        if (REJECTED.has(error?.code)) {
+          unsaved = [];
+          cache.clear(); visible = []; loaded = null; history.length = 0; redoStack.length = 0;
+          scheduleQuery(); drawDry();
+        }
+        notify(error);
+      }).finally(() => { busy--; });
       return chain;
     };
+    // 同一段连续失败只提示一次，写入成功后重新计。
+    let notified = false;
+    const notify = error => { if (!notified) { notified = true; onError(error); } };
     const report = () => onStats({ ...stats, strokes: visible.length, zoom: view.z, saving: pendingWrites > 0 });
     const nextVersion = () => `${++clock}@${deviceId}`;
     const nextZ = () => `${Date.now().toString(36).padStart(9, '0')}${(++clock).toString(36).padStart(4, '0')}`;
@@ -403,9 +427,25 @@
     }
 
     // ---------- 写入与撤销 ----------
+    // 暂时写不进去（数据库忙、磁盘暂不可用等）的操作留在本地继续显示，稍后连同新操作一起重试。
+    // 元素操作可以安全重放：重复新增被忽略，删除留墓碑。
+    let unsaved = [], retryTimer = 0, retryDelay = RETRY_MIN;
     async function write(ops) {
+      const batch = unsaved.concat(ops);
+      if (!batch.length) return;
       pendingWrites++; report();
-      try { await store.applyOps(canvasId, ops); } finally { pendingWrites--; report(); }
+      try {
+        await store.applyOps(canvasId, batch);
+        unsaved = []; retryDelay = RETRY_MIN; notified = false; stats.error = '';
+      } catch (error) {
+        if (REJECTED.has(error?.code)) throw error;
+        unsaved = batch;
+        stats.error = String(error?.message || error);
+        notify(error);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => enqueue(() => write([])), retryDelay);
+        retryDelay = Math.min(RETRY_MAX, retryDelay * 2);
+      } finally { pendingWrites--; report(); }
     }
     function record(entry) {
       history.push(entry);
@@ -443,9 +483,9 @@
     // ---------- 指针事件 ----------
     function onDown(e) {
       closePops();
-      if (e.pointerType === 'pen') penSeen = true;
+      if (e.pointerType === 'pen' && fingerDraws && !fingerManual) setFingerDraws(false, false);
       stats.pointer = e.pointerType;
-      wet.setPointerCapture?.(e.pointerId);
+      try { wet.setPointerCapture(e.pointerId); } catch { /* 指针已失效时忽略，不影响书写 */ }
       const p = local(e);
       if (e.pointerType === 'touch') {
         touches.set(e.pointerId, p);
@@ -457,7 +497,7 @@
         }
       }
       const drawing = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
-      const fingerPans = e.pointerType === 'touch' && penSeen;
+      const fingerPans = e.pointerType === 'touch' && !fingerDraws;
       if (readOnly || !drawing || fingerPans || e.button === 1 || e.button === 2 || spaceDown) {
         pan = { id: e.pointerId, x: p.x, y: p.y };
         return;
@@ -500,6 +540,12 @@
     wet.addEventListener('pointercancel', onUp);
     wet.addEventListener('pointerleave', () => { hover = null; drawWet(); });
     wet.addEventListener('contextmenu', e => e.preventDefault());
+    // iPad Safari：长按或连续点按会触发选中文字、放大镜和双击缩放。取消触摸的默认行为（不影响指针事件），
+    // 并禁止画布内开始选中文字。
+    wet.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    wet.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+    root.addEventListener('selectstart', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
+    wet.addEventListener('dblclick', e => e.preventDefault());
     wet.addEventListener('wheel', e => {
       e.preventDefault();
       const p = local(e);
@@ -512,8 +558,11 @@
     wet.addEventListener('gesturechange', e => { e.preventDefault(); const p = local(e); zoomAt(p.x, p.y, gestureZoom * e.scale); });
 
     let spaceDown = false;
+    // 快捷键只在画布上生效：焦点在画布里，或没有落在任何可编辑元素上（点画布后焦点在 body）。
     function onKey(e) {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const target = e.target;
+      const onCanvas = root.contains(target) || target === global.document?.body || target === global.document?.documentElement;
+      if (!onCanvas || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
       if (e.code === 'Space') spaceDown = e.type === 'keydown';
       if (e.type !== 'keydown') return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
@@ -635,7 +684,8 @@
     });
     root.addEventListener('click', e => {
       const act = e.target.closest('[data-act]')?.dataset.act;
-      if (act === 'undo') undo();
+      if (act === 'finger') setFingerDraws(!fingerDraws, true);
+      else if (act === 'undo') undo();
       else if (act === 'redo') redo();
       else if (act === 'zoom-in') zoomAt(width / 2, height / 2, view.z * 1.25);
       else if (act === 'zoom-out') zoomAt(width / 2, height / 2, view.z / 1.25);
@@ -700,10 +750,32 @@
     grip.addEventListener('pointerup', endDrag);
     grip.addEventListener('pointercancel', endDrag);
 
+    let toastTimer = 0;
+    function toast(text) {
+      const t = $('.mkc-toast');
+      t.textContent = text;
+      t.classList.add('on');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('on'), 1800);
+    }
+    function syncFinger() {
+      const b = $('[data-act="finger"]');
+      b.classList.toggle('on', !fingerDraws);
+      b.setAttribute('aria-pressed', String(!fingerDraws));
+      b.title = fingerDraws ? '手指书写：开（点一下改为只用笔写，手指只拖动）' : '只用笔写：手指只拖动和缩放（点一下改为手指也能写）';
+    }
+    function setFingerDraws(value, manual) {
+      fingerDraws = value;
+      if (manual) fingerManual = true;
+      writeJson(FINGER_KEY, { draws: fingerDraws, manual: fingerManual });
+      syncFinger();
+      toast(fingerDraws ? '手指书写：手指和电容笔都能写，两指拖动缩放' : (manual ? '只用笔写：手指只拖动和缩放' : '检测到笔，已改为只用笔写，手指只拖动'));
+    }
+
     function setReadOnly(value) {
       readOnly = !!value;
       root.classList.toggle('mkc-is-readonly', readOnly);
-      $$('.mkc-toolbar button, [data-act="undo"], [data-act="redo"]').forEach(b => { b.disabled = readOnly || b.hasAttribute('data-soon'); });
+      $$('.mkc-toolbar button, [data-act="undo"], [data-act="redo"], [data-act="finger"]').forEach(b => { b.disabled = readOnly || b.hasAttribute('data-soon'); });
       if (readOnly) { active = null; closePops(); drawWet(); }
     }
 
@@ -711,19 +783,24 @@
     observer?.observe(root);
     global.addEventListener('resize', resize);
     renderSwatches();
+    syncFinger();
     setReadOnly(readOnly);
     resize();
 
     return {
       setReadOnly,
-      /** 等待所有排队中的写入完成（切换画布、关闭前调用）。 */
-      flush: () => chain,
+      /** 等待所有排队中的写入完成（切换画布、关闭前调用）；有暂未写入的操作时再试一次。 */
+      flush: () => { if (unsaved.length) { clearTimeout(retryTimer); enqueue(() => write([])); } return chain; },
+      /** 还没写进存储的操作数。 */
+      get unsavedCount() { return unsaved.length; },
       destroy() {
         observer?.disconnect();
         global.removeEventListener('resize', resize);
         global.removeEventListener('keydown', onKey);
         global.removeEventListener('keyup', onKey);
         clearTimeout(queryTimer);
+        clearTimeout(toastTimer);
+        clearTimeout(retryTimer);
         root.innerHTML = '';
         root.classList.remove('mkc', 'mkc-is-readonly');
       },

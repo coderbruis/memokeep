@@ -65,6 +65,7 @@
   <link rel="stylesheet" href="tree-create.css">
   <link rel="stylesheet" href="sidebar-icons.css">
   <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="canvas/canvas.css">
   <!-- edition:styles -->
   <script src="appearance.js"></script>
   <link rel="stylesheet" href="../modules/editions/current/community.css">
@@ -139,6 +140,7 @@
       <path d="m12 22 4-13-3-6"/><path d="M9 3 6 9l6 13"/><path d="M2 9h20"/>
     </symbol>
     <symbol id="icon-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+    <symbol id="icon-canvas" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 15c2-1 3-5 5-5s1.5 4 3.5 4 2-2 2.5-3"/></symbol>
     <symbol id="icon-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
     <symbol id="icon-skip-forward" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/></symbol>
     <symbol id="icon-x" viewBox="0 0 24 24">
@@ -310,7 +312,7 @@
         <span class="workspace-title-page" data-workspace-page="home" aria-current="page"><svg aria-hidden="true"><use href="#icon-sun"></use></svg>今天</span>
         <span class="workspace-title-page" data-workspace-page="libraries" aria-current="page"><svg aria-hidden="true"><use href="#icon-book-open"></use></svg>知识库</span>
         <span class="workspace-title-page" data-workspace-page="cards" aria-current="page"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>记忆卡片</span>
-        <span class="workspace-title-page" data-workspace-page="memos" aria-current="page"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg>备忘录</span>
+        <span class="workspace-title-page" data-workspace-page="memos" aria-current="page"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg>备忘录</span><span class="workspace-title-page" data-workspace-page="canvas" aria-current="page"><svg aria-hidden="true"><use href="#icon-canvas"></use></svg>画布</span>
         <span class="workspace-title-page" data-workspace-page="favorites" aria-current="page"><svg aria-hidden="true"><use href="#icon-star"></use></svg>收藏</span>
         <span class="workspace-title-page" data-workspace-page="plans" aria-current="page"><svg aria-hidden="true"><use href="#icon-calendar-days"></use></svg>计划</span>
         <span class="workspace-title-page" data-workspace-page="learning" aria-current="page"><svg aria-hidden="true"><use href="#icon-layers"></use></svg>卡片整理</span>
@@ -331,6 +333,7 @@
         <div class="workspace-rail-plugins" id="workspaceRailPlugins" role="group" aria-label="插件">
           <button type="button" class="workspace-rail-item" data-rail-view="memos" title="备忘录与提醒（内置）"><svg aria-hidden="true"><use href="#icon-bell"></use></svg><span>提醒</span><em class="workspace-rail-badge" data-rail-badge-of="memoNavBadge" hidden></em></button>
           <button type="button" class="workspace-rail-item" data-rail-view="pomodoro" data-rail-pomodoro data-rail-name="番茄钟" aria-haspopup="dialog" aria-expanded="false" aria-controls="pomodoroPanel" title="番茄钟（内置）"><svg aria-hidden="true"><use href="#icon-timer"></use></svg><span>番茄钟</span></button>
+          <button type="button" class="workspace-rail-item" data-rail-view="canvas" title="画布（内置）：自由手写"><svg aria-hidden="true"><use href="#icon-canvas"></use></svg><span>画布</span></button>
         </div>
         <button type="button" class="workspace-rail-item" id="workspaceRailMore" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspaceRailLauncher" title="全部插件" hidden><svg aria-hidden="true"><use href="#icon-layout-grid"></use></svg><span>全部</span><em class="workspace-rail-dot" hidden></em></button>
         <span class="workspace-rail-spacer"></span>
@@ -368,6 +371,7 @@
           <button type="button" class="memo-sub-item active" data-memo-filter="all" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-list-checks"></use></svg><span class="memo-sub-label">全部</span><span class="memo-sub-count" data-memo-count="all" hidden></span></button>
           <button type="button" class="memo-sub-item" data-memo-filter="completed" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-check"></use></svg><span class="memo-sub-label">已完成</span><span class="memo-sub-count" data-memo-count="completed" hidden></span></button>
         </div>
+        <button class="nav" data-pane="plugins" data-view="canvas" title="画布：自由手写"><svg class="nav-ui-icon" aria-hidden="true"><use href="#icon-canvas"></use></svg><span class="nav-label">画布</span></button>
         <!-- edition:navigation -->
         <div id="sidebarPluginGroup" data-pane="plugins" class="sidebar-plugin-group" role="group" aria-labelledby="sidebarPluginHeading" hidden>
           <div class="nav-section sidebar-plugin-heading"><span id="sidebarPluginHeading">插件</span><button type="button" id="sidebarPluginManage" data-plugin-manager="mine" aria-label="管理插件" title="管理插件"><svg aria-hidden="true"><use href="#icon-puzzle"></use></svg><span>管理</span></button></div>
@@ -470,6 +474,8 @@
 
     <!-- Page: 备忘录 -->
     <section id="plansView" class="view hidden plan-view" aria-label="计划"><div id="plansContent"></div></section>
+
+    <section id="canvasView" class="view hidden" aria-label="画布"></section>
 
     <section id="memosView" class="view hidden memo-view memo-split-view">
       <div class="memo-main-col">
@@ -1051,6 +1057,11 @@
   <script src="shell/assembly.js"></script>
   <script src="shell/environment.js"></script>
   <script src="legacy/application.js"></script>
+  <script src="canvas/tools.js"></script>
+  <script src="canvas/memory-store.js"></script>
+  <script src="canvas/ink-client.js"></script>
+  <script src="canvas/canvas-editor.js"></script>
+  <script src="canvas/canvas-view.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

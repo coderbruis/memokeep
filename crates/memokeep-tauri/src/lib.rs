@@ -8,6 +8,8 @@ use tauri::{
 };
 use thiserror::Error;
 
+mod canvas;
+pub use canvas::DesktopCanvasQuota;
 #[cfg(target_os = "macos")]
 mod background;
 #[cfg(target_os = "macos")]
@@ -806,6 +808,12 @@ fn build_plugin<R: Runtime>(
             workspace_backup,
             publishing_status,
             choose_publish_directory,
+            canvas::canvas_list,
+            canvas::canvas_create,
+            canvas::canvas_delete,
+            canvas::canvas_choose_writable,
+            canvas::canvas_apply,
+            canvas::canvas_query,
             #[cfg(target_os = "macos")]
             clipboard::read_clipboard_text,
             #[cfg(target_os = "macos")]
@@ -923,6 +931,7 @@ fn build_plugin<R: Runtime>(
             std::fs::create_dir_all(directory)?;
             let path = directory.join("workspace.sqlite3");
             memokeep_storage::initialize(&path)?;
+            app.manage(Arc::new(canvas::CanvasDatabase::new(directory.join("canvas.sqlite3"))));
             app.manage(Database {
                 path: Arc::new(path),
                 scopes,

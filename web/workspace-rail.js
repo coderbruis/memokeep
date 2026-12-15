@@ -7,7 +7,7 @@
   const PINNED_KEY = 'memokeep-rail-pinned';
   const DEFAULT_PINNED = 4;
   const PANES = { notes: '笔记', memory: '记忆', plugins: '插件', settings: '设置' };
-  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', settings: 'settings' };
+  const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', canvas: 'plugins', settings: 'settings' };
 
   function init() {
     if (document.documentElement.classList.contains('note-window')) return;
@@ -245,6 +245,13 @@
           localStorage.setItem(`${PINNED_KEY}-pomodoro`, '1');
           const at = saved.indexOf('memos');
           saved.splice(at < 0 ? 0 : at + 1, 0, 'pomodoro');
+          savePinned(saved);
+        }
+        // 画布是后来加的内置项：已经自己调过固定项的，补一次放在「番茄钟」后面。
+        if (Array.isArray(saved) && !saved.includes('canvas') && !localStorage.getItem(`${PINNED_KEY}-canvas`)) {
+          localStorage.setItem(`${PINNED_KEY}-canvas`, '1');
+          const at = saved.indexOf('pomodoro');
+          saved.splice(at < 0 ? saved.length : at + 1, 0, 'canvas');
           savePinned(saved);
         }
         if (Array.isArray(saved)) return saved;

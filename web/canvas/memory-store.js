@@ -9,6 +9,7 @@
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
 
+  const fail = (message, code) => Object.assign(new Error(message), { code });
   const validBounds = b => b && [b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) && b.minX <= b.maxX && b.minY <= b.maxY;
   const intersects = (a, b) => a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
   const byLayer = (...args) => NS.byLayer(...args);
@@ -18,7 +19,7 @@
 
     function canvas(id) {
       const c = canvases.get(id);
-      if (!c || c.deletedAt) throw new Error('画布不存在');
+      if (!c || c.deletedAt) throw fail('画布不存在', 'NOT_FOUND');
       return c;
     }
 
@@ -31,6 +32,8 @@
         if (canvases.has(canvasId)) throw new Error('画布已存在');
         canvases.set(canvasId, { canvasId, title, createdAt: now, updatedAt: now, elements: new Map(), tombstones: new Set(), journal: 0 });
       },
+      /** 可写名单只在 Rust 版有意义（限额）；内存版所有画布都可写。 */
+      async chooseWritable() {},
       async deleteCanvas(canvasId, now = Date.now()) {
         canvas(canvasId).deletedAt = now;
       },
@@ -40,9 +43,9 @@
         for (const op of ops) {
           if (op.op === 'add' || op.op === 'update') {
             const e = op.element;
-            if (!e?.elementId || !validBounds(e.bounds) || !(e.payload instanceof Uint8Array)) throw new Error('元素数据无效');
-            if (op.op === 'update' && e.kind === 'stroke') throw new Error('笔画提交后不可修改');
-          } else if (op.op !== 'delete') throw new Error(`未知操作：${op.op}`);
+            if (!e?.elementId || !validBounds(e.bounds) || !(e.payload instanceof Uint8Array)) throw fail('元素数据无效', 'INVALID_DATA');
+            if (op.op === 'update' && e.kind === 'stroke') throw fail('笔画提交后不可修改', 'INVALID_DATA');
+          } else if (op.op !== 'delete') throw fail(`未知操作：${op.op}`, 'INVALID_DATA');
         }
         let applied = 0, ignored = 0;
         for (const op of ops) {

@@ -208,7 +208,36 @@ function watchOpenedFiles() {
 const fileCommand = (name, args) => invoke(`plugin:memokeep-workspace|files_${name}`, args)
   .catch(error => { throw bridgeError(error); });
 
+// 画布存储（canvas.sqlite3）：接口与 web/canvas/memory-store.js 相同；笔画二进制经 base64 传输。
+// 错误保留 code（CANVAS_QUOTA、CANVAS_READ_ONLY 等），页面据此提示开通会员或切换只读。
+const canvasCommand = (name, args) => invoke(`plugin:memokeep-workspace|canvas_${name}`, args).catch(error => {
+  throw Object.assign(bridgeError(error), error?.code ? { code: error.code } : {});
+});
+function bytesToBase64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+function base64ToBytes(text) {
+  const raw = atob(text), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+const wireElement = element => ({ ...element, payload: bytesToBase64(element.payload) });
+const canvasStore = {
+  listCanvases: () => canvasCommand('list'),
+  createCanvas: (canvasId, title) => canvasCommand('create', { canvasId, title }),
+  deleteCanvas: canvasId => canvasCommand('delete', { canvasId }),
+  chooseWritable: canvasIds => canvasCommand('choose_writable', { canvasIds }),
+  applyOps: (canvasId, ops) => canvasCommand('apply', {
+    canvasId,
+    ops: ops.map(op => (op.op === 'delete' ? { op: 'delete', elementId: op.elementId, version: op.version } : { op: op.op, element: wireElement(op.element) })),
+  }),
+  queryViewport: async (canvasId, bounds) => (await canvasCommand('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
+};
+
 window.memoKeepDesktop = {
+  canvas: canvasStore,
   platform: 'darwin',
   nativeDocumentDrop: /^Mac/.test(globalThis.navigator?.platform || '') && !(globalThis.navigator?.maxTouchPoints > 1),
   read: async () => {
