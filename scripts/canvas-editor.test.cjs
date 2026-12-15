@@ -73,3 +73,56 @@ test('笔型设置换算成笔画属性', () => {
   assert.equal(NS.penStyle(fine, { ...fine.def, sens: 0.9 }, 0).gain, 0, '针管笔粗细固定');
   assert.equal(NS.rgba(0xf2c94c73), 'rgba(242,201,76,0.451)');
 });
+
+test('内存画布存储：改名不改更新时间，名称去空白并限长', async () => {
+  const NS = load('tools.js', 'memory-store.js');
+  const store = NS.createMemoryCanvasStore();
+  await store.createCanvas('c', '画布 1', 5);
+  assert.equal(await store.renameCanvas('c', '  读书笔记 '), '读书笔记');
+  const [info] = await store.listCanvases();
+  assert.equal(info.title, '读书笔记');
+  assert.equal(info.updatedAt, 5);
+  await assert.rejects(store.renameCanvas('c', '  '), error => error.code === 'INVALID_DATA');
+  await assert.rejects(store.renameCanvas('c', '字'.repeat(81)), error => error.code === 'INVALID_DATA');
+  await assert.rejects(store.renameCanvas('missing', 'x'), error => error.code === 'NOT_FOUND');
+});
+
+test('导出：整张画布的笔画按层级读出，SVG 与编辑器观感一致', async () => {
+  const NS = load('tools.js', 'memory-store.js', 'canvas-export.js');
+  const store = NS.createMemoryCanvasStore();
+  await store.createCanvas('c', '画布', 1);
+  // 假的笔迹核心：payload 第一个字节当工具编号，轮廓是元素包围盒；第二个字节为 0 的当作损坏。
+  const elements = new Map();
+  const ink = {
+    render: async payloads => payloads.map(p => {
+      if (!p[1]) return null;
+      const e = elements.get(p[2]);
+      return { tool: p[0], color: p[0] === NS.TOOL.HIGHLIGHTER ? 0xf2c94c73 : 0x2f6bdeff, polygon: new Float32Array([e.minX, e.minY, e.maxX, e.minY, e.maxX, e.maxY, e.minX, e.maxY]) };
+    }),
+  };
+  const add = (id, tool, bounds, z, ok = 1) => {
+    elements.set(id.charCodeAt(0), bounds);
+    return { op: 'add', element: { ...el(id, bounds, z), payload: new Uint8Array([tool, ok, id.charCodeAt(0)]) } };
+  };
+  assert.equal((await NS.collectStrokes(store, ink, 'c')).bounds, null, '空画布没有范围');
+  await store.applyOps('c', [
+    add('h', NS.TOOL.HIGHLIGHTER, box(-5000, 0, 0, 10), 'b'),
+    add('p', NS.TOOL.PEN, box(10, 20, 30, 40), 'a'),
+    add('x', NS.TOOL.PEN, box(1e6, 1e6, 1e6 + 1, 1e6 + 1), 'c', 0),
+    { op: 'add', element: { ...el('t', box(0, 0, 1, 1), 'a', 'text') } },
+  ], 2);
+  const data = await NS.collectStrokes(store, ink, 'c');
+  assert.equal(data.strokes.length, 2, '损坏的笔画和非笔画元素不导出');
+  assert.deepEqual(plain(data.bounds), box(-5000, 0, 30, 40), '远处的笔画也在范围内');
+  assert.deepEqual(plain(data.strokes.map(s => s.tool)), [NS.TOOL.PEN, NS.TOOL.HIGHLIGHTER], '从下到上');
+
+  const svg = NS.toSvg(data, { margin: 10 });
+  assert.match(svg, /width="5050" height="60" viewBox="0 0 5050 60"/);
+  assert.match(svg, /<rect width="100%" height="100%" fill="#FFFDF8"\/>/);
+  assert.match(svg, /<path d="M5020 30L5040 30L5040 50L5020 50Z" fill="#2f6bde"\/>/, '坐标平移到左上角，不透明的笔不写透明度');
+  assert.match(svg, /fill="#f2c94c" fill-opacity="0\.451" style="mix-blend-mode:multiply"/, '荧光笔半透明、正片叠底');
+  assert.throws(() => NS.toSvg({ strokes: [], bounds: null }), /空/);
+
+  assert.equal(NS.exportFileStem(' 读书/笔记:1 '), '读书 笔记 1');
+  assert.equal(NS.exportFileStem(''), '画布');
+});

@@ -705,7 +705,12 @@
       if (dock === 'top' || dock === 'bottom') {
         x = (width - w) / 2;
         y = dock === 'top' ? 18 : height - 18 - h;
-        if (dock === 'top') x = Math.min(x, width - w - 120);
+        if (dock === 'top') {
+          // 右上角留给撤销/重做，左上角留给宿主页面的按钮（返回、标题等，options.topLeftInset 给出宽度）。
+          const left = Math.max(0, Number(options.topLeftInset?.()) || 0) + 12, right = width - w - 120;
+          if (left <= right) x = Math.min(Math.max(x, left), right);
+          else { x = Math.max(12, Math.min(x, right)); y = 18 + 44 + 12; }
+        }
       } else {
         x = dock === 'left' ? 18 : width - 18 - w;
         y = Math.max(76, (height - h) / 2);
@@ -789,6 +794,8 @@
 
     return {
       setReadOnly,
+      /** 宿主页面左上角的按钮宽度变了（例如改名）时调用，重新摆放顶部工具栏。 */
+      relayout: () => layoutToolbar(),
       /** 等待所有排队中的写入完成（切换画布、关闭前调用）；有暂未写入的操作时再试一次。 */
       flush: () => { if (unsaved.length) { clearTimeout(retryTimer); enqueue(() => write([])); } return chain; },
       /** 还没写进存储的操作数。 */

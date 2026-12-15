@@ -60,6 +60,8 @@ async function checkFieldPatches(bridge) {
 }
 
 const canvasTitle = '画布 1';
+// 改名后的标题；导出文件名里的「/」换成空格（见 check-webview.cjs 对导出文件的检查）。
+const renamedCanvasTitle = '冒烟/画布';
 const everywhere = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 };
 const canvasError = async (run, code, label) => {
   try { await run(); } catch (error) { assert(error?.code === code, `${label}：${error?.code} ${error?.message}`); return; }
@@ -87,6 +89,27 @@ async function checkCanvasWrite(bridge) {
     if (!elements.length) await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert(elements.length === 1 && elements[0].kind === 'stroke' && elements[0].payload[0] === 1, '书写的笔画应以 v1 格式写入画布库');
+
+  // 点标题改名，名称写入画布库。
+  view.querySelector('.mk-canvas-title').click();
+  await until(() => view.querySelector('.mk-canvas-rename'), '改名输入框');
+  const rename = view.querySelector('.mk-canvas-rename');
+  rename.value = renamedCanvasTitle;
+  rename.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await until(() => view.querySelector('.mk-canvas-title').textContent === renamedCanvasTitle, '改名完成');
+  const renamed = (await bridge.canvas.listCanvases()).find(c => c.canvasId === info.canvasId);
+  assert(renamed?.title === renamedCanvasTitle, '改名写入画布库');
+  await canvasError(() => bridge.canvas.renameCanvas(info.canvasId, '   '), 'INVALID_DATA', '空名称');
+
+  // 导出 PNG 和 SVG：冒烟测试里宿主不弹窗，直接写到测试数据目录。
+  const toast = document.querySelector('#toast');
+  for (const format of ['png', 'svg']) {
+    toast.textContent = '';
+    view.querySelector('.mk-canvas-export-btn').click();
+    view.querySelector(`.mk-canvas-export-menu [data-format="${format}"]`).click();
+    await until(() => toast.textContent.startsWith('已导出：') || toast.textContent.startsWith('导出失败'), `导出 ${format}`);
+    assert(toast.textContent.startsWith('已导出：') && toast.textContent.includes(`冒烟 画布.${format}`), `导出 ${format}：${toast.textContent}`);
+  }
   view.querySelector('.mk-canvas-back').click();
   await until(() => !view.querySelector('.mkc-wet') && view.querySelector('.mk-canvas-card'), '返回画布列表');
 
@@ -105,8 +128,8 @@ async function checkCanvasWrite(bridge) {
 
 async function checkCanvasReload(bridge) {
   const canvases = await bridge.canvas.listCanvases();
-  const info = canvases.find(c => c.title === canvasTitle);
-  assert(info?.writable && canvases.length === 2, '重开后应读取画布列表和可写名单');
+  const info = canvases.find(c => c.title === renamedCanvasTitle);
+  assert(info?.writable && canvases.length === 2, '重开后应读取画布列表、改名和可写名单');
   const [stroke] = await bridge.canvas.queryViewport(info.canvasId, everywhere);
   assert(stroke?.payload instanceof Uint8Array, '重开后应读取笔画');
   const ink = MemoKeepInk.startInkWorker(new URL('./', document.baseURI));

@@ -31,7 +31,10 @@
     const desktop = options.store || global.memoKeepDesktop?.canvas;
     const store = desktop || NS.createMemoryCanvasStore();
     const persistent = !!desktop;
-    let ink = null, editor = null, current = null, canvases = [], notice = '';
+    let ink = null, editor = null, current = null, canvases = [], notice = '', exporting = false;
+    // 缩略图按画布缓存，更新时间变了才重画；thumbRun 用来丢弃过时的一轮。
+    const thumbs = new Map();
+    let thumbRun = 0;
 
     view.classList.add('mk-canvas-page');
     view.innerHTML = `
@@ -44,7 +47,17 @@
         <div class="mk-canvas-grid" role="list"></div>
       </div>
       <div class="mk-canvas-board" hidden>
-        <div class="mk-canvas-bar"><button type="button" class="mk-canvas-back" title="返回画布列表">‹ 画布</button><span class="mk-canvas-title"></span></div>
+        <div class="mk-canvas-bar">
+          <button type="button" class="mk-canvas-back" title="返回画布列表">‹ 画布</button>
+          <button type="button" class="mk-canvas-title" title="点击重命名"></button>
+          <div class="mk-canvas-export">
+            <button type="button" class="mk-canvas-export-btn" aria-haspopup="menu" aria-expanded="false">导出</button>
+            <div class="mk-canvas-export-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
+              <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
+            </div>
+          </div>
+        </div>
         <div class="mk-canvas-stage"></div>
       </div>`;
     const $ = sel => view.querySelector(sel);
@@ -69,9 +82,100 @@
           </div>
           <div class="mk-canvas-actions">
             ${c.writable ? '' : '<button type="button" data-act="writable" title="把这张设为可写，最久没编辑的一张改为只读">设为可写</button>'}
+            <button type="button" data-act="rename" title="重命名">重命名</button>
             <button type="button" data-act="delete" title="删除画布">删除</button>
           </div>
         </article>`).join('') : '<p class="mk-canvas-empty">还没有画布。点「新建画布」开始自由书写。</p>';
+      loadThumbnails();
+    }
+
+    /** 依次给卡片画缩略图（不并发，免得一次读出所有画布）；失败时保留占位图标。 */
+    async function loadThumbnails() {
+      const run = ++thumbRun;
+      for (const info of canvases) {
+        if (run !== thumbRun) return;
+        const slot = view.querySelector(`.mk-canvas-card[data-id="${CSS.escape(info.canvasId)}"] .mk-canvas-thumb`);
+        if (!slot) continue;
+        let cached = thumbs.get(info.canvasId);
+        if (!cached || cached.updatedAt !== info.updatedAt) {
+          try {
+            const data = await NS.collectStrokes(store, ensureInk(), info.canvasId);
+            if (!data.bounds) { thumbs.delete(info.canvasId); continue; }
+            cached = { updatedAt: info.updatedAt, canvas: NS.drawThumbnail(doc.createElement('canvas'), data, { width: 320, height: 128 }) };
+            thumbs.set(info.canvasId, cached);
+          } catch { continue; }
+          if (run !== thumbRun) return;
+        }
+        const image = cached.canvas;
+        image.className = 'mk-canvas-thumb-image';
+        slot.replaceChildren(image);
+        slot.classList.add('has-image');
+      }
+    }
+
+    /** 原地改名：回车或离开输入框保存，Esc 取消。名称为空或没变时不保存。 */
+    function editTitle(label, info) {
+      if (label.hidden) return;
+      const input = doc.createElement('input');
+      input.className = 'mk-canvas-rename';
+      input.value = info.title;
+      input.maxLength = 80;
+      input.setAttribute('aria-label', '画布名称');
+      label.hidden = true;
+      label.after(input);
+      if (current?.canvasId === info.canvasId) editor?.relayout();
+      input.focus();
+      input.select();
+      let done = false;
+      const finish = async save => {
+        if (done) return;
+        done = true;
+        const next = input.value.trim();
+        input.remove();
+        label.hidden = false;
+        editor?.relayout();
+        if (!save || !next || next === info.title) return;
+        try {
+          const saved = await store.renameCanvas(info.canvasId, next);
+          info.title = typeof saved === 'string' ? saved : next;
+          label.textContent = info.title;
+          if (current?.canvasId === info.canvasId) { $('.mk-canvas-title').textContent = info.title; editor?.relayout(); }
+        } catch (error) {
+          options.toast?.(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `改名失败：${error.message}`, true);
+        }
+      };
+      input.addEventListener('keydown', event => {
+        event.stopPropagation();
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); finish(true); }
+        else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', () => finish(true));
+      input.addEventListener('click', event => event.stopPropagation());
+    }
+
+    function setExportMenu(open) {
+      $('.mk-canvas-export-menu').hidden = !open;
+      $('.mk-canvas-export-btn').setAttribute('aria-expanded', String(open));
+    }
+
+    async function exportCurrent(format) {
+      setExportMenu(false);
+      if (!current || exporting) return;
+      exporting = true;
+      $('.mk-canvas-export-btn').disabled = true;
+      $('.mk-canvas-export-btn').textContent = '正在导出…';
+      try {
+        // 先把还在排队的笔画写进存储，导出的是最新内容。
+        await editor?.flush();
+        const { path, scale } = await NS.exportCanvas(store, ensureInk(), { canvasId: current.canvasId, title: current.title, format });
+        if (path) options.toast?.(`已导出：${path}${scale < 1 ? `（画布较大，已缩小到 ${Math.round(scale * 100)}%）` : ''}`);
+      } catch (error) {
+        options.toast?.(error.code === 'EMPTY' ? error.message : `导出失败：${error.message}`, true);
+      } finally {
+        exporting = false;
+        $('.mk-canvas-export-btn').disabled = false;
+        $('.mk-canvas-export-btn').textContent = '导出';
+      }
     }
 
     async function create() {
@@ -103,6 +207,8 @@
       $('.mk-canvas-title').textContent = info.title;
       editor = NS.mountCanvasEditor($('.mk-canvas-stage'), {
         store, ink: ensureInk(), canvasId: id, deviceId: 'desktop', readOnly: !info.writable,
+        // 顶部工具栏避开左上角的返回、标题和导出按钮。
+        topLeftInset: () => $('.mk-canvas-bar').getBoundingClientRect().right - $('.mk-canvas-stage').getBoundingClientRect().left,
         onError: error => {
           if (error.code === 'CANVAS_READ_ONLY') { editor?.setReadOnly(true); options.toast?.('这张画布已变为只读：免费版可写 3 张画布'); }
           else options.toast?.(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `画布暂时没能保存，会自动重试：${error.message}`, true);
@@ -111,6 +217,7 @@
     }
 
     async function close() {
+      setExportMenu(false);
       const leaving = editor;
       editor = null; current = null;
       if (leaving) {
@@ -126,7 +233,7 @@
     async function remove(id) {
       const info = canvases.find(c => c.canvasId === id);
       if (!info || !global.confirm(`删除画布「${info.title}」？`)) return;
-      try { await store.deleteCanvas(id); showNotice(''); } catch (error) { showNotice(`删除失败：${error.message}`); }
+      try { await store.deleteCanvas(id); thumbs.delete(id); showNotice(''); } catch (error) { showNotice(`删除失败：${error.message}`); }
       await refresh();
     }
 
@@ -139,11 +246,23 @@
 
     $('.mk-canvas-new').addEventListener('click', create);
     $('.mk-canvas-back').addEventListener('click', async () => { await close(); await refresh(); });
+    $('.mk-canvas-title').addEventListener('click', event => { if (current) editTitle(event.currentTarget, current); });
+    $('.mk-canvas-export-btn').addEventListener('click', () => setExportMenu($('.mk-canvas-export-menu').hidden));
+    $('.mk-canvas-export-menu').addEventListener('click', event => {
+      const format = event.target.closest('[data-format]')?.dataset.format;
+      if (format) exportCurrent(format);
+    });
+    view.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.mk-canvas-export')) setExportMenu(false);
+    });
     $('.mk-canvas-grid').addEventListener('click', event => {
       const card = event.target.closest('.mk-canvas-card');
-      if (!card) return;
+      if (!card || event.target.closest('.mk-canvas-rename')) return;
       const act = event.target.closest('[data-act]')?.dataset.act;
-      if (act === 'delete') remove(card.dataset.id);
+      if (act === 'rename') {
+        const info = canvases.find(c => c.canvasId === card.dataset.id);
+        if (info) editTitle(card.querySelector('.mk-canvas-meta strong'), info);
+      } else if (act === 'delete') remove(card.dataset.id);
       else if (act === 'writable') makeWritable(card.dataset.id);
       else open(card.dataset.id);
     });

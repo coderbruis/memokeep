@@ -34,6 +34,13 @@
       },
       /** 可写名单只在 Rust 版有意义（限额）；内存版所有画布都可写。 */
       async chooseWritable() {},
+      /** 改名不算编辑，不改更新时间；与 Rust 版一样去掉首尾空白，最长 80 字。 */
+      async renameCanvas(canvasId, title) {
+        const c = canvas(canvasId), clean = String(title ?? '').trim();
+        if (!clean || [...clean].length > 80) throw fail('画布名称不能为空，最长 80 个字', 'INVALID_DATA');
+        c.title = clean;
+        return clean;
+      },
       async deleteCanvas(canvasId, now = Date.now()) {
         canvas(canvasId).deletedAt = now;
       },

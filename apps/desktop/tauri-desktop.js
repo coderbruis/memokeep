@@ -234,6 +234,9 @@ const canvasStore = {
     ops: ops.map(op => (op.op === 'delete' ? { op: 'delete', elementId: op.elementId, version: op.version } : { op: op.op, element: wireElement(op.element) })),
   }),
   queryViewport: async (canvasId, bounds) => (await canvasCommand('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
+  renameCanvas: (canvasId, title) => canvasCommand('rename', { canvasId, title }),
+  // 导出图片：弹出系统「存储为」窗口；返回保存路径，取消时返回 null。
+  saveExport: ({ fileName, format, bytes }) => canvasCommand('save_export', { fileName, format, data: bytesToBase64(bytes) }),
 };
 
 window.memoKeepDesktop = {

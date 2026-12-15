@@ -179,3 +179,25 @@ fn reopening_keeps_everything() {
     assert_eq!(ids(&s.query_viewport("c", ALL).unwrap_or_default()), vec!["s1"]);
     assert_eq!(s.list_canvases(&FreeQuota).unwrap_or_default().first().map(|c| c.title.as_str()), Some("笔记"));
 }
+
+#[test]
+fn rename_keeps_writable_order_and_rejects_bad_titles() {
+    let (_dir, mut s) = store();
+    for (i, id) in ["a", "b", "c", "d"].iter().enumerate() {
+        assert!(s.create_canvas(id, id, i as i64, &Unlimited).is_ok());
+    }
+    // 免费版：最近编辑的 b、c、d 可写，a 只读。给只读的 a 改名不应让它变成可写。
+    assert_eq!(s.rename_canvas("a", "  读书笔记 ").ok().as_deref(), Some("读书笔记"));
+    let list = s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("列出画布：{e}"));
+    let a = list.iter().find(|c| c.canvas_id == "a").unwrap_or_else(|| panic!("缺少 a"));
+    assert_eq!(a.title, "读书笔记");
+    assert!(!a.writable);
+    assert_eq!(a.updated_at, 0);
+
+    assert!(matches!(s.rename_canvas("a", "   "), Err(CanvasError::InvalidTitle { .. })));
+    assert!(matches!(s.rename_canvas("a", &"字".repeat(CANVAS_TITLE_MAX + 1)), Err(CanvasError::InvalidTitle { .. })));
+    assert!(s.rename_canvas("a", &"字".repeat(CANVAS_TITLE_MAX)).is_ok());
+    assert!(s.delete_canvas("b", 9).is_ok());
+    assert!(matches!(s.rename_canvas("b", "x"), Err(CanvasError::CanvasNotFound)));
+    assert!(matches!(s.rename_canvas("missing", "x"), Err(CanvasError::CanvasNotFound)));
+}

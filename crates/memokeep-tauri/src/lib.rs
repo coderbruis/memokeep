@@ -814,6 +814,8 @@ fn build_plugin<R: Runtime>(
             canvas::canvas_choose_writable,
             canvas::canvas_apply,
             canvas::canvas_query,
+            canvas::canvas_rename,
+            canvas::canvas_save_export,
             #[cfg(target_os = "macos")]
             clipboard::read_clipboard_text,
             #[cfg(target_os = "macos")]

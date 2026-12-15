@@ -31,7 +31,12 @@ pub enum CanvasError {
     CanvasNotFound,
     #[error("画布元素无效：{0}")]
     InvalidElement(String),
+    #[error("画布名称不能为空，最长 {max} 个字")]
+    InvalidTitle { max: usize },
 }
+
+/// 画布名称的最大字数。
+pub const CANVAS_TITLE_MAX: usize = 80;
 
 /// 可写画布数量的来源。core 只提供免费版实现；Pro 在权益校验通过后提供不限数量的实现。
 pub trait CanvasQuota {
@@ -222,6 +227,20 @@ impl CanvasStore {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// 重命名画布。只改名称，不算编辑：不改更新时间，也就不影响哪几张可写；只读画布同样可以改名。
+    pub fn rename_canvas(&mut self, canvas_id: &str, title: &str) -> Result<String, CanvasError> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > CANVAS_TITLE_MAX {
+            return Err(CanvasError::InvalidTitle { max: CANVAS_TITLE_MAX });
+        }
+        let changed = self.conn.execute(
+            "UPDATE canvas SET title = ?2 WHERE canvas_id = ?1 AND deleted_at IS NULL",
+            params![canvas_id, title],
+        )?;
+        if changed == 0 { return Err(CanvasError::CanvasNotFound); }
+        Ok(title.to_owned())
     }
 
     /// 删除画布（进「最近删除」），释放可写名额。

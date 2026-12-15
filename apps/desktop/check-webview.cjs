@@ -46,6 +46,16 @@ function verifyRollback(directory) {
   console.log('rollback：旧版读取新工作区备份通过');
 }
 
+// 写入阶段从画布页面导出的 PNG 和 SVG（文件名来自改名后的标题）。
+function verifyCanvasExport(directory) {
+  const png = fs.readFileSync(path.join(directory, '冒烟 画布.png'));
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], '导出的 PNG 文件头');
+  assert(png.readUInt32BE(16) > 100 && png.readUInt32BE(20) > 40, '导出的 PNG 尺寸');
+  const svg = fs.readFileSync(path.join(directory, '冒烟 画布.svg'), 'utf8');
+  assert.match(svg, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*>.*<path d="M[^"]+Z" fill="#1b1f27"\/>/s, '导出的 SVG 含笔画');
+  console.log('write：画布导出文件检查通过');
+}
+
 const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'memokeep-tauri-smoke-'));
 try {
   fs.writeFileSync(path.join(dataDirectory, 'fixture.json'), JSON.stringify({
@@ -61,6 +71,7 @@ try {
       },
     });
     console.log(`${phase}：WebView 自测通过`);
+    if (phase === 'write') verifyCanvasExport(dataDirectory);
   }
   if (backupTool) verifyRollback(dataDirectory);
 } finally {

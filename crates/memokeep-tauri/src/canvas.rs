@@ -50,6 +50,8 @@ pub(crate) enum CanvasCommandError {
     Worker,
     #[error("画布元素内容无效")]
     InvalidPayload,
+    #[error("导出失败：{0}")]
+    Export(String),
     #[error(transparent)]
     Canvas(#[from] CanvasError),
 }
@@ -63,7 +65,10 @@ impl Serialize for CanvasCommandError {
         }
         let code = match self {
             Self::Permission => "PERMISSION_DENIED",
-            Self::InvalidPayload | Self::Canvas(CanvasError::InvalidElement(_)) => "INVALID_DATA",
+            Self::Export(_) => "EXPORT_FAILED",
+            Self::InvalidPayload
+            | Self::Canvas(CanvasError::InvalidElement(_))
+            | Self::Canvas(CanvasError::InvalidTitle { .. }) => "INVALID_DATA",
             Self::Canvas(CanvasError::QuotaExceeded { .. }) => "CANVAS_QUOTA",
             Self::Canvas(CanvasError::ReadOnly { .. }) => "CANVAS_READ_ONLY",
             Self::Canvas(CanvasError::CanvasNotFound) => "NOT_FOUND",
@@ -209,4 +214,118 @@ pub(crate) async fn canvas_query<R: Runtime>(
 ) -> Result<Vec<WireElement>, CanvasCommandError> {
     let elements = blocking(&window, move |store, _| store.query_viewport(&canvas_id, bounds)).await?;
     Ok(elements.into_iter().map(WireElement::encode).collect())
+}
+
+#[tauri::command]
+pub(crate) async fn canvas_rename<R: Runtime>(
+    window: WebviewWindow<R>,
+    canvas_id: String,
+    title: String,
+) -> Result<String, CanvasCommandError> {
+    blocking(&window, move |store, _| store.rename_canvas(&canvas_id, &title)).await
+}
+
+/// 导出的图片格式；只接受这两种，扩展名由这里决定。
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ExportFormat {
+    Png,
+    Svg,
+}
+
+impl ExportFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+        }
+    }
+}
+
+/// 文件名里去掉路径分隔符等不能用的字符；为空时用「画布」。
+fn export_file_name(name: &str, format: ExportFormat) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { ' ' } else { c })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem: String = if cleaned.is_empty() { "画布".into() } else { cleaned.chars().take(80).collect() };
+    format!("{stem}.{}", format.extension())
+}
+
+/// 网页渲染好的导出图片：弹出系统「存储为」窗口，写到用户选的位置。取消时返回 `None`。
+#[tauri::command]
+pub(crate) async fn canvas_save_export<R: Runtime>(
+    window: WebviewWindow<R>,
+    file_name: String,
+    format: ExportFormat,
+    data: String,
+) -> Result<Option<String>, CanvasCommandError> {
+    check(&window)?;
+    let bytes = STANDARD.decode(data).map_err(|_| CanvasCommandError::InvalidPayload)?;
+    let name = export_file_name(&file_name, format);
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, CanvasCommandError> {
+        let Some(path) = choose_export_path(&app, &name, format)? else {
+            return Ok(None);
+        };
+        std::fs::write(&path, bytes).map_err(|error| CanvasCommandError::Export(error.to_string()))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|_| CanvasCommandError::Worker)?
+}
+
+#[cfg(target_os = "macos")]
+fn choose_export_path<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    name: &str,
+    format: ExportFormat,
+) -> Result<Option<PathBuf>, CanvasCommandError> {
+    // 冒烟测试不弹窗，直接写到测试数据目录。
+    #[cfg(feature = "smoke-test")]
+    if let Some(dir) = std::env::var_os("MEMOKEEP_SMOKE_DATA_DIR") {
+        let _ = app;
+        return Ok(Some(PathBuf::from(dir).join(name)));
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let (label, extension) = match format {
+        ExportFormat::Png => ("PNG 图片", "png"),
+        ExportFormat::Svg => ("SVG 矢量图", "svg"),
+    };
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title("导出画布")
+        .set_file_name(name)
+        .add_filter(label, &[extension])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    path.into_path()
+        .map(Some)
+        .map_err(|_| CanvasCommandError::Export("没能识别所选位置".into()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn choose_export_path<R: Runtime>(
+    _app: &tauri::AppHandle<R>,
+    _name: &str,
+    _format: ExportFormat,
+) -> Result<Option<PathBuf>, CanvasCommandError> {
+    Err(CanvasCommandError::Export("当前系统暂不支持导出到文件".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_names_are_safe_and_keep_the_chosen_extension() {
+        assert_eq!(export_file_name("读书/笔记:1", ExportFormat::Png), "读书 笔记 1.png");
+        assert_eq!(export_file_name("  ../.. ", ExportFormat::Svg), "画布.svg");
+        assert_eq!(export_file_name("", ExportFormat::Svg), "画布.svg");
+        assert_eq!(export_file_name("a\nb", ExportFormat::Png), "a b.png");
+    }
 }

@@ -29,6 +29,8 @@ fn main() {
         "canvas_choose_writable",
         "canvas_apply",
         "canvas_query",
+        "canvas_rename",
+        "canvas_save_export",
         "read_clipboard_text",
         "read_link_preview",
         "read_link_preview_image",
