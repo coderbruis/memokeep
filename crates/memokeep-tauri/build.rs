@@ -30,6 +30,7 @@ fn main() {
         "canvas_apply",
         "canvas_query",
         "canvas_rename",
+        "canvas_set_paper",
         "canvas_save_export",
         "read_clipboard_text",
         "read_link_preview",

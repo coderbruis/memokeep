@@ -10,9 +10,15 @@
   const EVERYTHING = { minX: -1e15, minY: -1e15, maxX: 1e15, maxY: 1e15 };
   const BATCH = 400;
 
-  /** 整张画布的笔画（从下到上）和内容范围；没有笔画时 bounds 为 null。 */
+  /** 整张画布的笔画（从下到上）、便利贴（画在笔画上面）和内容范围；什么都没有时 bounds 为 null。 */
   async function collectStrokes(store, ink, canvasId) {
-    const elements = (await store.queryViewport(canvasId, EVERYTHING)).filter(e => e.kind === 'stroke').sort(NS.byLayer);
+    const all = (await store.queryViewport(canvasId, EVERYTHING)).sort(NS.byLayer);
+    const elements = all.filter(e => e.kind === 'stroke');
+    const notes = [];
+    if (NS.readNote) for (const e of all) if (e.kind === NS.NOTE_KIND) {
+      const note = NS.readNote(e);
+      if (note) notes.push({ x: e.bounds.minX, y: e.bounds.minY, w: note.w, h: note.collapsed ? NS.NOTE_HEAD : note.h, note });
+    }
     const strokes = [];
     for (let i = 0; i < elements.length; i += BATCH) {
       const rendered = await ink.render(elements.slice(i, i + BATCH).map(e => e.payload));
@@ -26,7 +32,119 @@
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
     }
-    return { strokes, bounds: strokes.length ? { minX, minY, maxX, maxY } : null };
+    // 便利贴里的手写：轮廓按写下时的位置算，画的时候平移到便利贴现在的位置。
+    for (const n of notes) {
+      n.ink = [];
+      if (!n.note.ink.length || n.note.collapsed) continue;
+      const rendered = await ink.render(n.note.ink.map(s => NS.noteInkBytes(s.b)));
+      rendered.forEach((r, i) => { if (r && r.polygon && r.polygon.length >= 6) n.ink.push({ ...r, dx: n.x - n.note.ink[i].ox, dy: n.y - n.note.ink[i].oy }); });
+    }
+    for (const n of notes) {
+      // 胶带会伸出上边一点，阴影往下，范围略放宽。
+      minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
+      minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + n.h + 8);
+    }
+    return { strokes, notes, bounds: strokes.length || notes.length ? { minX, minY, maxX, maxY } : null };
+  }
+
+  // ---------- 便利贴 ----------
+  const NOTE_FONT = '15px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif', NOTE_LINE = 24, NOTE_PAD = 14;
+  let measureCtx = null;
+  /** 按宽度折行（逐字，中英文都适用），只保留放得下的行数。 */
+  function noteLines(n, font = NOTE_FONT) {
+    measureCtx = measureCtx || global.document.createElement('canvas').getContext('2d');
+    measureCtx.font = font;
+    const max = n.w - NOTE_PAD * 2, out = [];
+    for (const para of n.note.text.split('\n')) {
+      let line = '';
+      for (const ch of para) {
+        if (line && measureCtx.measureText(line + ch).width > max) { out.push(line); line = ch.trimStart(); } else line += ch;
+      }
+      out.push(line);
+    }
+    const room = Math.max(0, Math.floor((n.h - NS.NOTE_HEAD - NOTE_PAD + 4) / NOTE_LINE));
+    return out.slice(0, room);
+  }
+  const peek = n => n.note.text.split('\n').find(l => l.trim()) || '便利贴';
+  const foldPath = (ctx, n, fold) => {
+    ctx.beginPath();
+    ctx.moveTo(n.x, n.y); ctx.lineTo(n.x + n.w, n.y);
+    if (fold) { ctx.lineTo(n.x + n.w, n.y + n.h - 22); ctx.lineTo(n.x + n.w - 22, n.y + n.h); } else ctx.lineTo(n.x + n.w, n.y + n.h);
+    ctx.lineTo(n.x, n.y + n.h); ctx.closePath();
+  };
+  function paintNote(ctx, n) {
+    const { note } = n, fold = note.style === 'fold' && !note.collapsed;
+    ctx.save();
+    ctx.shadowColor = 'rgba(60,45,10,.16)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+    ctx.fillStyle = NS.noteColor(note.color);
+    foldPath(ctx, n, fold); ctx.fill();
+    ctx.restore();
+    ctx.save();
+    foldPath(ctx, n, fold); ctx.clip();
+    if (!note.collapsed) {
+      const top = n.y + NS.NOTE_HEAD;
+      if (note.style === 'lined') {
+        ctx.fillStyle = 'rgba(0,0,0,.12)';
+        for (let y = top + NOTE_LINE; y < n.y + n.h - 4; y += NOTE_LINE) ctx.fillRect(n.x + NOTE_PAD, y, n.w - NOTE_PAD * 2, 1);
+      } else if (note.style === 'grid') {
+        ctx.fillStyle = 'rgba(0,0,0,.08)';
+        for (let y = top; y < n.y + n.h; y += 16) ctx.fillRect(n.x, y, n.w, 1);
+        for (let x = n.x; x < n.x + n.w; x += 16) ctx.fillRect(x, top, 1, n.h - NS.NOTE_HEAD);
+      }
+      ctx.fillStyle = '#3A3428'; ctx.font = NOTE_FONT; ctx.textBaseline = 'middle';
+      noteLines(n).forEach((line, i) => ctx.fillText(line, n.x + NOTE_PAD, top + 2 + NOTE_LINE * i + NOTE_LINE / 2));
+    } else {
+      ctx.fillStyle = '#3A3428'; ctx.font = `600 13px -apple-system, "PingFang SC", sans-serif`; ctx.textBaseline = 'middle';
+      let text = peek(n);
+      while (text.length > 1 && ctx.measureText(text).width > n.w - 44) text = text.slice(0, -2) + '…';
+      ctx.fillText(text, n.x + 32, n.y + NS.NOTE_HEAD / 2);
+    }
+    for (const st of n.ink || []) {
+      ctx.save(); ctx.translate(st.dx, st.dy);
+      NS.paintStroke(ctx, NS.polygonPath(st.polygon), st.tool, st.color);
+      ctx.restore();
+    }
+    if (fold) { ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.beginPath(); ctx.moveTo(n.x + n.w, n.y + n.h - 22); ctx.lineTo(n.x + n.w - 22, n.y + n.h - 22); ctx.lineTo(n.x + n.w - 22, n.y + n.h); ctx.fill(); }
+    ctx.restore();
+    if (note.style === 'tape') {
+      ctx.save();
+      ctx.translate(n.x + n.w / 2, n.y); ctx.rotate(-3 * Math.PI / 180);
+      ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(-38, -10, 76, 22);
+      ctx.restore();
+    }
+  }
+  let clipSeq = 0;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  function noteSvg(n, f) {
+    const { note } = n, x = n.x - f.x, y = n.y - f.y, fold = note.style === 'fold' && !note.collapsed, fill = NS.noteColor(note.color);
+    const shape = fold
+      ? `<path d="M${num(x)} ${num(y)}h${num(n.w)}v${num(n.h - 22)}l-22 22H${num(x)}Z" fill="${fill}" filter="url(#mkn)"/>`
+      : `<rect x="${num(x)}" y="${num(y)}" width="${num(n.w)}" height="${num(n.h)}" rx="4" fill="${fill}" filter="url(#mkn)"/>`;
+    let deco = '', text = '';
+    if (!note.collapsed) {
+      const top = y + NS.NOTE_HEAD;
+      if (note.style === 'lined') for (let ly = top + NOTE_LINE; ly < y + n.h - 4; ly += NOTE_LINE) deco += `<rect x="${num(x + NOTE_PAD)}" y="${num(ly)}" width="${num(n.w - NOTE_PAD * 2)}" height="1" fill="#000" fill-opacity=".12"/>`;
+      else if (note.style === 'grid') {
+        for (let ly = top; ly < y + n.h; ly += 16) deco += `<rect x="${num(x)}" y="${num(ly)}" width="${num(n.w)}" height="1" fill="#000" fill-opacity=".08"/>`;
+        for (let lx = x; lx < x + n.w; lx += 16) deco += `<rect x="${num(lx)}" y="${num(top)}" width="1" height="${num(n.h - NS.NOTE_HEAD)}" fill="#000" fill-opacity=".08"/>`;
+      }
+      text = noteLines(n).map((line, i) => `<text x="${num(x + NOTE_PAD)}" y="${num(top + 2 + NOTE_LINE * i + NOTE_LINE / 2)}" dominant-baseline="middle" font-size="15" fill="#3A3428" xml:space="preserve">${esc(line)}</text>`).join('');
+    } else text = `<text x="${num(x + 32)}" y="${num(y + NS.NOTE_HEAD / 2)}" dominant-baseline="middle" font-size="13" font-weight="600" fill="#3A3428">${esc(peek(n))}</text>`;
+    let inkSvg = '';
+    for (const st of n.ink || []) {
+      const ox = st.dx - f.x, oy = st.dy - f.y, look = NS.APPEARANCE[st.tool] || {};
+      const opacity = ((st.color & 255) / 255) * (look.alpha ?? 1);
+      let d = `M${num(st.polygon[0] + ox)} ${num(st.polygon[1] + oy)}`;
+      for (let i = 2; i + 1 < st.polygon.length; i += 2) d += `L${num(st.polygon[i] + ox)} ${num(st.polygon[i + 1] + oy)}`;
+      inkSvg += `<path d="${d}Z" fill="${hex(st.color)}"${opacity < 0.999 ? ` fill-opacity="${opacity.toFixed(3)}"` : ''}/>`;
+    }
+    if (inkSvg) {
+      const clip = `mknc${++clipSeq}`;
+      deco += `<clipPath id="${clip}"><rect x="${num(x)}" y="${num(y)}" width="${num(n.w)}" height="${num(n.h)}"/></clipPath><g clip-path="url(#${clip})">${inkSvg}</g>`;
+    }
+    if (fold) deco += `<path d="M${num(x + n.w)} ${num(y + n.h - 22)}h-22v22Z" fill="#000" fill-opacity=".16"/>`;
+    const tape = note.style === 'tape' ? `<rect x="${num(x + n.w / 2 - 38)}" y="${num(y - 10)}" width="76" height="22" fill="#fff" fill-opacity=".6" transform="rotate(-3 ${num(x + n.w / 2)} ${num(y)})"/>` : '';
+    return `<g font-family="-apple-system, PingFang SC, Microsoft YaHei, sans-serif">${shape}${deco}${text}${tape}</g>`;
   }
 
   /** 内容范围加留白，取整数像素。 */
@@ -52,7 +170,9 @@
       return `<path d="${d}Z" fill="${hex(color)}"${opacity < 0.999 ? ` fill-opacity="${opacity.toFixed(3)}"` : ''}${blend}/>`;
     });
     const back = background ? `<rect width="100%" height="100%" fill="${background}"/>` : '';
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}" height="${f.h}" viewBox="0 0 ${f.w} ${f.h}">${back}<g>${paths.join('')}</g></svg>\n`;
+    const notes = (data.notes || []).map(n => noteSvg(n, f)).join('');
+    const defs = notes ? '<defs><filter id="mkn" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#3C2D0A" flood-opacity=".16"/></filter></defs>' : '';
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}" height="${f.h}" viewBox="0 0 ${f.w} ${f.h}">${defs}${back}<g>${paths.join('')}</g>${notes}</svg>\n`;
   }
 
   /** 把笔画画到一个 canvas 上：画布坐标 (f.x, f.y) 对到左上角，再按 scale 缩放。 */
@@ -61,6 +181,7 @@
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     ctx.setTransform(scale, 0, 0, scale, -f.x * scale, -f.y * scale);
     for (const { tool, color, polygon } of data.strokes) NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
+    for (const n of data.notes || []) paintNote(ctx, n);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -86,8 +207,7 @@
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     if (!data.bounds) {
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (background) { const ctx = canvas.getContext('2d'); ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
       return canvas;
     }
     const f = frame(data.bounds, margin);
@@ -117,13 +237,17 @@
     return link.download;
   }
 
-  /** 导出一张画布：读笔画 → 生成 PNG 或 SVG → 保存。返回 { path, scale }；取消时 path 为 null。 */
-  async function exportCanvas(store, ink, { canvasId, title, format }) {
+  /**
+   * 导出一张画布：读笔画 → 生成 PNG 或 SVG → 保存。返回 { path, scale }；取消时 path 为 null。
+   * 背景用画布纸张的底色；辅助线不导出（导出的是内容，范围按笔迹裁切）。
+   */
+  async function exportCanvas(store, ink, { canvasId, title, format, paper }) {
+    const background = paper?.background || PAPER;
     const data = await collectStrokes(store, ink, canvasId);
     if (!data.bounds) throw Object.assign(new Error('画布还是空的，写点什么再导出'), { code: 'EMPTY' });
     let blob, scale = 1;
-    if (format === 'svg') blob = new Blob([toSvg(data)], { type: 'image/svg+xml' });
-    else if (format === 'png') ({ blob, scale } = await toPng(data));
+    if (format === 'svg') blob = new Blob([toSvg(data, { background })], { type: 'image/svg+xml' });
+    else if (format === 'png') ({ blob, scale } = await toPng(data, { background }));
     else throw new Error(`不支持的格式：${format}`);
     return { path: await saveExport(store, { title, format, blob }), scale };
   }

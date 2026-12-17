@@ -126,3 +126,27 @@ test('导出：整张画布的笔画按层级读出，SVG 与编辑器观感一�
   assert.equal(NS.exportFileStem(' 读书/笔记:1 '), '读书 笔记 1');
   assert.equal(NS.exportFileStem(''), '画布');
 });
+
+test('画布纸张：校验规整、内存存储保存与更换（不改更新时间）', async () => {
+  const NS = load('tools.js', 'paper.js', 'memory-store.js');
+  assert.deepEqual(plain(NS.normalizePaper({ kind: 'grid', background: '#ffffff', guide: '#c9cdd3', spacing: 24 })),
+    { kind: 'grid', background: '#FFFFFF', guide: '#C9CDD3', spacing: 24 });
+  for (const bad of [{ kind: 'hex', background: '#FFFFFF', guide: '#000000', spacing: 24 }, { kind: 'grid', background: 'white', guide: '#000000', spacing: 24 },
+    { kind: 'grid', background: '#FFFFFF', guide: '#000000', spacing: 4 }, { kind: 'grid', background: '#FFFFFF', guide: '#000000', spacing: 12.5 }]) {
+    assert.throws(() => NS.normalizePaper(bad), error => error.code === 'INVALID_DATA');
+  }
+  assert.deepEqual(plain(NS.paperOf({ paper: null })), plain(NS.DEFAULT_PAPER));
+  assert.deepEqual(plain(NS.paperOf({ paper: { kind: '???' } })), plain(NS.DEFAULT_PAPER));
+  const store = NS.createMemoryCanvasStore();
+  await store.createCanvas('a', '画布', { kind: 'lines', background: '#fffbea', guide: '#b9d3f5', spacing: 28 }, 1);
+  await store.createCanvas('b', '旧画布', 2);
+  let list = await store.listCanvases();
+  assert.equal(list.find(c => c.canvasId === 'a').paper.background, '#FFFBEA');
+  assert.equal(list.find(c => c.canvasId === 'b').paper, null);
+  await assert.rejects(store.createCanvas('c', 'x', { kind: 'grid', background: '#FFF', guide: '#000000', spacing: 24 }), error => error.code === 'INVALID_DATA');
+  const saved = await store.setPaper('a', { kind: 'dots', background: '#1f2125', guide: '#5b5f66', spacing: 16 });
+  assert.equal(saved.kind, 'dots');
+  list = await store.listCanvases();
+  assert.equal(list[0].canvasId, 'b', '换纸不算编辑');
+  await assert.rejects(store.setPaper('missing', saved), error => error.code === 'NOT_FOUND');
+});

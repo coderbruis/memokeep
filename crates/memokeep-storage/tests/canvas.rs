@@ -201,3 +201,57 @@ fn rename_keeps_writable_order_and_rejects_bad_titles() {
     assert!(matches!(s.rename_canvas("b", "x"), Err(CanvasError::CanvasNotFound)));
     assert!(matches!(s.rename_canvas("missing", "x"), Err(CanvasError::CanvasNotFound)));
 }
+
+fn grid(background: &str) -> CanvasPaper {
+    CanvasPaper { kind: PaperKind::Grid, background: background.into(), guide: "#c9cdd3".into(), spacing: 24 }
+}
+
+#[test]
+fn paper_is_saved_validated_and_changeable_without_counting_as_an_edit() {
+    let (_dir, mut s) = store();
+    s.create_canvas_with_paper("a", "a", Some(&grid("#ffffff")), 1, &FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    s.create_canvas("b", "b", 2, &FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    let list = s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    let a = list.iter().find(|c| c.canvas_id == "a").map(|c| c.paper.clone());
+    assert_eq!(a, Some(Some(CanvasPaper { guide: "#C9CDD3".into(), ..grid("#FFFFFF") })));
+    assert_eq!(list.iter().find(|c| c.canvas_id == "b").map(|c| c.paper.clone()), Some(None));
+
+    for bad in [grid("white"), grid("#12345"), CanvasPaper { spacing: 4, ..grid("#FFFFFF") }, CanvasPaper { spacing: 200, ..grid("#FFFFFF") }] {
+        assert!(matches!(s.create_canvas_with_paper("x", "x", Some(&bad), 3, &FreeQuota), Err(CanvasError::InvalidPaper(_))));
+        assert!(matches!(s.set_paper("a", &bad), Err(CanvasError::InvalidPaper(_))));
+    }
+    let dots = CanvasPaper { kind: PaperKind::Dots, background: "#1f2125".into(), guide: "#5b5f66".into(), spacing: 16 };
+    let saved = s.set_paper("b", &dots).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(saved.background, "#1F2125");
+    let list = s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(list[0].canvas_id, "b", "换纸不改更新时间");
+    assert_eq!(list[0].updated_at, 2);
+    assert_eq!(list[0].paper.as_ref().map(|p| p.kind), Some(PaperKind::Dots));
+    assert!(matches!(s.set_paper("missing", &dots), Err(CanvasError::CanvasNotFound)));
+}
+
+#[test]
+fn version_one_database_gains_paper_column_and_keeps_canvases() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let path = dir.path().join("canvas.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap_or_else(|e| panic!("{e}"));
+        conn.execute_batch(
+            "CREATE TABLE canvas (canvas_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+             CREATE TABLE canvas_element (rowid INTEGER PRIMARY KEY, canvas_id TEXT NOT NULL, element_id TEXT NOT NULL, kind TEXT NOT NULL, z TEXT NOT NULL,
+               min_x REAL NOT NULL, min_y REAL NOT NULL, max_x REAL NOT NULL, max_y REAL NOT NULL, payload BLOB NOT NULL, version TEXT NOT NULL, deleted_at INTEGER, UNIQUE (canvas_id, element_id));
+             CREATE VIRTUAL TABLE canvas_element_rtree USING rtree(id, min_x, max_x, min_y, max_y);
+             CREATE TABLE canvas_op_journal (seq INTEGER PRIMARY KEY AUTOINCREMENT, canvas_id TEXT NOT NULL, element_id TEXT NOT NULL, op TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE canvas_writable (canvas_id TEXT PRIMARY KEY);
+             INSERT INTO canvas VALUES ('old', '旧画布', 1, 5, NULL);
+             PRAGMA user_version = 1;",
+        ).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let mut s = CanvasStore::open(&path).unwrap_or_else(|e| panic!("升级：{e}"));
+    let list = s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((list.len(), list[0].title.as_str(), list[0].paper.clone()), (1, "旧画布", None));
+    s.set_paper("old", &grid("#FFFFFF")).unwrap_or_else(|e| panic!("{e}"));
+    drop(s);
+    let s = CanvasStore::open(&path).unwrap_or_else(|e| panic!("再次打开：{e}"));
+    assert!(s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("{e}"))[0].paper.is_some());
+}

@@ -26,11 +26,20 @@
     return {
       async listCanvases() {
         return [...canvases.values()].filter(c => !c.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt)
-          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true }));
+          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true, paper: c.paper ? { ...c.paper } : null }));
       },
-      async createCanvas(canvasId, title, now = Date.now()) {
+      /** 第三个参数是纸张设置（paper.js 的格式，可省略）；为兼容旧调用，传数字时当作时间。 */
+      async createCanvas(canvasId, title, paper = null, now = Date.now()) {
+        if (typeof paper === 'number') { now = paper; paper = null; }
         if (canvases.has(canvasId)) throw new Error('画布已存在');
-        canvases.set(canvasId, { canvasId, title, createdAt: now, updatedAt: now, elements: new Map(), tombstones: new Set(), journal: 0 });
+        const clean = paper ? NS.normalizePaper(paper) : null;
+        canvases.set(canvasId, { canvasId, title, paper: clean, createdAt: now, updatedAt: now, elements: new Map(), tombstones: new Set(), journal: 0 });
+      },
+      /** 更换纸张：不算编辑，不改更新时间。 */
+      async setPaper(canvasId, paper) {
+        const c = canvas(canvasId);
+        c.paper = NS.normalizePaper(paper);
+        return { ...c.paper };
       },
       /** 可写名单只在 Rust 版有意义（限额）；内存版所有画布都可写。 */
       async chooseWritable() {},

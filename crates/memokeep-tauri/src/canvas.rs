@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use memokeep_storage::canvas::{
-    ApplyReport, Bounds, CanvasError, CanvasInfo, CanvasQuota, CanvasStore, Element, ElementOp, FreeQuota,
+    ApplyReport, Bounds, CanvasError, CanvasInfo, CanvasPaper, CanvasQuota, CanvasStore, Element, ElementOp, FreeQuota,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use tauri::{Manager, Runtime, WebviewWindow};
@@ -30,6 +30,13 @@ impl CanvasDatabase {
     }
 
     /// 在已打开的连接上执行；第一次使用时打开（失败下次再试）。
+    /// 关掉连接并在持有锁期间运行 `run`（恢复备份时替换画布库文件），期间画布命令会等待。
+    pub(crate) fn exclusive<T>(&self, run: impl FnOnce() -> T) -> Result<T, CanvasCommandError> {
+        let mut guard = self.store.lock().map_err(|_| CanvasCommandError::Worker)?;
+        *guard = None;
+        Ok(run())
+    }
+
     fn with<T>(&self, run: impl FnOnce(&mut CanvasStore) -> Result<T, CanvasError>) -> Result<T, CanvasCommandError> {
         let mut guard = self.store.lock().map_err(|_| CanvasCommandError::Worker)?;
         if guard.is_none() {
@@ -68,7 +75,8 @@ impl Serialize for CanvasCommandError {
             Self::Export(_) => "EXPORT_FAILED",
             Self::InvalidPayload
             | Self::Canvas(CanvasError::InvalidElement(_))
-            | Self::Canvas(CanvasError::InvalidTitle { .. }) => "INVALID_DATA",
+            | Self::Canvas(CanvasError::InvalidTitle { .. })
+            | Self::Canvas(CanvasError::InvalidPaper(_)) => "INVALID_DATA",
             Self::Canvas(CanvasError::QuotaExceeded { .. }) => "CANVAS_QUOTA",
             Self::Canvas(CanvasError::ReadOnly { .. }) => "CANVAS_READ_ONLY",
             Self::Canvas(CanvasError::CanvasNotFound) => "NOT_FOUND",
@@ -179,8 +187,18 @@ pub(crate) async fn canvas_create<R: Runtime>(
     window: WebviewWindow<R>,
     canvas_id: String,
     title: String,
+    paper: Option<CanvasPaper>,
 ) -> Result<(), CanvasCommandError> {
-    blocking(&window, move |store, quota| store.create_canvas(&canvas_id, &title, now(), quota)).await
+    blocking(&window, move |store, quota| store.create_canvas_with_paper(&canvas_id, &title, paper.as_ref(), now(), quota)).await
+}
+
+#[tauri::command]
+pub(crate) async fn canvas_set_paper<R: Runtime>(
+    window: WebviewWindow<R>,
+    canvas_id: String,
+    paper: CanvasPaper,
+) -> Result<CanvasPaper, CanvasCommandError> {
+    blocking(&window, move |store, _| store.set_paper(&canvas_id, &paper)).await
 }
 
 #[tauri::command]

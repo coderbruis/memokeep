@@ -74,9 +74,18 @@ async function checkCanvasWrite(bridge) {
   const view = document.querySelector('#canvasView');
   await until(() => !view.classList.contains('hidden') && view.querySelector('.mk-canvas-new'), '画布页面');
   view.querySelector('.mk-canvas-new').click();
+  // 新建对话框：选网格纸、浅蓝辅助线，确定后打开新画布。
+  await until(() => document.querySelector('.mk-paper-dialog'), '新建画布对话框');
+  document.querySelector('.mk-paper-kinds [data-kind="grid"]').click();
+  document.querySelector('.mk-paper-colors[data-key="guide"] [data-color="#B9D3F5"]').click();
+  document.querySelector('.mk-paper-ok').click();
   await until(() => view.querySelector('.mkc-wet'), '打开新画布');
   const [info] = await bridge.canvas.listCanvases();
   assert(info?.title === canvasTitle && info.writable, '新画布应写入画布库');
+  assert(info.paper?.kind === 'grid' && info.paper.guide === '#B9D3F5', '纸张设置应写入画布库');
+  const dots = await bridge.canvas.setPaper(info.canvasId, { kind: 'dots', background: '#1f2125', guide: '#5b5f66', spacing: 16 });
+  assert(dots?.background === '#1F2125', '更换纸张返回规整后的设置');
+  await canvasError(() => bridge.canvas.setPaper(info.canvasId, { kind: 'grid', background: 'white', guide: '#000000', spacing: 24 }), 'INVALID_DATA', '无效纸张');
   const wet = view.querySelector('.mkc-wet'), box = wet.getBoundingClientRect();
   const pointer = (type, x, y) => wet.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', clientX: box.left + x, clientY: box.top + y, pressure: 0.5, bubbles: true }));
   pointer('pointerdown', 200, 200);

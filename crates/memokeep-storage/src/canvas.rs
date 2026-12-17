@@ -15,7 +15,7 @@ use thiserror::Error;
 
 /// 免费版可写画布数量。
 pub const FREE_WRITABLE_CANVASES: usize = 3;
-const CANVAS_SCHEMA_VERSION: i64 = 1;
+const CANVAS_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Error)]
 pub enum CanvasError {
@@ -33,6 +33,60 @@ pub enum CanvasError {
     InvalidElement(String),
     #[error("画布名称不能为空，最长 {max} 个字")]
     InvalidTitle { max: usize },
+    #[error("纸张设置无效：{0}")]
+    InvalidPaper(String),
+}
+
+/// 纸张类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaperKind {
+    Blank,
+    Lines,
+    Grid,
+    Dots,
+}
+
+/// 画布纸张：类型、背景色、辅助线颜色与间距（世界坐标 pt）。没有设置的旧画布按默认点状米白纸显示。
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CanvasPaper {
+    pub kind: PaperKind,
+    /// `#RRGGBB`
+    pub background: String,
+    /// `#RRGGBB`
+    pub guide: String,
+    pub spacing: u32,
+}
+
+/// 辅助线间距范围（pt）。
+pub const PAPER_SPACING_MIN: u32 = 8;
+pub const PAPER_SPACING_MAX: u32 = 96;
+
+impl CanvasPaper {
+    fn validate(&self) -> Result<(), CanvasError> {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit());
+        if !hex(&self.background) || !hex(&self.guide) {
+            return Err(CanvasError::InvalidPaper("颜色应为 #RRGGBB".into()));
+        }
+        if !(PAPER_SPACING_MIN..=PAPER_SPACING_MAX).contains(&self.spacing) {
+            return Err(CanvasError::InvalidPaper(format!("辅助线间距应在 {PAPER_SPACING_MIN}–{PAPER_SPACING_MAX} 之间")));
+        }
+        Ok(())
+    }
+
+    fn encode(paper: Option<&CanvasPaper>) -> Result<Option<String>, CanvasError> {
+        match paper {
+            None => Ok(None),
+            Some(p) => {
+                p.validate()?;
+                let mut p = p.clone();
+                p.background.make_ascii_uppercase();
+                p.guide.make_ascii_uppercase();
+                serde_json::to_string(&p).map(Some).map_err(|e| CanvasError::InvalidPaper(e.to_string()))
+            }
+        }
+    }
 }
 
 /// 画布名称的最大字数。
@@ -115,6 +169,8 @@ pub struct CanvasInfo {
     pub created_at: i64,
     pub updated_at: i64,
     pub writable: bool,
+    /// 没有设置时为 `None`（旧画布），由界面按默认纸张显示。
+    pub paper: Option<CanvasPaper>,
 }
 
 pub struct CanvasStore {
@@ -127,7 +183,8 @@ CREATE TABLE IF NOT EXISTS canvas (
   title       TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL,
-  deleted_at  INTEGER
+  deleted_at  INTEGER,
+  paper       TEXT
 );
 CREATE TABLE IF NOT EXISTS canvas_element (
   rowid       INTEGER PRIMARY KEY,
@@ -167,6 +224,10 @@ impl CanvasStore {
                 conn.execute_batch(SCHEMA)?;
                 conn.execute_batch(&format!("PRAGMA user_version = {CANVAS_SCHEMA_VERSION}"))?;
             }
+            // v1 → v2：画布表加纸张设置列，已有画布保持默认纸张。
+            1 => {
+                conn.execute_batch(&format!("BEGIN; ALTER TABLE canvas ADD COLUMN paper TEXT; PRAGMA user_version = {CANVAS_SCHEMA_VERSION}; COMMIT;"))?;
+            }
             CANVAS_SCHEMA_VERSION => {}
             other => return Err(CanvasError::UnsupportedSchema(other)),
         }
@@ -175,6 +236,19 @@ impl CanvasStore {
 
     /// 新建画布。可写画布已满时拒绝，并提示开通会员。
     pub fn create_canvas(&mut self, canvas_id: &str, title: &str, now: i64, quota: &dyn CanvasQuota) -> Result<(), CanvasError> {
+        self.create_canvas_with_paper(canvas_id, title, None, now, quota)
+    }
+
+    /// 新建画布并保存纸张设置。
+    pub fn create_canvas_with_paper(
+        &mut self,
+        canvas_id: &str,
+        title: &str,
+        paper: Option<&CanvasPaper>,
+        now: i64,
+        quota: &dyn CanvasQuota,
+    ) -> Result<(), CanvasError> {
+        let paper = CanvasPaper::encode(paper)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(limit) = quota.writable_limit() {
             if writable_ids(&tx, limit)?.len() >= limit {
@@ -182,8 +256,8 @@ impl CanvasStore {
             }
         }
         tx.execute(
-            "INSERT INTO canvas (canvas_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![canvas_id, title, now],
+            "INSERT INTO canvas (canvas_id, title, created_at, updated_at, paper) VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![canvas_id, title, now, paper],
         )?;
         // 有自选名单时，新画布占用一个名额加入名单。
         let has_list: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM canvas_writable)", [], |r| r.get(0))?;
@@ -201,10 +275,13 @@ impl CanvasStore {
             None => None,
         };
         let mut stmt = self.conn.prepare(
-            "SELECT canvas_id, title, created_at, updated_at FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
+            "SELECT canvas_id, title, created_at, updated_at, paper FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true })
+            let paper: Option<String> = r.get(4)?;
+            // 读不懂的纸张设置（例如以后的新字段）按默认纸张显示，不影响打开画布。
+            let paper = paper.and_then(|text| serde_json::from_str(&text).ok());
+            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper })
         })?;
         let mut out = Vec::new();
         for row in rows {
@@ -220,9 +297,13 @@ impl CanvasStore {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM canvas_writable", [])?;
         let limit = quota.writable_limit().unwrap_or(usize::MAX);
-        for id in canvas_ids.iter().take(limit) {
-            if canvas_exists(&tx, id)? {
+        // 先跳过不存在和重复的 ID，再按名额截断，名额不会被无效项占掉。
+        let mut chosen = std::collections::HashSet::new();
+        for id in canvas_ids {
+            if chosen.len() >= limit { break; }
+            if !chosen.contains(id.as_str()) && canvas_exists(&tx, id)? {
                 tx.execute("INSERT OR IGNORE INTO canvas_writable (canvas_id) VALUES (?1)", params![id])?;
+                chosen.insert(id.as_str());
             }
         }
         tx.commit()?;
@@ -241,6 +322,17 @@ impl CanvasStore {
         )?;
         if changed == 0 { return Err(CanvasError::CanvasNotFound); }
         Ok(title.to_owned())
+    }
+
+    /// 更换纸张。和改名一样不算编辑：不改更新时间，只读画布也可以换。
+    pub fn set_paper(&mut self, canvas_id: &str, paper: &CanvasPaper) -> Result<CanvasPaper, CanvasError> {
+        let text = CanvasPaper::encode(Some(paper))?;
+        let changed = self.conn.execute(
+            "UPDATE canvas SET paper = ?2 WHERE canvas_id = ?1 AND deleted_at IS NULL",
+            params![canvas_id, text],
+        )?;
+        if changed == 0 { return Err(CanvasError::CanvasNotFound); }
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| paper.clone()))
     }
 
     /// 删除画布（进「最近删除」），释放可写名额。

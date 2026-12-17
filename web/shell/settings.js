@@ -87,7 +87,7 @@
       state.persistence.persistedData=env.structuredClone(restored);state.persistence.data=actions.normalize(restored);
       state.persistence.sharedDataToken=null;
       state.knowledge.selectedLibraryId=state.persistence.data.knowledgeBases[0]?.id||null;
-      actions.renderAll();actions.showToast('备份恢复成功，可在数据设置中撤销本次恢复');
+      actions.renderAll();{const w=env.document?.defaultView;if(w?.CustomEvent)w.dispatchEvent(new w.CustomEvent('memokeep:workspace-restored'))}actions.showToast('备份恢复成功，可在数据设置中撤销本次恢复');
     }
     function showBackupPreview(preview, apply) {
       const current=actions.backupCounts(state.persistence.data),labels={libraries:'知识库',notes:'笔记',cards:'卡片',reviews:'复习记录',memos:'备忘录',candidates:'候选',versions:'历史版本',media:'内含图片'};

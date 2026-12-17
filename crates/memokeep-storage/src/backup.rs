@@ -357,8 +357,10 @@ fn capture_backup(
     if snapshot.revision == 0 && matches!(kind, CaptureKind::Portable) {
         return Err(BackupError::EmptyWorkspace);
     }
-    let attachments = extension::capture(db, &snapshot.data, extensions, kind)?;
+    let mut attachments = extension::capture(db, &snapshot.data, extensions, kind)?;
     let extension_fingerprint = extension::fingerprint(&attachments);
+    // 扩展没有内容可备份（例如还没有画布）时不写这一部分，备份保持旧格式、旧版也能打开。
+    attachments.retain(|_, snapshot| !(snapshot.metadata.is_null() && snapshot.attachments.is_empty()));
     if snapshot.revision == 0 {
         if !snapshot.data.is_empty() {
             return Err(StorageError::InvalidRevision.into());
@@ -1016,6 +1018,32 @@ where
     tx.commit().map_err(StorageError::from)?;
     let _ = std::fs::remove_file(marker.1);
     Ok(candidate.data)
+}
+
+/// 扩展在主库提交之后才换上数据时（画布库），换完调用：按换上后的状态重记撤销校验值，
+/// 否则「撤销恢复」会误以为恢复后又有修改。没有可撤销的恢复时什么也不做。
+pub fn refresh_extension_undo(
+    database: &Path,
+    extensions: &[&dyn BackupExtension],
+) -> Result<(), BackupError> {
+    let mut db = connect(database)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(StorageError::from)?;
+    let Some((revision, _)) = undo_marker(&tx)? else {
+        return Ok(());
+    };
+    let Some((checkpoint_digest, _)) = extension::undo_state(&tx)? else {
+        return Ok(());
+    };
+    if crate::revision(&tx, DESKTOP_SCOPE)? != revision {
+        return Ok(());
+    }
+    let data = read_on(&tx, DESKTOP_SCOPE)?.data;
+    let current = extension::capture(&tx, &data, extensions, CaptureKind::Checkpoint)?;
+    extension::save_undo(&tx, &checkpoint_digest, &extension::fingerprint(&current))?;
+    tx.commit().map_err(StorageError::from)?;
+    Ok(())
 }
 
 fn backup_digest(input: &Path) -> Result<String, BackupError> {

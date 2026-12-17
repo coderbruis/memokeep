@@ -226,7 +226,7 @@ function base64ToBytes(text) {
 const wireElement = element => ({ ...element, payload: bytesToBase64(element.payload) });
 const canvasStore = {
   listCanvases: () => canvasCommand('list'),
-  createCanvas: (canvasId, title) => canvasCommand('create', { canvasId, title }),
+  createCanvas: (canvasId, title, paper = null) => canvasCommand('create', { canvasId, title, paper }),
   deleteCanvas: canvasId => canvasCommand('delete', { canvasId }),
   chooseWritable: canvasIds => canvasCommand('choose_writable', { canvasIds }),
   applyOps: (canvasId, ops) => canvasCommand('apply', {
@@ -235,6 +235,7 @@ const canvasStore = {
   }),
   queryViewport: async (canvasId, bounds) => (await canvasCommand('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
   renameCanvas: (canvasId, title) => canvasCommand('rename', { canvasId, title }),
+  setPaper: (canvasId, paper) => canvasCommand('set_paper', { canvasId, paper }),
   // 导出图片：弹出系统「存储为」窗口；返回保存路径，取消时返回 null。
   saveExport: ({ fileName, format, bytes }) => canvasCommand('save_export', { fileName, format, data: bytesToBase64(bytes) }),
 };

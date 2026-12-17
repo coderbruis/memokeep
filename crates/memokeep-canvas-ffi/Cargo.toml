@@ -1,0 +1,26 @@
+[package]
+name = "memokeep-canvas-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "画布存储（memokeep-storage canvas）的 C 接口，供 iOS / Android 原生层调用"
+
+[lib]
+# staticlib 给 iOS 链接；rlib 供测试。
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["bundled"]
+# 移动端用系统 SQLite 时关掉：cargo build --no-default-features
+bundled = ["memokeep-storage/bundled"]
+
+[dependencies]
+base64 = "0.23"
+memokeep-storage = { path = "../memokeep-storage", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

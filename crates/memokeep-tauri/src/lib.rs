@@ -580,11 +580,38 @@ fn run_backup<R: Runtime>(
 ) -> Result<BackupReply, CommandError> {
     use tauri_plugin_dialog::DialogExt;
     let registered = application.try_state::<DesktopBackupExtensions>();
-    let extensions: Vec<&dyn backup::BackupExtension> = registered
+    // 画布库（canvas.sqlite3）总在备份范围内；Pro 等宿主另外注册的扩展追加在后面。
+    let canvas_db = application.try_state::<Arc<canvas::CanvasDatabase>>();
+    let canvas_backup = application.try_state::<Arc<memokeep_storage::canvas_backup::CanvasBackup>>();
+    let mut extensions: Vec<&dyn backup::BackupExtension> = registered
         .as_ref()
         .into_iter()
         .flat_map(|state| state.0.iter().map(|provider| provider.as_ref()))
         .collect();
+    if let Some(provider) = canvas_backup.as_ref() {
+        let provider: &memokeep_storage::canvas_backup::CanvasBackup = provider;
+        extensions.push(provider);
+    }
+    // 主库恢复（或撤销）提交后换上画布库；失败时丢弃准备好的画布。
+    let settle = |result: Result<Fields, backup::BackupError>, refresh: bool| -> Result<Fields, CommandError> {
+        let (Some(provider), Some(db)) = (canvas_backup.as_ref(), canvas_db.as_ref()) else {
+            return Ok(result?);
+        };
+        match result {
+            Ok(data) => {
+                db.exclusive(|| provider.finish())
+                    .map_err(|_| backup::BackupError::Extension("画布任务意外停止".into()))??;
+                if refresh {
+                    backup::refresh_extension_undo(database, &extensions)?;
+                }
+                Ok(data)
+            }
+            Err(error) => {
+                provider.discard();
+                Err(error.into())
+            }
+        }
+    };
     match request {
         BackupRequest::Preview | BackupRequest::Export => {
             #[cfg(feature = "smoke-test")]
@@ -626,7 +653,7 @@ fn run_backup<R: Runtime>(
                 Ok(BackupReply::File(path.to_string_lossy().into_owned()))
             }
         }
-        BackupRequest::Apply { token } => Ok(BackupReply::Data(
+        BackupRequest::Apply { token } => Ok(BackupReply::Data(settle(
             backup::apply_preview_with_extensions_and_commit(
                 database,
                 &token,
@@ -640,8 +667,9 @@ fn run_backup<R: Runtime>(
                     }
                     Ok(())
                 },
-            )?,
-        )),
+            ),
+            true,
+        )?)),
         BackupRequest::Cancel { token } => {
             backup::cancel_preview(database, &token)?;
             Ok(BackupReply::Empty)
@@ -649,18 +677,21 @@ fn run_backup<R: Runtime>(
         BackupRequest::Status => Ok(BackupReply::Status {
             can_undo: backup::can_undo_with_extensions(database, &extensions)?,
         }),
-        BackupRequest::Undo => Ok(BackupReply::Data(backup::undo_with_extensions_and_commit(
-            database,
-            &extensions,
-            |tx, before, after| {
-                if let Some(writer) = application.try_state::<DesktopWriter>() {
-                    writer
-                        .0
-                        .restore(tx, before, after)
-                        .map_err(|error| error.message)?;
-                }
-                Ok(())
-            },
+        BackupRequest::Undo => Ok(BackupReply::Data(settle(
+            backup::undo_with_extensions_and_commit(
+                database,
+                &extensions,
+                |tx, before, after| {
+                    if let Some(writer) = application.try_state::<DesktopWriter>() {
+                        writer
+                            .0
+                            .restore(tx, before, after)
+                            .map_err(|error| error.message)?;
+                    }
+                    Ok(())
+                },
+            ),
+            false,
         )?)),
         BackupRequest::ExportModules => {
             let Some(path) = application.dialog().file().blocking_pick_folder() else {
@@ -815,6 +846,7 @@ fn build_plugin<R: Runtime>(
             canvas::canvas_apply,
             canvas::canvas_query,
             canvas::canvas_rename,
+            canvas::canvas_set_paper,
             canvas::canvas_save_export,
             #[cfg(target_os = "macos")]
             clipboard::read_clipboard_text,
@@ -934,6 +966,8 @@ fn build_plugin<R: Runtime>(
             let path = directory.join("workspace.sqlite3");
             memokeep_storage::initialize(&path)?;
             app.manage(Arc::new(canvas::CanvasDatabase::new(directory.join("canvas.sqlite3"))));
+            // 备份用的画布快照按修改标记缓存，放在应用状态里跨命令复用。
+            app.manage(Arc::new(memokeep_storage::canvas_backup::CanvasBackup::new(directory.join("canvas.sqlite3"))));
             app.manage(Database {
                 path: Arc::new(path),
                 scopes,
