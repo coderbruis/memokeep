@@ -59,6 +59,8 @@
           actions.showToast(`回收站内容已删除，但图片清理失败：${error.message}`, true);
           return;
         }
+        // 顺带回收画布里没有引用的图片（删掉的图片、删掉的画布里的图片）；失败不影响回收站结果，下次清空再试。
+        try { await env.window.memoKeepDesktop?.canvas?.purgeAssets?.(); } catch (error) { console.warn('画布图片回收失败', error); }
         actions.showToast(state.persistence.data.trash.length ? `已彻底删除 ${removed.length} 项内容` : '回收站已清空');
       } finally {
         state.shell.trashClearPending = false;

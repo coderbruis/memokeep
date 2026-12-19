@@ -5,6 +5,13 @@
 //! - 一批元素操作在一个事务里提交（调用方负责攒批，例如每 150 ms 或 32 条）。重放同一批操作结果不变。
 //! - 可写画布数量由 [`CanvasQuota`] 决定：社区版默认 3 张，Pro 在权益校验通过后注入不限数量的实现。
 //!   已有画布永远可以查看、导出、删除，限制只作用于「继续写」。
+//! - 为以后的同步预留身份（v3）：
+//!   - 库可绑定一个工作空间（[`CanvasStore::bind_workspace`]），绑定后不能被别的工作空间打开。
+//!     桌面的库本来就在工作空间目录里，可以不绑；手机按工作空间分目录存放并绑定。
+//!   - 库有自己的设备号（`canvas_meta.device_id`），从备份恢复后换新号，避免两台设备共用一个号。
+//!   - 画布带 `generation`（删除后恢复时加一）和 `entity_schema`，与同步契约的实体身份一致。
+//!   - `canvas_op_journal` 是同步出站队列：每条有全局唯一的 `op_id`、设备号、设备内递增序号 `seq`
+//!     和画布代次；画布本身的新建、改名、换纸、删除也记一条（`element_id` 为空）。
 
 use std::path::Path;
 use std::time::Duration;
@@ -15,7 +22,7 @@ use thiserror::Error;
 
 /// 免费版可写画布数量。
 pub const FREE_WRITABLE_CANVASES: usize = 3;
-const CANVAS_SCHEMA_VERSION: i64 = 2;
+const CANVAS_SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug, Error)]
 pub enum CanvasError {
@@ -35,6 +42,12 @@ pub enum CanvasError {
     InvalidTitle { max: usize },
     #[error("纸张设置无效：{0}")]
     InvalidPaper(String),
+    #[error("页面布局无效：{0}")]
+    InvalidLayout(String),
+    #[error("图片资源无效：{0}")]
+    InvalidAsset(String),
+    #[error("画布库属于另一个工作空间")]
+    WorkspaceMismatch,
 }
 
 /// 纸张类型。
@@ -45,11 +58,19 @@ pub enum PaperKind {
     Lines,
     Grid,
     Dots,
+    /// 更新的版本加的纸张类型：照常读出、原样保存，界面按空白纸显示；不能主动设成这个值。
+    #[serde(other)]
+    Unknown,
 }
+
+/// 新版本给纸张、布局、定位点加的字段：旧版本读进来不认识，原样保留，写回时一起写回，不会丢。
+pub type ExtraFields = serde_json::Map<String, serde_json::Value>;
+/// 布局（含未知字段）编码后的上限，防止异常数据把一行撑得很大。
+const LAYOUT_JSON_MAX: usize = 64 * 1024;
 
 /// 画布纸张：类型、背景色、辅助线颜色与间距（世界坐标 pt）。没有设置的旧画布按默认点状米白纸显示。
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CanvasPaper {
     pub kind: PaperKind,
     /// `#RRGGBB`
@@ -57,6 +78,8 @@ pub struct CanvasPaper {
     /// `#RRGGBB`
     pub guide: String,
     pub spacing: u32,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// 辅助线间距范围（pt）。
@@ -72,6 +95,7 @@ impl CanvasPaper {
         if !(PAPER_SPACING_MIN..=PAPER_SPACING_MAX).contains(&self.spacing) {
             return Err(CanvasError::InvalidPaper(format!("辅助线间距应在 {PAPER_SPACING_MIN}–{PAPER_SPACING_MAX} 之间")));
         }
+        if self.kind == PaperKind::Unknown { return Err(CanvasError::InvalidPaper("未知的纸张类型".into())); }
         Ok(())
     }
 
@@ -83,9 +107,61 @@ impl CanvasPaper {
                 let mut p = p.clone();
                 p.background.make_ascii_uppercase();
                 p.guide.make_ascii_uppercase();
-                serde_json::to_string(&p).map(Some).map_err(|e| CanvasError::InvalidPaper(e.to_string()))
+                let text = serde_json::to_string(&p).map_err(|e| CanvasError::InvalidPaper(e.to_string()))?;
+                if text.len() > LAYOUT_JSON_MAX { return Err(CanvasError::InvalidPaper("纸张数据过大".into())); }
+                Ok(Some(text))
             }
         }
+    }
+}
+
+/// 画布布局：拼成可写区域的页面（按行列编号）和定位点。和纸张一样属于画布本身，
+/// 随画布写入、备份和同步；没有设置的旧画布按只有 (0,0) 一页显示。
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasLayout {
+    /// `[列, 行]`，至少一页、不重复。
+    pub pages: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub anchors: Vec<CanvasAnchor>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
+}
+
+/// 定位点：保存的一个视角（世界坐标中心与缩放）。
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasAnchor {
+    pub id: String,
+    pub name: String,
+    pub wx: f64,
+    pub wy: f64,
+    pub z: f64,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
+}
+
+pub const LAYOUT_PAGES_MAX: usize = 400;
+pub const LAYOUT_ANCHORS_MAX: usize = 9;
+const LAYOUT_PAGE_INDEX_MAX: i32 = 1000;
+
+impl CanvasLayout {
+    fn encode(&self) -> Result<String, CanvasError> {
+        let bad = |m: &str| Err(CanvasError::InvalidLayout(m.into()));
+        if self.pages.is_empty() || self.pages.len() > LAYOUT_PAGES_MAX { return bad(&format!("页面数应在 1–{LAYOUT_PAGES_MAX} 之间")); }
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.pages {
+            if p.iter().any(|v| v.abs() > LAYOUT_PAGE_INDEX_MAX) { return bad("页面位置超出范围"); }
+            if !seen.insert(*p) { return bad("页面重复"); }
+        }
+        if self.anchors.len() > LAYOUT_ANCHORS_MAX { return bad(&format!("定位点最多 {LAYOUT_ANCHORS_MAX} 个")); }
+        for a in &self.anchors {
+            if a.id.is_empty() || a.id.len() > 64 || a.name.chars().count() > CANVAS_TITLE_MAX { return bad("定位点名称或编号无效"); }
+            if !(a.wx.is_finite() && a.wy.is_finite() && a.z.is_finite() && a.z > 0.0) { return bad("定位点位置无效"); }
+        }
+        let text = serde_json::to_string(self).map_err(|e| CanvasError::InvalidLayout(e.to_string()))?;
+        if text.len() > LAYOUT_JSON_MAX { return bad("布局数据过大"); }
+        Ok(text)
     }
 }
 
@@ -171,20 +247,199 @@ pub struct CanvasInfo {
     pub writable: bool,
     /// 没有设置时为 `None`（旧画布），由界面按默认纸张显示。
     pub paper: Option<CanvasPaper>,
+    /// 没有设置时为 `None`（旧画布），由界面按只有一页显示。
+    pub layout: Option<CanvasLayout>,
 }
 
 pub struct CanvasStore {
     conn: Connection,
 }
 
+/// 同步出站队列中的一条记录。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntry {
+    /// 设备内递增序号（不复用）。
+    pub seq: i64,
+    pub op_id: String,
+    pub device_id: String,
+    pub canvas_id: String,
+    pub generation: i64,
+    /// 画布级操作为空字符串。
+    pub element_id: String,
+    /// `add` / `update` / `delete` / `canvas.create` / `canvas.rename` / `canvas.paper` / `canvas.delete`
+    pub op: String,
+    pub created_at: i64,
+}
+
+/// 图片资源：按内容的 SHA-256 编号，同一张图只存一份。图片元素的 payload 只存编号和显示参数，
+/// 元素操作保持很小；同步时资源按编号单独传，备份仍是这一个库文件。
+const ASSET_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS canvas_asset (
+  asset_id    TEXT PRIMARY KEY,
+  mime        TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  bytes       BLOB NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+";
+
+/// 单个图片资源的上限（导入时已压缩到长边 2048）。
+pub const ASSET_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// 回收资源时的宽限期：这段时间内删掉的图片、刚存的资源不回收（撤销、导入还在用）。
+pub const ASSET_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// 存好的图片资源。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasAsset {
+    pub asset_id: String,
+    pub mime: String,
+    pub size: usize,
+}
+
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some("image/png") }
+    else if bytes.starts_with(b"\xff\xd8\xff") { Some("image/jpeg") }
+    else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("image/gif") }
+    else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") { Some("image/webp") }
+    else { None }
+}
+
+fn asset_id_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn valid_asset_id(id: &str) -> bool { id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+
+fn insert_asset(conn: &Connection, bytes: &[u8], now: i64) -> Result<CanvasAsset, CanvasError> {
+    if bytes.is_empty() || bytes.len() > ASSET_MAX_BYTES {
+        return Err(CanvasError::InvalidAsset(format!("大小应在 1 字节到 {} MB 之间", ASSET_MAX_BYTES / 1024 / 1024)));
+    }
+    let mime = image_mime(bytes).ok_or_else(|| CanvasError::InvalidAsset("只支持 PNG、JPEG、GIF、WebP".into()))?;
+    let asset_id = asset_id_of(bytes);
+    conn.execute(
+        "INSERT OR IGNORE INTO canvas_asset (asset_id, mime, size, bytes, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![asset_id, mime, bytes.len() as i64, bytes, now],
+    )?;
+    Ok(CanvasAsset { asset_id, mime: mime.into(), size: bytes.len() })
+}
+
+/// v4 → v5：把内联在 payload 里的图片（data URL）搬进资源表，payload 改成引用。
+fn move_inline_images(conn: &Connection, now: i64) -> Result<(), CanvasError> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let rows: Vec<(i64, Vec<u8>)> = {
+        let mut stmt = conn.prepare("SELECT rowid, payload FROM canvas_element WHERE kind = 'image'")?;
+        let it = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        it.collect::<Result<_, _>>()?
+    };
+    for (rowid, payload) in rows {
+        let Ok(serde_json::Value::Object(mut meta)) = serde_json::from_slice::<serde_json::Value>(&payload) else { continue };
+        let Some(src) = meta.get("src").and_then(|v| v.as_str()) else { continue };
+        let Some(data) = src.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,")).map(|(_, d)| d) else { continue };
+        let Ok(bytes) = STANDARD.decode(data) else { continue };
+        let Ok(asset) = insert_asset(conn, &bytes, now) else { continue };
+        meta.remove("src");
+        meta.insert("v".into(), 2.into());
+        meta.insert("asset".into(), asset.asset_id.into());
+        let text = serde_json::to_vec(&meta).map_err(|e| CanvasError::InvalidAsset(e.to_string()))?;
+        conn.execute("UPDATE canvas_element SET payload = ?2 WHERE rowid = ?1", params![rowid, text])?;
+    }
+    Ok(())
+}
+
+/// 图片元素必须引用已存的资源（不再接受内联图片）。
+fn check_image_ref(conn: &Connection, e: &Element) -> Result<(), CanvasError> {
+    if e.kind != "image" { return Ok(()); }
+    let bad = || CanvasError::InvalidElement(format!("{} 的图片应引用图片资源", e.element_id));
+    if e.payload.len() > 4096 { return Err(bad()); }
+    let meta: serde_json::Value = serde_json::from_slice(&e.payload).map_err(|_| bad())?;
+    let id = meta.get("asset").and_then(|v| v.as_str()).filter(|id| valid_asset_id(id)).ok_or_else(bad)?;
+    let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM canvas_asset WHERE asset_id = ?1)", [id], |r| r.get(0))?;
+    if exists { Ok(()) } else { Err(bad()) }
+}
+
+/// 新建库：直接建成最新结构。
+fn create_latest(conn: &Connection) -> Result<(), CanvasError> {
+    conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(JOURNAL_SCHEMA)?;
+    conn.execute_batch(ASSET_SCHEMA)?;
+    conn.execute("INSERT OR REPLACE INTO canvas_meta (key, value) VALUES ('device_id', ?1)", [new_id()])?;
+    Ok(())
+}
+
+/// 升级的一步：从 `from` 版升到 `from + 1` 版。每一步只管自己这一版的变化，按顺序执行，全部在同一个事务里。
+/// 以后加字段或加表：在这里加一个分支、把 CANVAS_SCHEMA_VERSION 加一，并在 SCHEMA 里补上（新建库直接是最新结构）。
+fn upgrade_from(conn: &Connection, from: i64) -> Result<(), CanvasError> {
+    match from {
+        // v1 → v2：画布加纸张设置，已有画布保持默认纸张。
+        1 => conn.execute_batch("ALTER TABLE canvas ADD COLUMN paper TEXT;")?,
+        // v2 → v3：画布加代次与格式版本；出站队列重建，旧记录补上操作编号和本库设备号。
+        2 => {
+            let device = new_id();
+            conn.execute_batch(&format!(
+                "ALTER TABLE canvas ADD COLUMN generation INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE canvas ADD COLUMN entity_schema INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE canvas_op_journal RENAME TO canvas_op_journal_v2;
+                 {JOURNAL_SCHEMA}
+                 INSERT INTO canvas_op_journal (seq, op_id, device_id, canvas_id, generation, element_id, op, created_at)
+                   SELECT seq, 'legacy-' || '{device}' || '-' || seq, '{device}', canvas_id, 1, element_id, op, created_at FROM canvas_op_journal_v2;
+                 DROP TABLE canvas_op_journal_v2;
+                 INSERT OR REPLACE INTO canvas_meta (key, value) VALUES ('device_id', '{device}');"
+            ))?;
+        }
+        // v3 → v4：画布加布局（页面与定位点），已有画布保持只有一页。
+        3 => conn.execute_batch("ALTER TABLE canvas ADD COLUMN layout TEXT;")?,
+        // v4 → v5：图片资源表，内联图片搬进去。
+        4 => {
+            conn.execute_batch(ASSET_SCHEMA)?;
+            move_inline_images(conn, now_ms())?;
+        }
+        _ => return Err(CanvasError::UnsupportedSchema(from)),
+    }
+    Ok(())
+}
+
+/// 升级前把库复制一份（`<库文件>.v<旧版本>.bak`），升级出意外时可以拿它恢复。同一版本只保留最近一份。
+fn backup_before_upgrade(conn: &Connection, path: &Path, version: i64) -> Result<(), CanvasError> {
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(format!(".v{version}.bak"));
+    let target = path.with_file_name(name);
+    let _ = std::fs::remove_file(&target);
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
+    Ok(())
+}
+
+const JOURNAL_SCHEMA: &str = "
+CREATE TABLE canvas_op_journal (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+  op_id       TEXT NOT NULL UNIQUE,
+  device_id   TEXT NOT NULL,
+  canvas_id   TEXT NOT NULL,
+  generation  INTEGER NOT NULL DEFAULT 1,
+  element_id  TEXT NOT NULL,
+  op          TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS canvas_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+";
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS canvas (
-  canvas_id   TEXT PRIMARY KEY,
-  title       TEXT NOT NULL,
-  created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL,
-  deleted_at  INTEGER,
-  paper       TEXT
+  canvas_id     TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  deleted_at    INTEGER,
+  paper         TEXT,
+  layout        TEXT,
+  generation    INTEGER NOT NULL DEFAULT 1,
+  entity_schema INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS canvas_element (
   rowid       INTEGER PRIMARY KEY,
@@ -199,13 +454,6 @@ CREATE TABLE IF NOT EXISTS canvas_element (
   UNIQUE (canvas_id, element_id)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS canvas_element_rtree USING rtree(id, min_x, max_x, min_y, max_y);
-CREATE TABLE IF NOT EXISTS canvas_op_journal (
-  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
-  canvas_id   TEXT NOT NULL,
-  element_id  TEXT NOT NULL,
-  op          TEXT NOT NULL,
-  created_at  INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS canvas_writable (
   canvas_id   TEXT PRIMARY KEY
 );
@@ -219,19 +467,116 @@ impl CanvasStore {
         // WAL 下应用崩溃不丢已提交数据；NORMAL 省掉每次提交的强制刷盘，只在系统断电时可能丢最后几次提交。
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        match version {
-            0 => {
-                conn.execute_batch(SCHEMA)?;
-                conn.execute_batch(&format!("PRAGMA user_version = {CANVAS_SCHEMA_VERSION}"))?;
+        if !(0..=CANVAS_SCHEMA_VERSION).contains(&version) {
+            return Err(CanvasError::UnsupportedSchema(version));
+        }
+        if version < CANVAS_SCHEMA_VERSION {
+            if version > 0 { backup_before_upgrade(&conn, path, version)?; }
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let upgraded = if version == 0 { create_latest(&conn) } else { (version..CANVAS_SCHEMA_VERSION).try_for_each(|from| upgrade_from(&conn, from)) }
+                .and_then(|()| conn.execute_batch(&format!("PRAGMA user_version = {CANVAS_SCHEMA_VERSION}; COMMIT;")).map_err(CanvasError::from));
+            if let Err(error) = upgraded {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(error);
             }
-            // v1 → v2：画布表加纸张设置列，已有画布保持默认纸张。
-            1 => {
-                conn.execute_batch(&format!("BEGIN; ALTER TABLE canvas ADD COLUMN paper TEXT; PRAGMA user_version = {CANVAS_SCHEMA_VERSION}; COMMIT;"))?;
-            }
-            CANVAS_SCHEMA_VERSION => {}
-            other => return Err(CanvasError::UnsupportedSchema(other)),
         }
         Ok(Self { conn })
+    }
+
+    /// 存一张图片，返回按内容计算的编号（同一张图重复存只保留一份）。记一条 `asset.put` 出站记录，同步时据此上传。
+    pub fn put_asset(&mut self, bytes: &[u8], now: i64) -> Result<CanvasAsset, CanvasError> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let asset = insert_asset(&tx, bytes, now)?;
+        if tx.changes() > 0 { journal(&tx, "", &asset.asset_id, "asset.put", now)?; }
+        tx.commit()?;
+        Ok(asset)
+    }
+
+    /// 读取图片资源：`(mime, bytes)`；编号无效或不存在时为 `None`。
+    pub fn get_asset(&self, asset_id: &str) -> Result<Option<(String, Vec<u8>)>, CanvasError> {
+        if !valid_asset_id(asset_id) { return Ok(None); }
+        Ok(self.conn.query_row("SELECT mime, bytes FROM canvas_asset WHERE asset_id = ?1", [asset_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// 回收没有引用的图片资源，返回删掉的个数（清空回收站时调用）。
+    ///
+    /// 仍算引用的：未删画布里的图片元素，以及最近 [`ASSET_GRACE_MS`] 内才删的图片元素（打开着的画布还能撤销）。
+    /// 最近才存、还没放上画布的资源也保留（导入进行中）。资源按内容编号，删掉后再导入同一张图会重新存。
+    pub fn purge_unreferenced_assets(&mut self, now: i64) -> Result<usize, CanvasError> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let since = now - ASSET_GRACE_MS;
+        let removed = tx.execute(
+            "DELETE FROM canvas_asset WHERE created_at < ?1 AND asset_id NOT IN (
+               SELECT json_extract(CAST(e.payload AS TEXT), '$.asset') FROM canvas_element e
+               JOIN canvas c ON c.canvas_id = e.canvas_id
+               WHERE e.kind = 'image' AND c.deleted_at IS NULL AND (e.deleted_at IS NULL OR e.deleted_at >= ?1)
+                 AND json_valid(CAST(e.payload AS TEXT)) AND json_extract(CAST(e.payload AS TEXT), '$.asset') IS NOT NULL
+             )",
+            [since],
+        )?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// 本库的设备号（同步时标记操作来自哪台设备）。
+    pub fn device_id(&self) -> Result<String, CanvasError> {
+        Ok(self.conn.query_row("SELECT value FROM canvas_meta WHERE key = 'device_id'", [], |r| r.get(0))?)
+    }
+
+    /// 换一个新的设备号。从备份恢复出的库要调用，避免与原设备共用一个号。已有队列记录保留原设备号。
+    pub fn reset_device_id(&mut self) -> Result<String, CanvasError> {
+        let device = new_id();
+        self.conn.execute("INSERT OR REPLACE INTO canvas_meta (key, value) VALUES ('device_id', ?1)", params![device])?;
+        Ok(device)
+    }
+
+    /// 库绑定的工作空间；没绑定时为 `None`。
+    pub fn workspace_id(&self) -> Result<Option<String>, CanvasError> {
+        Ok(self.conn.query_row("SELECT value FROM canvas_meta WHERE key = 'workspace_id'", [], |r| r.get(0)).optional()?)
+    }
+
+    /// 绑定工作空间：第一次调用时记下，以后必须一致，否则拒绝（防止把别的工作空间的画布混进来）。
+    pub fn bind_workspace(&mut self, workspace_id: &str) -> Result<(), CanvasError> {
+        if workspace_id.is_empty() { return Err(CanvasError::WorkspaceMismatch); }
+        match self.workspace_id()? {
+            Some(bound) if bound == workspace_id => Ok(()),
+            Some(_) => Err(CanvasError::WorkspaceMismatch),
+            None => {
+                self.conn.execute("INSERT INTO canvas_meta (key, value) VALUES ('workspace_id', ?1)", params![workspace_id])?;
+                Ok(())
+            }
+        }
+    }
+
+    /// 把库从工作空间 `from` 转给 `to`：只有当前确实绑定在 `from` 时才允许（手机未配对时画的画布，配对后并入新工作空间）。
+    pub fn rebind_workspace(&mut self, from: &str, to: &str) -> Result<(), CanvasError> {
+        if to.is_empty() || self.workspace_id()?.as_deref() != Some(from) {
+            return Err(CanvasError::WorkspaceMismatch);
+        }
+        self.conn.execute("UPDATE canvas_meta SET value = ?1 WHERE key = 'workspace_id'", params![to])?;
+        Ok(())
+    }
+
+    /// 出站队列中 `after_seq` 之后的记录，按序号从小到大，最多 `limit` 条（供同步引擎读取）。
+    pub fn journal_after(&self, after_seq: i64, limit: usize) -> Result<Vec<JournalEntry>, CanvasError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT seq, op_id, device_id, canvas_id, generation, element_id, op, created_at
+             FROM canvas_op_journal WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![after_seq, limit], |r| {
+            Ok(JournalEntry {
+                seq: r.get(0)?,
+                op_id: r.get(1)?,
+                device_id: r.get(2)?,
+                canvas_id: r.get(3)?,
+                generation: r.get(4)?,
+                element_id: r.get(5)?,
+                op: r.get(6)?,
+                created_at: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// 新建画布。可写画布已满时拒绝，并提示开通会员。
@@ -264,6 +609,7 @@ impl CanvasStore {
         if has_list {
             tx.execute("INSERT OR IGNORE INTO canvas_writable (canvas_id) VALUES (?1)", params![canvas_id])?;
         }
+        journal(&tx, canvas_id, "", "canvas.create", now)?;
         tx.commit()?;
         Ok(())
     }
@@ -275,13 +621,15 @@ impl CanvasStore {
             None => None,
         };
         let mut stmt = self.conn.prepare(
-            "SELECT canvas_id, title, created_at, updated_at, paper FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
+            "SELECT canvas_id, title, created_at, updated_at, paper, layout FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
         )?;
         let rows = stmt.query_map([], |r| {
             let paper: Option<String> = r.get(4)?;
             // 读不懂的纸张设置（例如以后的新字段）按默认纸张显示，不影响打开画布。
             let paper = paper.and_then(|text| serde_json::from_str(&text).ok());
-            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper })
+            let layout: Option<String> = r.get(5)?;
+            let layout = layout.and_then(|text| serde_json::from_str(&text).ok());
+            Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper, layout })
         })?;
         let mut out = Vec::new();
         for row in rows {
@@ -316,32 +664,55 @@ impl CanvasStore {
         if title.is_empty() || title.chars().count() > CANVAS_TITLE_MAX {
             return Err(CanvasError::InvalidTitle { max: CANVAS_TITLE_MAX });
         }
-        let changed = self.conn.execute(
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
             "UPDATE canvas SET title = ?2 WHERE canvas_id = ?1 AND deleted_at IS NULL",
             params![canvas_id, title],
         )?;
         if changed == 0 { return Err(CanvasError::CanvasNotFound); }
+        journal(&tx, canvas_id, "", "canvas.rename", now_ms())?;
+        tx.commit()?;
         Ok(title.to_owned())
     }
 
     /// 更换纸张。和改名一样不算编辑：不改更新时间，只读画布也可以换。
     pub fn set_paper(&mut self, canvas_id: &str, paper: &CanvasPaper) -> Result<CanvasPaper, CanvasError> {
         let text = CanvasPaper::encode(Some(paper))?;
-        let changed = self.conn.execute(
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
             "UPDATE canvas SET paper = ?2 WHERE canvas_id = ?1 AND deleted_at IS NULL",
             params![canvas_id, text],
         )?;
         if changed == 0 { return Err(CanvasError::CanvasNotFound); }
+        journal(&tx, canvas_id, "", "canvas.paper", now_ms())?;
+        tx.commit()?;
         Ok(text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| paper.clone()))
     }
 
-    /// 删除画布（进「最近删除」），释放可写名额。
+    /// 保存布局（页面与定位点）。加页、删页、改定位点属于对画布的编辑，只读画布拒绝。
+    pub fn set_layout(&mut self, canvas_id: &str, layout: &CanvasLayout, now: i64, quota: &dyn CanvasQuota) -> Result<CanvasLayout, CanvasError> {
+        let text = layout.encode()?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !canvas_exists(&tx, canvas_id)? { return Err(CanvasError::CanvasNotFound); }
+        if let Some(limit) = quota.writable_limit() {
+            if !writable_ids(&tx, limit)?.iter().any(|id| id == canvas_id) { return Err(CanvasError::ReadOnly { limit }); }
+        }
+        tx.execute("UPDATE canvas SET layout = ?2, updated_at = ?3 WHERE canvas_id = ?1", params![canvas_id, text, now])?;
+        journal(&tx, canvas_id, "", "canvas.layout", now)?;
+        tx.commit()?;
+        Ok(layout.clone())
+    }
+
+    /// 删除画布，释放可写名额；顺带回收不再有引用的图片资源（见 [`Self::purge_unreferenced_assets`]）。
     pub fn delete_canvas(&mut self, canvas_id: &str, now: i64) -> Result<(), CanvasError> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute("UPDATE canvas SET deleted_at = ?2 WHERE canvas_id = ?1 AND deleted_at IS NULL", params![canvas_id, now])?;
         if changed == 0 { return Err(CanvasError::CanvasNotFound); }
         tx.execute("DELETE FROM canvas_writable WHERE canvas_id = ?1", params![canvas_id])?;
+        journal(&tx, canvas_id, "", "canvas.delete", now)?;
         tx.commit()?;
+        // 回收失败不影响删除结果（画布已经删掉），下次删除或清空回收站时再回收。
+        let _ = self.purge_unreferenced_assets(now);
         Ok(())
     }
 
@@ -368,10 +739,7 @@ impl CanvasStore {
                     ElementOp::Update { element } => (&element.element_id, "update"),
                     ElementOp::Delete { element_id, .. } => (element_id, "delete"),
                 };
-                tx.execute(
-                    "INSERT INTO canvas_op_journal (canvas_id, element_id, op, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![canvas_id, element_id, name, now],
-                )?;
+                journal(&tx, canvas_id, element_id, name, now)?;
             } else {
                 report.ignored += 1;
             }
@@ -411,6 +779,25 @@ impl CanvasStore {
     }
 }
 
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// 记一条出站队列：带新操作编号、本库设备号和画布当前代次。
+fn journal(conn: &Connection, canvas_id: &str, element_id: &str, op: &str, now: i64) -> Result<(), CanvasError> {
+    conn.execute(
+        "INSERT INTO canvas_op_journal (op_id, device_id, canvas_id, generation, element_id, op, created_at)
+         VALUES (?1, (SELECT value FROM canvas_meta WHERE key = 'device_id'),
+                 ?2, COALESCE((SELECT generation FROM canvas WHERE canvas_id = ?2), 1), ?3, ?4, ?5)",
+        params![new_id(), canvas_id, element_id, op, now],
+    )?;
+    Ok(())
+}
+
 fn canvas_exists(conn: &Connection, canvas_id: &str) -> Result<bool, CanvasError> {
     Ok(conn
         .query_row("SELECT 1 FROM canvas WHERE canvas_id = ?1 AND deleted_at IS NULL", params![canvas_id], |_| Ok(()))
@@ -443,6 +830,7 @@ fn check(element: &Element) -> Result<(), CanvasError> {
 
 fn add(conn: &Connection, canvas_id: &str, e: &Element) -> Result<bool, CanvasError> {
     check(e)?;
+    check_image_ref(conn, e)?;
     let inserted = conn.execute(
         "INSERT OR IGNORE INTO canvas_element (canvas_id, element_id, kind, z, min_x, min_y, max_x, max_y, payload, version)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -459,6 +847,7 @@ fn add(conn: &Connection, canvas_id: &str, e: &Element) -> Result<bool, CanvasEr
 
 fn update(conn: &Connection, canvas_id: &str, e: &Element) -> Result<bool, CanvasError> {
     check(e)?;
+    check_image_ref(conn, e)?;
     let current = conn
         .query_row(
             "SELECT rowid, kind, version FROM canvas_element WHERE canvas_id = ?1 AND element_id = ?2 AND deleted_at IS NULL",

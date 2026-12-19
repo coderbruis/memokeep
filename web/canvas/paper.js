@@ -38,6 +38,24 @@
     return 0.299 * r + 0.587 * g + 0.114 * b < 110;
   }
 
+  let patternCache = { key: '', tile: null };
+  function getDotTile(guide, gap) {
+    const size = Math.max(8, Math.round(gap));
+    const key = `dots|${guide}|${size}`;
+    if (patternCache.key === key && patternCache.tile) return { tile: patternCache.tile, g: size };
+    if (typeof document === 'undefined') return null;
+    const tile = document.createElement('canvas');
+    tile.width = size;
+    tile.height = size;
+    const tctx = tile.getContext('2d');
+    if (!tctx) return null;
+    const d = Math.max(1, Math.min(2.2, gap / 14));
+    tctx.fillStyle = guide;
+    tctx.fillRect(0, 0, d, d);
+    patternCache = { key, tile };
+    return { tile, g: size };
+  }
+
   /**
    * 在 ctx 上画纸张，view 为 { x, y, z }（世界 → 屏幕：屏幕 = 世界 × z + x）。
    * 屏幕上的辅助线间隔太小（< 6 px）时不画辅助线，只画底色。
@@ -47,17 +65,44 @@
     ctx.fillRect(0, 0, width, height);
     if (paper.kind === 'blank') return;
     const gap = paper.spacing * view.z;
-    if (gap < 6) return;
+    // 缩得很小时底纹逐渐变淡而不是突然消失，缩放过程中和松手后看起来一致。
+    if (gap < 3) return;
+    const fade = Math.min(1, Math.max(0.3, (gap - 3) / 6));
+    ctx.save();
+    ctx.globalAlpha *= fade;
+    try { drawGuides(ctx, paper, view, width, height, gap); } finally { ctx.restore(); }
+  }
+  function drawGuides(ctx, paper, view, width, height, gap) {
     const ox = ((view.x % gap) + gap) % gap, oy = ((view.y % gap) + gap) % gap;
-    ctx.fillStyle = paper.guide;
     if (paper.kind === 'dots') {
+      const cached = getDotTile(paper.guide, gap);
+      if (cached && typeof ctx.createPattern === 'function') {
+        const pat = ctx.createPattern(cached.tile, 'repeat');
+        if (pat) {
+          const ratio = gap / cached.g;
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.scale(ratio, ratio);
+          ctx.fillStyle = pat;
+          ctx.fillRect(-ox / ratio, -oy / ratio, (width + gap) / ratio, (height + gap) / ratio);
+          ctx.restore();
+          return;
+        }
+      }
+      ctx.fillStyle = paper.guide;
       const d = Math.max(1, Math.min(2.2, gap / 14));
       for (let x = ox; x < width; x += gap) for (let y = oy; y < height; y += gap) ctx.fillRect(x - d / 2, y - d / 2, d, d);
       return;
     }
-    const line = 1;
-    for (let y = oy; y < height; y += gap) ctx.fillRect(0, Math.round(y) - line / 2, width, line);
-    if (paper.kind === 'grid') for (let x = ox; x < width; x += gap) ctx.fillRect(Math.round(x) - line / 2, 0, line, height);
+    // 线条与网格：单次 beginPath + stroke，严格按精确浮点 gap 绘制，零相位漂移且极快。
+    ctx.save();
+    ctx.strokeStyle = paper.guide;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = oy; y < height; y += gap) { const py = Math.floor(y) + 0.5; ctx.moveTo(0, py); ctx.lineTo(width, py); }
+    if (paper.kind === 'grid') for (let x = ox; x < width; x += gap) { const px = Math.floor(x) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, height); }
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** CSS 背景（列表封面、对话框预览用）；scale 为预览相对实际大小的比例。 */

@@ -19,10 +19,19 @@
       const note = NS.readNote(e);
       if (note) notes.push({ x: e.bounds.minX, y: e.bounds.minY, w: note.w, h: note.collapsed ? NS.NOTE_HEAD : note.h, note });
     }
+    // 图片：和笔画按层级交错绘制；先解码好，导出时同步画。
+    const images = [];
+    if (NS.readImage) for (const e of all) if (e.kind === NS.IMAGE_KIND) {
+      const meta = NS.readImage(e);
+      if (!meta) continue;
+      const getAsset = id => (typeof store.getAsset === 'function' ? store.getAsset(id) : null);
+      // SVG 里内嵌图片数据；PNG 直接画解码好的图片。
+      images.push({ z: e.z, id: e.elementId, bounds: e.bounds, meta: { ...meta, href: await NS.imageDataUrl(meta, getAsset) }, img: await NS.loadImage(meta, getAsset) });
+    }
     const strokes = [];
     for (let i = 0; i < elements.length; i += BATCH) {
       const rendered = await ink.render(elements.slice(i, i + BATCH).map(e => e.payload));
-      for (const r of rendered) if (r && r.polygon && r.polygon.length >= 6) strokes.push(r);
+      rendered.forEach((r, k) => { if (r && r.polygon && r.polygon.length >= 6) strokes.push({ ...r, z: elements[i + k].z, id: elements[i + k].elementId }); });
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const { polygon } of strokes) {
@@ -44,7 +53,14 @@
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
       minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + n.h + 8);
     }
-    return { strokes, notes, bounds: strokes.length || notes.length ? { minX, minY, maxX, maxY } : null };
+    for (const { bounds: b } of images) {
+      minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
+      minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
+    }
+    // 笔画和图片按层级排成一条绘制顺序（与编辑器一致）。
+    const layers = [...strokes.map(s => ({ stroke: s, z: s.z, id: s.id })), ...images.map(m => ({ image: m, z: m.z, id: m.id }))]
+      .sort((a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { strokes, images, layers, notes, bounds: strokes.length || notes.length || images.length ? { minX, minY, maxX, maxY } : null };
   }
 
   // ---------- 便利贴 ----------
@@ -160,7 +176,10 @@
   function toSvg(data, { margin = 32, background = PAPER } = {}) {
     if (!data.bounds) throw new Error('画布还是空的');
     const f = frame(data.bounds, margin);
-    const paths = data.strokes.map(({ tool, color, polygon }) => {
+    const layers = data.layers || data.strokes.map(stroke => ({ stroke }));
+    const paths = layers.map(layer => {
+      if (layer.image) return NS.imageSvg(layer.image.bounds, layer.image.meta, f.x, f.y);
+      const { tool, color, polygon } = layer.stroke;
       const look = NS.APPEARANCE[tool] || {};
       // 颗粒在矢量图里画不出来，按颗粒强度再淡一点近似。
       const opacity = ((color & 255) / 255) * (look.alpha ?? 1) * (look.grain ? 1 - 0.2 * look.grain : 1);
@@ -180,7 +199,11 @@
     const ctx = canvas.getContext('2d');
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     ctx.setTransform(scale, 0, 0, scale, -f.x * scale, -f.y * scale);
-    for (const { tool, color, polygon } of data.strokes) NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
+    for (const layer of data.layers || data.strokes.map(stroke => ({ stroke }))) {
+      if (layer.image) { NS.drawCanvasImage(ctx, layer.image.bounds, layer.image.meta, layer.image.img); continue; }
+      const { tool, color, polygon } = layer.stroke;
+      NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
+    }
     for (const n of data.notes || []) paintNote(ctx, n);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }

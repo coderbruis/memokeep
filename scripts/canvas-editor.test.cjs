@@ -150,3 +150,128 @@ test('画布纸张：校验规整、内存存储保存与更换（不改更新�
   assert.equal(list[0].canvasId, 'b', '换纸不算编辑');
   await assert.rejects(store.setPaper('missing', saved), error => error.code === 'NOT_FOUND');
 });
+
+test('画布图片：读取校验、旋转翻转的绘制和 SVG、导出按层级与笔画交错', async () => {
+  const context = vm.createContext({ Uint8Array, Math, Number, Date, TextDecoder, TextEncoder, JSON });
+  for (const f of ['tools.js', 'canvas-image.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context);
+  const NS = context.MemoKeepCanvas;
+  const enc = new TextEncoder();
+  const image = meta => ({ elementId: 'i', kind: 'image', z: 'b', bounds: box(0, 0, 40, 20), payload: enc.encode(JSON.stringify(meta)), version: '1@t' });
+  const src = 'data:image/png;base64,AAAA';
+  assert.deepEqual(plain(NS.readImage(image({ src, nw: 4, nh: 2, flipX: 1, rot: 45 }))), { v: 1, src, nw: 4, nh: 2, flipX: true, flipY: false, rot: 0, extra: {} });
+  assert.equal(NS.readImage(image({ src: 'https://example.com/a.png', nw: 1, nh: 1 })), null, '只接受内嵌的 data URL，不加载外部地址');
+  assert.equal(NS.readImage({ ...image({}), payload: enc.encode('not json') }), null);
+  // 旋转 90° 时包围盒 40×20 对应图片本身 20×40：以中心为原点画。
+  const calls = [];
+  const ctx = new Proxy({}, { get: (_, k) => (...a) => calls.push([k, ...a]), set: () => true });
+  NS.drawCanvasImage(ctx, box(0, 0, 40, 20), { rot: 90, flipX: true, flipY: false }, { tag: 'img' });
+  assert.deepEqual(calls.find(c => c[0] === 'translate').slice(1), [20, 10]);
+  assert.deepEqual(calls.find(c => c[0] === 'scale').slice(1), [-1, 1]);
+  assert.deepEqual(calls.find(c => c[0] === 'drawImage').slice(2), [-10, -20, 20, 40]);
+  const svgText = NS.imageSvg(box(10, 10, 50, 30), { src, rot: 180, flipX: false, flipY: true }, 10, 10);
+  assert.match(svgText, /translate\(20 10\) rotate\(180\) scale\(1 -1\)/);
+  assert.match(svgText, /width="40" height="20"/);
+  // 导出：图片解码后和笔画按层级排序。
+  vm.runInContext(fs.readFileSync(path.join(dir, 'canvas-export.js'), 'utf8'), context);
+  NS.loadImage = async () => ({ tag: 'img' });
+  const store = { queryViewport: async () => [
+    { ...el('s2', box(0, 0, 5, 5), 'c'), kind: 'stroke' }, image({ src, nw: 4, nh: 2 }), { ...el('s1', box(0, 0, 5, 5), 'a'), kind: 'stroke' }] };
+  const ink = { render: async payloads => payloads.map(() => ({ polygon: [0, 0, 5, 0, 5, 5], tool: 0, color: 0xff })) };
+  const data = await NS.collectStrokes(store, ink, 'c');
+  assert.deepEqual(plain(data.layers.map(l => l.id)), ['s1', 'i', 's2']);
+  assert.deepEqual(plain(data.bounds), box(0, 0, 40, 20));
+});
+
+test('画布布局：页面集合、补页、空位，布局校验与内存存储保存', async () => {
+  const NS = load('tools.js', 'paper.js', 'memory-store.js', 'canvas-pages.js');
+  const pages = NS.createPages(null);
+  assert.equal(pages.size, 1, '旧画布只有 (0,0) 一页');
+  assert.equal(pages.at(10, 10).c, 0);
+  assert.equal(pages.at(-1, 10), null);
+  assert.equal(pages.add(1, 0), true);
+  assert.equal(pages.add(1, 0), false, '重复加页没有变化');
+  assert.equal(pages.cover(box(-10, 10, 5, 20)), true, '内容落到纸外时自动补页');
+  assert.equal(pages.has(-1, 0), true);
+  assert.equal(pages.cover(box(0, 0, 5, 5)), false);
+  assert.deepEqual(plain(pages.bounds()), box(-NS.PAGE_W, 0, 2 * NS.PAGE_W, NS.PAGE_H));
+  assert.equal(pages.slots().length, 8, '一行 3 页：上下各 3 个、左右各 1 个空位');
+  assert.deepEqual(plain(pages.toPages().sort()), [[-1, 0], [0, 0], [1, 0]]);
+
+  assert.throws(() => NS.normalizeLayout({ pages: [] }), e => e.code === 'INVALID_DATA');
+  assert.throws(() => NS.normalizeLayout({ pages: [[0, 0], [0, 0]] }), /页面重复/);
+  assert.throws(() => NS.normalizeLayout({ pages: [[0, 0]], anchors: [{ id: 'a', name: '', wx: 0, wy: 0, z: 0 }] }), /定位点位置无效/);
+  const clean = NS.normalizeLayout({ pages: [[0, 0]], anchors: [{ id: 'a', name: 'x', wx: 1, wy: 2, z: 1, extra: true }] });
+  assert.deepEqual(plain(clean.anchors[0]), { id: 'a', name: 'x', wx: 1, wy: 2, z: 1, extra: true }, '不认识的字段保留');
+
+  const store = NS.createMemoryCanvasStore();
+  await store.createCanvas('c', '画布');
+  assert.equal((await store.listCanvases())[0].layout, null);
+  await store.setLayout('c', { pages: [[0, 0], [0, 1]], anchors: [] });
+  assert.deepEqual(plain((await store.listCanvases())[0].layout), { pages: [[0, 0], [0, 1]], anchors: [] });
+});
+
+test('画布图片资源：按内容编号（与 Rust 版同为 SHA-256）、只存一份、元素只引用编号', async () => {
+  const context = vm.createContext({ Uint8Array, Math, Number, Date, TextDecoder, TextEncoder, JSON, crypto: globalThis.crypto, atob: globalThis.atob });
+  for (const f of ['tools.js', 'paper.js', 'memory-store.js', 'canvas-image.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context);
+  const NS = context.MemoKeepCanvas;
+  const png = Buffer.from('\x89PNG\r\n\x1a\nfake-png-bytes', 'latin1');
+  const data = png.toString('base64');
+  const expected = require('node:crypto').createHash('sha256').update(png).digest('hex');
+  const store = NS.createMemoryCanvasStore();
+  const a = await store.putAsset(data), b = await store.putAsset(data);
+  assert.equal(a.assetId, expected);
+  assert.deepEqual(plain(a), plain(b));
+  assert.equal(a.mime, 'image/png');
+  assert.deepEqual(plain(await store.getAsset(a.assetId)), { assetId: expected, mime: 'image/png', data });
+  assert.equal(await store.getAsset('0'.repeat(64)), null);
+  await assert.rejects(store.putAsset(Buffer.from('hello').toString('base64')), e => e.code === 'INVALID_DATA');
+  const enc = new TextEncoder();
+  const image = NS.readImage({ payload: enc.encode(JSON.stringify({ v: 2, asset: expected, nw: 4, nh: 2, rot: 270, extra: 1 })) });
+  assert.deepEqual(plain(image), { v: 2, asset: expected, nw: 4, nh: 2, flipX: false, flipY: false, rot: 270, extra: { extra: 1 } });
+  assert.deepEqual(plain(NS.imageMeta(image)), { v: 2, asset: expected }, '写回 payload 时只有编号，不带图片数据');
+  assert.equal(NS.readImage({ payload: enc.encode(JSON.stringify({ v: 2, asset: '../x', nw: 1, nh: 1 })) }), null);
+  assert.equal(await NS.imageDataUrl(image, id => store.getAsset(id)), `data:image/png;base64,${data}`);
+});
+
+test('新版本加的字段：布局、定位点、图片读进来再写回都不丢', () => {
+  const context = vm.createContext({ Uint8Array, Math, Number, Date, TextDecoder, TextEncoder, JSON });
+  for (const f of ['tools.js', 'paper.js', 'canvas-pages.js', 'canvas-image.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context);
+  const NS = context.MemoKeepCanvas;
+  const layout = plain(NS.normalizeLayout({ pages: [[0, 0]], mode: 'infinite', anchors: [{ id: 'a', name: 'x', wx: 1, wy: 2, z: 1, color: 'red' }] }));
+  assert.equal(layout.mode, 'infinite');
+  assert.equal(layout.anchors[0].color, 'red');
+  assert.throws(() => NS.normalizeLayout({ pages: [[0, 0]], blob: 'x'.repeat(70 * 1024) }), /过大/);
+  const id = 'a'.repeat(64);
+  const meta = NS.readImage({ payload: new TextEncoder().encode(JSON.stringify({ v: 2, asset: id, nw: 4, nh: 2, crop: [0, 0, 1, 1] })) });
+  assert.deepEqual(plain(meta.extra), { crop: [0, 0, 1, 1] }, '图片的未知字段留在 extra 里，编辑器写回时带上');
+});
+
+test('指针操作登记：cancelAll 放弃全部进行中的操作，close 只注销', () => {
+  const NS = load('canvas-viewport.js');
+  const sessions = NS.createSessions();
+  const log = [];
+  const drag = sessions.open('note-drag', () => log.push('drag'));
+  sessions.open('image-hold', () => log.push('hold'));
+  const done = sessions.open('image-drag', () => log.push('never'));
+  done.close();
+  assert.equal(sessions.has('image-hold'), true);
+  assert.equal(sessions.has('image-drag'), false);
+  sessions.cancelAll();
+  assert.deepEqual(log, ['drag', 'hold']);
+  drag.cancel();
+  assert.deepEqual(log, ['drag', 'hold'], '已放弃的不再执行第二次');
+  assert.equal(sessions.has('note-drag'), false);
+});
+
+test('工具栏、便利贴、图片模块各自注册到命名空间，便利贴格式定义仍可供导出使用', () => {
+  const context = vm.createContext({ Uint8Array, Math, Number, Date, TextDecoder, TextEncoder, atob, btoa });
+  for (const f of ['tools.js', 'canvas-viewport.js', 'canvas-toolbar.js', 'canvas-notes.js', 'canvas-image-edit.js', 'canvas-editor.js']) {
+    vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context);
+  }
+  const NS = context.MemoKeepCanvas;
+  for (const name of ['mountToolbar', 'mountNotes', 'mountImageEditor', 'mountCanvasEditor', 'toolbarMarkup', 'readNote']) assert.equal(typeof NS[name], 'function', name);
+  assert.match(NS.toolbarMarkup(), /mkc-toolbar/);
+  const note = NS.readNote({ payload: new TextEncoder().encode(JSON.stringify({ text: 'hi', w: 10 })) });
+  assert.equal(note.text, 'hi');
+  assert.equal(note.w, 140, '宽度不小于最小值');
+});

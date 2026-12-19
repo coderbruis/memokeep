@@ -7,6 +7,7 @@ use thiserror::Error;
 
 pub mod backup;
 pub mod canvas;
+pub mod canvas_api;
 pub mod canvas_backup;
 pub mod images;
 pub mod pomodoro;

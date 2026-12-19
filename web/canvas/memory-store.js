@@ -16,6 +16,7 @@
 
   function createMemoryCanvasStore() {
     const canvases = new Map();
+    const assets = new Map(); // assetId → { mime, data(base64) }
 
     function canvas(id) {
       const c = canvases.get(id);
@@ -26,7 +27,7 @@
     return {
       async listCanvases() {
         return [...canvases.values()].filter(c => !c.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt)
-          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true, paper: c.paper ? { ...c.paper } : null }));
+          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true, paper: c.paper ? { ...c.paper } : null, layout: c.layout ? JSON.parse(JSON.stringify(c.layout)) : null }));
       },
       /** 第三个参数是纸张设置（paper.js 的格式，可省略）；为兼容旧调用，传数字时当作时间。 */
       async createCanvas(canvasId, title, paper = null, now = Date.now()) {
@@ -40,6 +41,23 @@
         const c = canvas(canvasId);
         c.paper = NS.normalizePaper(paper);
         return { ...c.paper };
+      },
+      /** 保存布局（页面与定位点），校验规则同 Rust 版。 */
+      async setLayout(canvasId, layout) {
+        const c = canvas(canvasId);
+        c.layout = NS.normalizeLayout(layout);
+        c.updatedAt = Date.now();
+        return JSON.parse(JSON.stringify(c.layout));
+      },
+      /** 图片资源：按内容编号，同一张图只存一份。 */
+      async putAsset(data) {
+        const a = await NS.imageAssetOf(data);
+        if (!assets.has(a.assetId)) assets.set(a.assetId, { mime: a.mime, data: a.data });
+        return { assetId: a.assetId, mime: a.mime, size: a.size };
+      },
+      async getAsset(assetId) {
+        const a = assets.get(assetId);
+        return a ? { assetId, mime: a.mime, data: a.data } : null;
       },
       /** 可写名单只在 Rust 版有意义（限额）；内存版所有画布都可写。 */
       async chooseWritable() {},
