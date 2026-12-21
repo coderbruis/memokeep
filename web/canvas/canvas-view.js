@@ -36,13 +36,13 @@
         <div class="mk-canvas-head">
           <h1>全部画布</h1>
           <span class="mk-canvas-quota" hidden><i><b></b></i><span></span></span>
-          <input type="search" class="mk-canvas-search" placeholder="搜索画布" aria-label="搜索画布">
           <div class="mk-canvas-sort" role="group" aria-label="排序">
             <button type="button" data-sort="updated" class="on">最近修改</button><button type="button" data-sort="title">名称</button>
           </div>
         </div>
         <p class="mk-canvas-sub"></p>
         <p class="mk-canvas-notice" hidden></p>
+        <div data-canvas-library></div>
         <div class="mk-canvas-grid" role="list"></div>
         <div class="mk-canvas-menu" role="menu" hidden></div>
       </div>
@@ -88,13 +88,13 @@
       return `background-color:${css.backgroundColor};background-image:${css.backgroundImage};background-size:${css.backgroundSize};background-position:${css.backgroundPosition}`;
     }
     /** 文稿库网格：第一格是「新建」，其余按排序和搜索显示，封面是画布缩略图。 */
+    const state = {};
     function renderGrid() {
-      const query = $('.mk-canvas-search').value.trim().toLowerCase();
-      const list = canvases.filter(c => !query || c.title.toLowerCase().includes(query));
+      const list = [...canvases];
       if (sortBy === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
       else list.sort((a, b) => b.updatedAt - a.updatedAt);
       const tiles = list.map(c => `
-        <article class="mk-canvas-card${c.writable ? '' : ' is-readonly'}" role="listitem" data-id="${escapeHtml(c.canvasId)}" tabindex="0" title="${escapeHtml(c.title)}">
+        <article data-library-card="${escapeHtml(c.canvasId)}" class="mk-canvas-card${c.writable ? '' : ' is-readonly'}" role="listitem" data-id="${escapeHtml(c.canvasId)}" tabindex="0" title="${escapeHtml(c.title)}">
           <div class="mk-canvas-thumb" style="${paperStyle(c)}">${BOARD_ICON}</div>
           <div class="mk-canvas-meta">
             <div class="mk-canvas-name"><strong>${escapeHtml(c.title)}</strong>
@@ -102,12 +102,12 @@
             <span>${formatTime(c.updatedAt)}${c.writable ? '' : '<em>只读</em>'}</span>
           </div>
         </article>`).join('');
-      const empty = query && !list.length ? `<p class="mk-canvas-empty">没有找到「${escapeHtml(query)}」</p>` : '';
-      $('.mk-canvas-grid').innerHTML = (query ? '' : `
+      $('.mk-canvas-grid').innerHTML = `
         <button type="button" class="mk-canvas-card mk-canvas-new" role="listitem" data-act="new">
           <div class="mk-canvas-thumb"><span>＋</span></div>
           <div class="mk-canvas-meta"><div class="mk-canvas-name"><strong>新建画布</strong></div><span>${canvases.length ? '' : '开始自由书写'}</span></div>
-        </button>`) + tiles + empty;
+        </button>` + tiles;
+      NS.mountCanvasLibrary(home, { store, canvases, state, toast, onOpen: board.openById });
     }
 
     function setMenu(card, anchor) {
@@ -177,7 +177,7 @@
 
     async function create() {
       let id;
-      try { id = await NS.createCanvasWithDialog(store, { placeholder: `画布 ${canvases.length + 1}` }); } catch (error) {
+      try { id = await NS.createCanvasWithDialog(store, { folder: state.folder, placeholder: `画布 ${canvases.length + 1}` }); } catch (error) {
         // 正在画布里时列表上的提示看不到，改用提示条。
         if (board.current) toast(error.message, true); else showNotice(error.message);
         return;
@@ -196,7 +196,7 @@
     }
     function rename(info) {
       const label = view.querySelector(`.mk-canvas-card[data-id="${CSS.escape(info.canvasId)}"] .mk-canvas-name strong`);
-      if (label) NS.renameCanvasInPlace(label, info, { store, toast, onDone: () => { board.update(info); renderSidebar(); } });
+      if (label) NS.renameCanvasInPlace(label, info, { store, toast, onDone: () => { board.update(info); renderSidebar(); renderGrid(); loadThumbnails(); } });
     }
     function open(id) {
       if (NS.CANVAS_NO_WASM) { showNotice(''); return; }
@@ -242,7 +242,6 @@
     view.addEventListener('pointerdown', event => {
       if (!event.target.closest('.mk-canvas-menu, .mk-canvas-more')) setMenu(null);
     });
-    $('.mk-canvas-search').addEventListener('input', () => { renderGrid(); loadThumbnails(); });
     $('.mk-canvas-sort').addEventListener('click', event => {
       const btn = event.target.closest('[data-sort]');
       if (!btn) return;
@@ -266,7 +265,7 @@
       refresh,
       openById,
       /** 回到画布列表（侧栏「全部画布」）。 */
-      home: async () => { await board.close(); await refresh(); },
+      home: async () => { if (await board.close()) await refresh(); },
       create,
       flush: () => board.flush(),
       /** 页面显示时调用。 */
@@ -288,7 +287,10 @@
       const now = !view.classList.contains('hidden');
       if (now === visible) return;
       visible = now;
-      if (now) page.show(); else page.hide();
+      if (now) page.show();
+      else page.hide().then(closed => {
+        if (!closed && !visible && page.current) sidebar.showView?.();
+      });
     };
     new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ['class'] });
     // 恢复备份（或撤销恢复）会整体替换画布库：重新读取画布列表。恢复在设置页进行，此时编辑器已关闭。
@@ -305,6 +307,7 @@
     sidebar.create?.addEventListener('click', () => { showView(); page.create(); });
     // 已在画布页面时再点「全部画布」：关掉正在编辑的画布，回到列表。
     sidebar.home?.addEventListener('click', () => { if (visible && page.current) page.home(); });
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) void page.flush(); });
     sync();
     if (!visible) page.refresh();
     return () => page;
@@ -328,7 +331,7 @@
       const view = doc.getElementById('canvasView');
       if (!view) return;
       const navButton = doc.querySelector('nav .nav[data-view="canvas"]');
-      attachCanvasPage(view, {
+      const getPage = attachCanvasPage(view, {
         toast: appToast,
         sidebar: {
           list: doc.getElementById('canvasNavList'),
@@ -338,6 +341,7 @@
           showView: () => navButton?.click(),
         },
       });
+      NS.flushForWindowClose = () => getPage().flush();
     };
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true }); else start();
   }

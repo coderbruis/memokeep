@@ -104,6 +104,24 @@ pub fn prepare_input(points: &[f64], pressure_gain: f64, stabilization: f64) -> 
     flat::prepare_input(points, pressure_gain, stabilization).map_err(js_err)
 }
 
+// 书写路径一次跨过 WASM 边界。缩放和速度响应只参与输入，不写入格式。
+fn writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<memokeep_ink::Stroke, JsError> {
+    let mut stroke = flat::to_stroke(style.0, points).map_err(js_err)?;
+    memokeep_ink::shape_input(&mut stroke, gain, amount, zoom, speed, tolerance);
+    Ok(stroke)
+}
+
+#[wasm_bindgen(js_name = previewWriting)]
+pub fn preview_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<f64>, JsError> {
+    Ok(flat::outline_flat(&writing(style, points, gain, amount, zoom, speed, tolerance)?))
+}
+
+#[wasm_bindgen(js_name = commitWriting)]
+pub fn commit_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<EncodedStroke>, JsError> {
+    let stroke = writing(style, points, gain, amount, zoom, speed, tolerance)?;
+    flat::encode_writing(&stroke).map(wrap).map_err(js_err)
+}
+
 /// 抬笔提交：去冗余点、切分（超过 4096 点）、量化并编码。`points` 是 [`prepare_input`] 的结果。
 #[wasm_bindgen(js_name = commitStroke)]
 pub fn commit_stroke(style: &StrokeStyle, points: &[f64], min_distance: f64) -> Result<Vec<EncodedStroke>, JsError> {

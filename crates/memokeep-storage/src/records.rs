@@ -25,6 +25,8 @@ pub struct CollectionPatch {
 }
 #[derive(Serialize)]
 pub struct RecordSet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versions: Option<Vec<RecordVersion>>,
     pub revision: i64,
     pub data: Fields,
 }
@@ -35,6 +37,118 @@ pub struct SummaryPage {
     pub rows: Vec<Value>,
     pub total: usize,
     pub next_offset: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecordVersion {
+    pub field: String,
+    pub id: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecordCommit {
+    pub revision: i64,
+    pub rebased: bool,
+}
+
+// Keep counters after deletion to detect delete/recreate and A → B → A. Triggers also
+// cover legacy full-snapshot writers and restore. Existing records start at zero.
+pub(crate) fn install_versions(db: &Connection) -> Result<(), StorageError> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspace_record_version(
+        scope TEXT NOT NULL, field TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(scope,field,id)) WITHOUT ROWID;",
+    )?;
+    for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS workspace_record_version_{event}
+            AFTER {event} ON workspace_record BEGIN
+            INSERT INTO workspace_record_version VALUES({row}.scope,{row}.field,{row}.id,1)
+            ON CONFLICT(scope,field,id) DO UPDATE SET version=version+1; END;"
+        ))?;
+    }
+    Ok(())
+}
+
+fn versions_installed(db: &Connection) -> Result<bool, StorageError> {
+    Ok(db.query_row("SELECT count(*)=3 FROM sqlite_master WHERE type='trigger'
+        AND name IN ('workspace_record_version_INSERT','workspace_record_version_UPDATE','workspace_record_version_DELETE')",[],|r|r.get(0))?)
+}
+
+fn version(db: &Connection, scope: &str, field: &str, id: &str) -> Result<i64, StorageError> {
+    Ok(db
+        .prepare_cached(
+            "SELECT version FROM workspace_record_version WHERE scope=?1 AND field=?2 AND id=?3",
+        )?
+        .query_row(params![scope, field, id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Validate every read dependency under the writer lock, including missing rows.
+/// Mixed field/record writes and domain commands must use the global revision.
+pub fn checked_revision_on(
+    db: &Connection,
+    scope: &str,
+    expected: i64,
+    patches: &[CollectionPatch],
+    versions: &[RecordVersion],
+) -> Result<i64, StorageError> {
+    let current = revision(db, scope)?;
+    if db.is_autocommit()
+        || !enabled_on(db, scope)?
+        || !versions_installed(db)?
+        // Revision zero is the initial read of an empty, activated scope.
+        // Never rebase that initialization onto a later commit.
+        || expected < 0
+        || (expected == 0 && current != 0)
+        || expected > current
+    {
+        return Err(StorageError::StaleRevision);
+    }
+    let mut seen = BTreeSet::new();
+    for item in versions {
+        if !is_collection(&item.field)
+            || item.id.is_empty()
+            || !seen.insert((item.field.as_str(), item.id.as_str()))
+        {
+            return Err(StorageError::InvalidRecord);
+        }
+        if item.version != version(db, scope, &item.field, &item.id)? {
+            return Err(StorageError::StaleRevision);
+        }
+    }
+    if seen.is_empty()
+        || patches.is_empty()
+        || patches.iter().any(|p| {
+            p.changes.is_empty()
+                || p.changes
+                    .iter()
+                    .any(|c| !seen.contains(&(p.field.as_str(), c.id.as_str())))
+        })
+    {
+        return Err(StorageError::InvalidRecord);
+    }
+    Ok(current)
+}
+
+pub fn write_versioned(
+    path: &Path,
+    scope: &str,
+    expected: i64,
+    patches: &[CollectionPatch],
+    versions: &[RecordVersion],
+) -> Result<RecordCommit, StorageError> {
+    let mut db = connect(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current = checked_revision_on(&tx, scope, expected, patches, versions)?;
+    let revision = crate::write_records_on(&tx, scope, current, patches, &Fields::new(), &[])?;
+    tx.commit()?;
+    Ok(RecordCommit {
+        revision,
+        rebased: current != expected,
+    })
 }
 
 pub fn installed_on(db: &Connection) -> Result<bool, StorageError> {
@@ -95,6 +209,7 @@ pub fn activate_on(db: &Connection, scope: &str, expected: i64) -> Result<i64, S
         return Err(StorageError::StaleRevision);
     }
     if enabled_on(db, scope)? {
+        install_versions(db)?;
         db.pragma_update(None, "user_version", 4)?;
         return Ok(expected);
     }
@@ -124,6 +239,7 @@ pub fn activate_on(db: &Connection, scope: &str, expected: i64) -> Result<i64, S
             params![scope, field],
         )?;
     }
+    install_versions(db)?;
     // Older v3 readers must reject this database rather than mistake removed arrays for empty notes.
     db.pragma_update(None, "user_version", 4)?;
     Ok(expected)
@@ -312,18 +428,32 @@ pub fn read_set(
     let mut db = connect(path)?;
     let tx = db.transaction()?;
     let mut data = Fields::new();
+    let mut versions = (enabled_on(&tx, scope)?
+        && versions_installed(&tx)?
+        && requests.iter().all(|r| is_collection(&r.field)))
+    .then(Vec::new);
     for request in requests {
         let ids = request
             .changes
             .iter()
             .map(|row| row.id.to_owned())
             .collect::<Vec<_>>();
+        if let Some(rows) = &mut versions {
+            for id in &ids {
+                rows.push(RecordVersion {
+                    field: request.field.clone(),
+                    id: id.clone(),
+                    version: version(&tx, scope, &request.field, id)?,
+                });
+            }
+        }
         data.insert(
             request.field.to_owned(),
             Value::Array(read_ids_on(&tx, scope, &request.field, &ids)?),
         );
     }
     let result = RecordSet {
+        versions,
         revision: revision(&tx, scope)?,
         data,
     };

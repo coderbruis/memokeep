@@ -36,13 +36,13 @@
   }
 
   /** 新建：先弹出对话框选名称和纸张，取消返回 null。失败时抛出错误，QUOTA 的提示文字已换好。 */
-  async function createCanvasWithDialog(store, { placeholder }) {
+  async function createCanvasWithDialog(store, { placeholder, folder }) {
     if (noWasm) throw Object.assign(new Error(NO_WASM_NOTICE), { code: 'NO_WASM' });
-    const choice = await paperDialog({ mode: 'create', placeholder });
+    const choice = await paperDialog({ mode: 'create', placeholder, folder: folder === '/' ? '' : folder });
     if (!choice) return null;
     const id = uuid();
     try {
-      await store.createCanvas(id, choice.title || placeholder, choice.paper);
+      await store.createCanvas(id, choice.title || placeholder, choice.paper, choice.organization);
     } catch (error) {
       throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
     }
@@ -111,7 +111,7 @@
   function createCanvasBoard(container, options = {}) {
     const { store } = options;
     const toast = (text, error) => options.toast?.(text, error);
-    let editor = null, current = null, exporting = false;
+    let editor = null, current = null, exporting = false, releaseSession;
     container.classList.add('mk-canvas-board');
     container.hidden = true;
     container.innerHTML = `
@@ -137,6 +137,18 @@
       $('.mk-canvas-export-menu').hidden = !open;
       $('.mk-canvas-export-btn').setAttribute('aria-expanded', String(open));
     }
+    async function saved(target) {
+      try {
+        const result = await target.flush();
+        if (result?.success && !target.unsavedCount) return true;
+        toast('画布还有改动未保存，请检查存储空间后重试。', true);
+      } catch (error) { toast(`画布保存失败：${error.message}`, true); }
+      return false;
+    }
+    function chooseRecovery(title) {
+      if (global.confirm(`「${title}」有未确认保存的草稿。恢复可能覆盖同一元素或布局的新修改，是否恢复？`)) return 'recover';
+      return global.confirm('确定永久丢弃这份草稿？取消会保留草稿并返回。') ? 'discard' : 'cancel';
+    }
     async function exportCurrent(format) {
       setExportMenu(false);
       if (!current || exporting) return;
@@ -145,8 +157,9 @@
       btn.disabled = true; btn.title = '正在导出…';
       try {
         // 先把还在排队的笔画写进存储，导出的是最新内容。
-        await editor?.flush();
-        const { path, scale } = await NS.exportCanvas(store, canvasInk(), { canvasId: current.canvasId, title: current.title, format, paper: NS.paperOf(current) });
+        const target = editor, source = current, request = nav;
+        if (!target || !await saved(target) || request !== nav || target !== editor || target.unsavedCount) return;
+        const { path, scale } = await NS.exportCanvas(store, canvasInk(), { canvasId: source.canvasId, title: source.title, format, paper: NS.paperOf(source) });
         if (path) toast(`已导出：${path}${scale < 1 ? `（画布较大，已缩小到 ${Math.round(scale * 100)}%）` : ''}`);
       } catch (error) {
         toast(error.code === 'EMPTY' ? error.message : `导出失败：${error.message}`, true);
@@ -161,20 +174,29 @@
     async function open(info) {
       if (noWasm) { toast(NO_WASM_NOTICE, true); return false; }
       const my = ++nav;
-      await close(my);
-      if (my !== nav) return false;
+      if (!await close(my) || my !== nav) return false;
+      let protectedStore;
+      try {
+        protectedStore = await NS.prepareCanvasStore(store, info, chooseRecovery, { warn: message => toast(message, true) });
+      } catch (error) {
+        toast(`画布草稿读取或恢复失败：${error.message}`, true);
+        return false;
+      }
+      if (!protectedStore) return false;
+      if (my !== nav) { protectedStore.release?.(); return false; }
+      releaseSession = protectedStore.release;
       current = info;
       container.hidden = false;
       $('.mk-canvas-title').textContent = info.title;
       editor = NS.mountCanvasEditor($('.mk-canvas-stage'), {
-        store, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
+        store: protectedStore, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
         // 布局保存后同步到画布信息（和列表共用同一个对象），再次打开时用最新的页面和定位点。
         onLayout: layout => { info.layout = layout; },
         // 撤销 / 重做和手指书写放进顶栏。
         slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]') },
         onError: error => {
           if (error.code === 'CANVAS_READ_ONLY') { editor?.setReadOnly(true); toast('这张画布已变为只读：免费版可写 3 张画布'); }
-          else toast(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `画布暂时没能保存，会自动重试：${error.message}`, true);
+          else toast(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `画布保存失败，请重试：${error.message}`, true);
         },
       });
       options.onOpen?.(info);
@@ -183,25 +205,35 @@
     async function close(my = ++nav) {
       setExportMenu(false);
       const leaving = editor;
+      if (leaving && (!await saved(leaving) || leaving.unsavedCount)) {
+        if (my !== nav || !await leaving.canLeaveDraft?.() || my !== nav) return false;
+        if (!global.confirm('画布未写入资料库。保留本机草稿并离开？下次打开这张画布时可恢复，取消则留在这里重试。')) return false;
+      }
+      if (my !== nav || editor !== leaving) return false;
       editor = null; current = null;
       if (leaving) {
-        try {
-          await leaving.flush();
-          if (leaving.unsavedCount) toast(`有 ${leaving.unsavedCount} 处改动没能保存，请稍后再试或检查磁盘空间`, true);
-        } finally { leaving.destroy(); }
+        leaving.destroy();
+        releaseSession?.(); releaseSession = undefined;
+        // 各工具在舞台上注册委托事件，下一张画布必须使用新的节点。
+        const stage = $('.mk-canvas-stage');
+        stage.replaceWith(stage.cloneNode(false));
       }
-      if (my !== nav) return;
       container.hidden = true;
       if (leaving) options.onClosed?.();
+      return true;
     }
     /** 按编号打开：画布信息从存储的列表里取。 */
-    async function openById(id) {
-      if (current?.canvasId === id) return true;
+    async function openById(id, target) {
+      const request = ++nav;
+      if (current?.canvasId === id) { if (target) editor.locate(target); return true; }
       let list;
       try { list = await store.listCanvases(); } catch (error) { toast(`画布列表读取失败：${error.message}`, true); return false; }
+      if (request !== nav) return false;
       const info = list.find(c => c.canvasId === id);
       if (!info) { toast('这张画布已被删除', true); return false; }
-      return open(info);
+      if (!await open(info)) return false;
+      if (target && current === info) editor.locate(target);
+      return true;
     }
     /** 画布信息在外面被改了（列表里改名、换纸张）时同步过来。 */
     function update(info) {
@@ -212,7 +244,7 @@
       editor?.relayout();
     }
 
-    $('.mk-canvas-back').addEventListener('click', async () => { await close(); options.onBack?.(); });
+    $('.mk-canvas-back').addEventListener('click', async () => { if (await close()) options.onBack?.(); });
     $('.mk-canvas-paper-btn').addEventListener('click', async () => {
       const info = current;
       if (info && await changeCanvasPaper(store, info, toast)) { update(info); options.onChange?.(info); }
@@ -227,11 +259,13 @@
       if (format) exportCurrent(format);
     });
     container.addEventListener('pointerdown', event => { if (!event.target.closest('.mk-canvas-export')) setExportMenu(false); });
+    // Safari 的捏合手势：编辑页里一律不让它缩放网页（画布缩放由编辑器自己处理）。
+    for (const type of ['gesturestart', 'gesturechange']) container.addEventListener(type, event => event.preventDefault(), { passive: false });
 
     return {
       open, openById, close, update,
       /** 立即写入未保存的内容（例如移动端 App 切到后台时），不关闭编辑器。 */
-      flush: () => editor?.flush(),
+      flush: () => editor ? saved(editor) : Promise.resolve(true),
       relayout: () => editor?.relayout(),
       get current() { return current; },
     };

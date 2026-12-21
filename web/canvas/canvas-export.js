@@ -49,9 +49,12 @@
       rendered.forEach((r, i) => { if (r && r.polygon && r.polygon.length >= 6) n.ink.push({ ...r, dx: n.x - n.note.ink[i].ox, dy: n.y - n.note.ink[i].oy }); });
     }
     for (const n of notes) {
+      // WebKit 文本框高度会取整。用实际折行布局扩展导出范围，不改写原始框高。
+      if (n.note.style === 'textbox') n.layout = textLayout(n);
+      const height = Math.max(n.h, n.layout?.height ?? 0);
       // 胶带会伸出上边一点，阴影往下，范围略放宽。
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
-      minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + n.h + 8);
+      minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + height + 8);
     }
     for (const { bounds: b } of images) {
       minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
@@ -66,7 +69,7 @@
   // ---------- 便利贴 ----------
   const NOTE_FONT = '15px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif', NOTE_LINE = 24, NOTE_PAD = 14;
   let measureCtx = null;
-  /** 按宽度折行（逐字，中英文都适用），只保留放得下的行数。 */
+  /** 按宽度折行。只有固定纸面的便利贴按可用高度截取。 */
   function noteLines(n, font = NOTE_FONT) {
     measureCtx = measureCtx || global.document.createElement('canvas').getContext('2d');
     measureCtx.font = font;
@@ -74,10 +77,14 @@
     for (const para of n.note.text.split('\n')) {
       let line = '';
       for (const ch of para) {
-        if (line && measureCtx.measureText(line + ch).width > max) { out.push(line); line = ch.trimStart(); } else line += ch;
+        if (line && measureCtx.measureText(line + ch).width > max) {
+          out.push(line);
+          line = n.note.style === 'textbox' ? ch : ch.trimStart();
+        } else line += ch;
       }
       out.push(line);
     }
+    if (n.note.style === 'textbox') return out;
     const room = Math.max(0, Math.floor((n.h - NS.NOTE_HEAD - NOTE_PAD + 4) / NOTE_LINE));
     return out.slice(0, room);
   }
@@ -88,7 +95,24 @@
     if (fold) { ctx.lineTo(n.x + n.w, n.y + n.h - 22); ctx.lineTo(n.x + n.w - 22, n.y + n.h); } else ctx.lineTo(n.x + n.w, n.y + n.h);
     ctx.lineTo(n.x, n.y + n.h); ctx.closePath();
   };
+  function textLayout(n) {
+    if (n.layout) return n.layout;
+    const { size, align, foreground, bold } = n.note;
+    const font = (bold ? '700 ' : '') + size + 'px -apple-system, "PingFang SC", sans-serif';
+    const x = align === 'center' ? n.w / 2 : align === 'right' ? n.w - NOTE_PAD : NOTE_PAD;
+    const lineHeight = size * 1.4, lines = noteLines(n, font);
+    return { font, align, foreground, height: Math.ceil(4 + lines.length * lineHeight),
+      lines: lines.map((text, i) => ({ text, x: n.x + x, y: n.y + 2 + (i + .5) * lineHeight })) };
+  }
   function paintNote(ctx, n) {
+    if (n.note.style === 'textbox') {
+      const t = textLayout(n);
+      ctx.save();
+      ctx.font = t.font; ctx.fillStyle = t.foreground; ctx.textAlign = t.align; ctx.textBaseline = 'middle';
+      for (const line of t.lines) ctx.fillText(line.text, line.x, line.y);
+      ctx.restore();
+      return;
+    }
     const { note } = n, fold = note.style === 'fold' && !note.collapsed;
     ctx.save();
     ctx.shadowColor = 'rgba(60,45,10,.16)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
@@ -132,6 +156,10 @@
   let clipSeq = 0;
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function noteSvg(n, f) {
+    if (n.note.style === 'textbox') {
+      const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];
+      return t.lines.map(line => `<text x="${num(line.x - f.x)}" y="${num(line.y - f.y)}" text-anchor="${anchor}" dominant-baseline="middle" font-weight="${n.note.bold ? 700 : 400}" font-size="${n.note.size}" fill="${t.foreground}" xml:space="preserve">${esc(line.text)}</text>`).join('');
+    }
     const { note } = n, x = n.x - f.x, y = n.y - f.y, fold = note.style === 'fold' && !note.collapsed, fill = NS.noteColor(note.color);
     const shape = fold
       ? `<path d="M${num(x)} ${num(y)}h${num(n.w)}v${num(n.h - 22)}l-22 22H${num(x)}Z" fill="${fill}" filter="url(#mkn)"/>`

@@ -28,8 +28,7 @@
       bar.innerHTML = selected && cache.get(selected)
         ? `<button data-img="flipX" title="左右翻转">左右翻转</button><button data-img="flipY" title="上下翻转">上下翻转</button>
            <button data-img="rotate" title="向右旋转 90°">旋转</button><button data-img="front" title="置于顶层">置顶</button>
-           <button data-img="delete" class="mkc-imgbar-danger" title="删除图片">删除</button><span class="mkc-imgbar-sep"></span>
-           <button data-img="done" class="mkc-imgbar-text mkc-imgbar-done">完成</button>`
+           <button data-img="delete" class="mkc-imgbar-danger" title="删除图片">删除</button>`
         : '';
     }
     // 图片模式只在选中某张图片时存在（操作栏跟在图片下面）；取消选中就退出。

@@ -36,14 +36,15 @@ async function writeRecordChanges(patch, token, context) {
     const records = notes.map(field => ({ field: field.key, changes: field.changes.map(row => ({ id: row.id, value: merged[field.key]?.find(value => value.id === row.id) || null })) }));
     const updated = Object.fromEntries(ordinary.filter(field => Object.hasOwn(merged, field.key)).map(field => [field.key, merged[field.key]]));
     const removed = ordinary.filter(field => !Object.hasOwn(merged, field.key)).map(field => field.key);
+    const versions = !ordinary.length && !context && selected.versions;
     let saved;
-    try { saved = await invoke('plugin:memokeep-workspace|write_records', { expectedRevision: selected.revision, records, updated, removed, ...(context ? { context } : {}) }); }
+    try { saved = await invoke('plugin:memokeep-workspace|write_records', { expectedRevision: selected.revision, records, updated, removed, ...(versions ? { versions } : {}), ...(context ? { context } : {}) }); }
     catch (error) { if (error?.code === 'STALE_REVISION') continue; throw error; }
     const response = { fields: patch.fields.map(field => field.kind === 'entities'
       ? { ...field, changes: field.changes.map(row => ({ id: row.id, before: row.before, after: merged[field.key]?.find(value => value.id === row.id) })) }
       : { ...field, after: merged[field.key] }) };
-    const refreshRequired = token !== selected.revision;
-    return { patch: response, token: refreshRequired ? null : saved, refreshRequired };
+    const refreshRequired = token !== selected.revision || saved?.rebased === true;
+    return { patch: response, token: refreshRequired ? null : (saved?.revision ?? saved), refreshRequired };
   }
   throw new Error('其他窗口正在保存，请重试。');
 }
@@ -51,12 +52,13 @@ async function writeRecordChanges(patch, token, context) {
 async function searchContent(query) {
   const terms = Search.searchTerms(query);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const rows = await invoke('plugin:memokeep-workspace|query_search', { terms });
-    if (rows) return rows;
+    const rows = await invoke('plugin:memokeep-workspace|query_search', { terms, allowDelta: true });
+    if (Array.isArray(rows)) return rows;
     updatingIndex ??= (async () => {
-      const snapshot = await readSnapshot();
+      const snapshot = rows || await readSnapshot();
       try {
         await invoke('plugin:memokeep-workspace|index_search', {
+          incremental: !!rows,
           revision: snapshot.revision, entries: Search.indexContent(snapshot.data),
         });
       } catch (error) {
@@ -225,15 +227,19 @@ function base64ToBytes(text) {
   return bytes;
 }
 const wireElement = element => ({ ...element, payload: bytesToBase64(element.payload) });
+const wireOps = ops => ops.map(op => op.op === 'delete'
+  ? { op: 'delete', elementId: op.elementId, version: op.version }
+  : { op: op.op, element: wireElement(op.element) });
 const canvasStore = {
+  meta: () => canvasCall('meta'),
   listCanvases: () => canvasCall('list'),
-  createCanvas: (canvasId, title, paper = null) => canvasCall('create', { canvasId, title, paper }),
+  createCanvas: (canvasId, title, paper = null, organization = null) => canvasCall('create', { canvasId, title, paper, organization }),
+  organize: (canvasId, organization) => canvasCall('organize', { canvasId, organization }),
+  searchNotes: (query, after = 0, canvasIds = null) => canvasCall('searchNotes', { query, after, canvasIds }),
   deleteCanvas: canvasId => canvasCall('delete', { canvasId }),
   chooseWritable: canvasIds => canvasCall('chooseWritable', { canvasIds }),
-  applyOps: (canvasId, ops) => canvasCall('apply', {
-    canvasId,
-    ops: ops.map(op => (op.op === 'delete' ? { op: 'delete', elementId: op.elementId, version: op.version } : { op: op.op, element: wireElement(op.element) })),
-  }),
+  applyOps: (canvasId, ops) => canvasCall('apply', { canvasId, ops: wireOps(ops) }),
+  saveBatch: (canvasId, { ops, layout }) => canvasCall('saveBatch', { canvasId, ops: wireOps(ops), layout }),
   queryViewport: async (canvasId, bounds) => (await canvasCall('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
   renameCanvas: (canvasId, title) => canvasCall('rename', { canvasId, title }),
   setPaper: (canvasId, paper) => canvasCall('setPaper', { canvasId, paper }),

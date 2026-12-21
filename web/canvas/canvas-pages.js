@@ -90,5 +90,17 @@
     };
   }
 
-  Object.assign(NS, { PAGE_W, PAGE_H, normalizeLayout, createPages });
+  // 搜索命中以世界坐标保存。定位点保留原缩放，正文按当前视口适配。
+  function searchView({ anchorId, bounds }, anchors, width, height, minZoom, maxZoom) {
+    const anchor = anchors.find(a => a.id === anchorId);
+    if (!anchor && !bounds) return null;
+    const scale = anchor ? anchor.z : Math.min(1.5,
+      width * .82 / (bounds.maxX - bounds.minX), height * .72 / (bounds.maxY - bounds.minY));
+    const z = Math.max(minZoom, Math.min(maxZoom, scale));
+    const wx = anchor ? anchor.wx : (bounds.minX + bounds.maxX) / 2;
+    const wy = anchor ? anchor.wy : (bounds.minY + bounds.maxY) / 2;
+    return { x: width / 2 - wx * z, y: height / 2 - wy * z, z };
+  }
+
+  Object.assign(NS, { PAGE_W, PAGE_H, searchView, normalizeLayout, createPages });
 })(typeof window !== 'undefined' ? window : globalThis);

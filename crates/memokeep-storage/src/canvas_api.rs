@@ -19,6 +19,7 @@ impl CanvasError {
             Self::QuotaExceeded { .. } => "CANVAS_QUOTA",
             Self::ReadOnly { .. } => "CANVAS_READ_ONLY",
             Self::CanvasNotFound => "NOT_FOUND",
+            Self::BaselineRequired => "BASELINE_REQUIRED",
             Self::WorkspaceMismatch => "WORKSPACE_MISMATCH",
             _ => "STORAGE_FAILURE",
         }
@@ -70,13 +71,25 @@ pub enum WireOp {
     Delete { element_id: String, version: String },
 }
 
+fn decode_ops(ops: Vec<WireOp>) -> Result<Vec<ElementOp>, CanvasError> {
+    ops.into_iter().map(|op| Ok(match op {
+        WireOp::Add { element } => ElementOp::Add { element: element.decode()? },
+        WireOp::Update { element } => ElementOp::Update { element: element.decode()? },
+        WireOp::Delete { element_id, version } => ElementOp::Delete { element_id, version },
+    })).collect()
+}
+
 /// 网页发来的画布请求：`{ "op": "...", ...参数 }`。
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum CanvasRequest {
     List,
     #[serde(rename_all = "camelCase")]
-    Create { canvas_id: String, title: String, paper: Option<CanvasPaper> },
+    Create { canvas_id: String, title: String, paper: Option<CanvasPaper>, organization: Option<crate::canvas::Organization> },
+    #[serde(rename_all = "camelCase")]
+    Organize { canvas_id: String, organization: crate::canvas::Organization },
+    #[serde(rename_all = "camelCase")]
+    SearchNotes { query: String, #[serde(default)] after: i64, canvas_ids: Option<Vec<String>> },
     #[serde(rename_all = "camelCase")]
     SetPaper { canvas_id: String, paper: CanvasPaper },
     #[serde(rename_all = "camelCase")]
@@ -89,6 +102,8 @@ pub enum CanvasRequest {
     Rename { canvas_id: String, title: String },
     #[serde(rename_all = "camelCase")]
     Apply { canvas_id: String, ops: Vec<WireOp> },
+    #[serde(rename_all = "camelCase")]
+    SaveBatch { canvas_id: String, ops: Vec<WireOp>, layout: Option<CanvasLayout> },
     #[serde(rename_all = "camelCase")]
     Query { canvas_id: String, bounds: Bounds },
     PutAsset { data: String },
@@ -114,8 +129,10 @@ fn to_value<T: Serialize>(value: T) -> Result<Value, CanvasError> {
 pub fn handle(store: &mut CanvasStore, request: CanvasRequest, quota: &dyn CanvasQuota, now: i64) -> Result<Value, CanvasError> {
     Ok(match request {
         CanvasRequest::List => to_value(store.list_canvases(quota)?)?,
-        CanvasRequest::Create { canvas_id, title, paper } => {
-            store.create_canvas_with_paper(&canvas_id, &title, paper.as_ref(), now, quota)?;
+        CanvasRequest::Organize { canvas_id, organization } => to_value(store.organize(&canvas_id, &organization, now)?)?,
+        CanvasRequest::SearchNotes { query, after, canvas_ids } => to_value(store.search_notes(&query, after, canvas_ids.as_deref())?)?,
+        CanvasRequest::Create { canvas_id, title, paper, organization } => {
+            store.create_organized(&canvas_id, &title, paper.as_ref(), organization.as_ref(), now, quota)?;
             Value::Null
         }
         CanvasRequest::SetPaper { canvas_id, paper } => to_value(store.set_paper(&canvas_id, &paper)?)?,
@@ -129,18 +146,9 @@ pub fn handle(store: &mut CanvasStore, request: CanvasRequest, quota: &dyn Canva
             Value::Null
         }
         CanvasRequest::Rename { canvas_id, title } => to_value(store.rename_canvas(&canvas_id, &title)?)?,
-        CanvasRequest::Apply { canvas_id, ops } => {
-            let ops = ops
-                .into_iter()
-                .map(|op| {
-                    Ok(match op {
-                        WireOp::Add { element } => ElementOp::Add { element: element.decode()? },
-                        WireOp::Update { element } => ElementOp::Update { element: element.decode()? },
-                        WireOp::Delete { element_id, version } => ElementOp::Delete { element_id, version },
-                    })
-                })
-                .collect::<Result<Vec<_>, CanvasError>>()?;
-            to_value(store.apply_ops(&canvas_id, &ops, now, quota)?)?
+        CanvasRequest::Apply { canvas_id, ops } => to_value(store.apply_ops(&canvas_id, &decode_ops(ops)?, now, quota)?)?,
+        CanvasRequest::SaveBatch { canvas_id, ops, layout } => {
+            to_value(store.save_batch(&canvas_id, &decode_ops(ops)?, layout.as_ref(), now, quota)?)?
         }
         CanvasRequest::Query { canvas_id, bounds } => {
             to_value(store.query_viewport(&canvas_id, bounds)?.into_iter().map(WireElement::encode).collect::<Vec<_>>())?
@@ -154,6 +162,12 @@ pub fn handle(store: &mut CanvasStore, request: CanvasRequest, quota: &dyn Canva
             None => Value::Null,
         },
         CanvasRequest::PurgeAssets => to_value(store.purge_unreferenced_assets(now)?)?,
-        CanvasRequest::Meta => json!({ "deviceId": store.device_id()?, "workspaceId": store.workspace_id()? }),
+        CanvasRequest::Meta => {
+            let mut meta = json!({ "deviceId": store.device_id()?, "workspaceId": store.workspace_id()? });
+            if let Some(previous) = store.previous_workspace_id()? {
+                meta["previousWorkspaceId"] = json!(previous);
+            }
+            meta
+        }
     })
 }

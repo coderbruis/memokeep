@@ -123,3 +123,37 @@ test('页面客户端按 id 对应回复，出错时拒绝而不是挂起', asyn
   silent.onerror({ message: 'Worker 崩溃' });
   await assert.rejects(waiting, /Worker 崩溃/);
 });
+
+test('动态粗细随屏幕速度变化，缩放保持相同响应，等压或无时间时安全降级', async () => {
+  const handle = await core(), m = await load();
+  function pressure(dt, zoom = 1, speed = 0.65, gain = 1) {
+    const points = flat(Array.from({ length: 24 }, (_, i) => ({ x: 2 * i / zoom, y: 0, pressure: 0.5, t: i * dt })));
+    const { strokes } = handle({ op: 'commit', style: { ...PEN, zoom, speed }, points, gain, stabilization: 0.3 }).result;
+    const decoded = m.decodeStroke(strokes[0].bytes);
+    try { return decoded.points[62]; } finally { decoded.free(); }
+  }
+  assert.ok(pressure(16) > 0.53);
+  assert.ok(pressure(2) < 0.47);
+  assert.equal(pressure(16), pressure(16, 2));
+  for (const dt of [0, 100, 2, 16]) assert.equal(pressure(dt, 1, 1, 0), 128 / 255);
+  assert.equal(pressure(0), pressure(16, 1, 0));
+  assert.equal(pressure(100), pressure(2, 1, 0));
+});
+
+test('快速两点划线补足笔腹，预览和落盘同形，旧格式回放保持原样', async () => {
+  const handle = await core(), m = await load();
+  const points = flat([0, 40].map(x => ({ x, y: 0, pressure: 128 / 255 })));
+  const request = { style: PEN, points, minDistance: 0.5 };
+  const live = handle({ ...request, op: 'preview' }).result.polygon;
+  const bytes = handle({ ...request, op: 'commit' }).result.strokes[0].bytes;
+  const stored = m.outlineBytes(bytes);
+  assert.deepEqual(live, stored);
+  const height = poly => Math.max(...poly.filter((_, i) => i % 2)) * 2;
+  assert.ok(height(live) >= 2);
+  const style = new m.StrokeStyle(0, PEN.color, 2, 0, 0, 0);
+  const [legacy] = m.commitStroke(style, points, 0);
+  assert.ok(height(m.outlineBytes(legacy.bytes)) < 0.4);
+  style.free(); legacy.free();
+  const dot = handle({ ...request, op: 'preview', points: points.slice(0, 6) }).result.polygon;
+  assert.ok(height(dot) >= 2);
+});

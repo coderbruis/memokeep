@@ -88,7 +88,11 @@ impl CanvasBackup {
                 |row| row.get(0),
             )
             .map_err(sql)?;
-        Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
+        // Older, unopened canvas databases may not yet have canvas_meta.
+        let floor = if conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='canvas_meta')", [], |r| r.get::<_,bool>(0)).map_err(sql)? {
+            super::canvas::journal_floor(conn).map_err(|err| failure(err.to_string()))?
+        } else { 0 };
+        Ok(format!("{:x}", Sha256::digest(format!("{text}|{floor}").as_bytes())))
     }
 
     /// 当前画布的快照；没有画布库或库里没有任何画布时为 `None`。

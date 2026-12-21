@@ -19,6 +19,8 @@ pub mod search;
 const SCHEMA_VERSION: i64 = 4;
 const MAX_SAFE_REVISION: i64 = 9_007_199_254_740_991;
 pub type Fields = Map<String, Value>;
+// None means the entire field changed. Some contains only the affected record IDs.
+type FieldChange = (String, Option<Vec<String>>);
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -88,6 +90,9 @@ pub fn initialize(path: &Path) -> Result<(), StorageError> {
         search::install(&tx)?;
         backup::install(&tx)?;
         tx.pragma_update(None, "user_version", 3)?;
+    }
+    if version == 4 && records::installed_on(&tx)? {
+        records::install_versions(&tx)?;
     }
     tx.commit()?;
     Ok(())
@@ -355,7 +360,7 @@ fn apply_fields_records(
     }
     let mut changed = 0;
     let record_mode = records::enabled_on(db, scope)?;
-    let mut publishing_changes: Vec<(String, Option<Vec<String>>)> = Vec::new();
+    let mut publishing_changes: Vec<FieldChange> = Vec::new();
     let mut record_fields = BTreeSet::new();
     for patch in record_patches {
         if !record_mode {
@@ -426,6 +431,19 @@ fn apply_fields_records(
     if images_changed {
         publishing_changes.push(("version".to_owned(), None));
     }
+    // Only explicit updates preserve the stable tie order used by the JS title sort.
+    let stable = !record_patches.is_empty()
+        && record_patches
+            .iter()
+            .all(|patch| patch.changes.iter().all(|row| row.value.is_some()))
+        && fields.keys().all(|name| !records::is_collection(name));
+    search::track(
+        db,
+        scope,
+        current,
+        saved,
+        stable.then_some(publishing_changes.as_slice()),
+    )?;
     for (field, ids) in publishing_changes {
         publishing::enqueue_on(db, scope, saved, &field, ids.as_deref())?;
     }

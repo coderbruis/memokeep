@@ -1025,6 +1025,10 @@
             return;
           }
           actions.renderAll();
+          if (await root.MemoKeepCanvas?.flushForWindowClose?.() === false) {
+            await config.desktop.cancelClose?.();
+            return;
+          }
           await config.desktop.confirmClose(Boolean(quitting));
         } catch (error) {
           await config.desktop.cancelClose?.();

@@ -1,16 +1,7 @@
-// 笔迹 Worker（模块 Worker）：加载 memokeep-ink 的 WASM，处理页面发来的请求。主线程只画湿墨，不做几何计算。
-// 用法：new Worker(new URL('canvas/ink-worker.js', base), { type: 'module' })，通过 ink-client.js 调用。
-import init, * as ink from '../vendor/memokeep-ink/memokeep_ink_wasm.js';
-import { createInkCore } from './ink-core.js';
+// 整笔预览、提交、回放与擦除在 Worker 运行。短笔直接复用同一个 WASM 入口。
+import { loadInkCore } from './ink-core.js';
 
-// 先读成字节再初始化，不依赖服务端为 .wasm 返回 application/wasm（Tauri 自定义协议也能用）。
-const ready = fetch(new URL('../vendor/memokeep-ink/memokeep_ink_wasm_bg.wasm', import.meta.url))
-  .then(response => {
-    if (!response.ok) throw new Error(`笔迹核心加载失败：${response.status}`);
-    return response.arrayBuffer();
-  })
-  .then(bytes => init({ module_or_path: bytes }))
-  .then(() => createInkCore(ink));
+const ready = loadInkCore();
 
 self.onmessage = async event => {
   const { id, request } = event.data || {};

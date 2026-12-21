@@ -13,6 +13,9 @@
 //!   - `canvas_op_journal` 是同步出站队列：每条有全局唯一的 `op_id`、设备号、设备内递增序号 `seq`
 //!     和画布代次；画布本身的新建、改名、换纸、删除也记一条（`element_id` 为空）。
 
+mod library;
+pub use library::{Organization, TextHit};
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,6 +51,19 @@ pub enum CanvasError {
     InvalidAsset(String),
     #[error("画布库属于另一个工作空间")]
     WorkspaceMismatch,
+    #[error("画布日志已压缩，请从恢复基线重新加载")]
+    BaselineRequired,
+}
+
+/// A sequence only has meaning within one incarnation of the journal.
+#[derive(Clone, Debug)]
+pub struct JournalCheckpoint {
+    pub device_id: String,
+    pub seq: i64,
+}
+
+pub(super) fn journal_floor(db: &Connection) -> Result<i64, CanvasError> {
+    Ok(db.query_row("SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM canvas_meta WHERE key='journal_floor'),0)", [], |r| r.get(0))?)
 }
 
 /// 纸张类型。
@@ -550,17 +566,71 @@ impl CanvasStore {
 
     /// 把库从工作空间 `from` 转给 `to`：只有当前确实绑定在 `from` 时才允许（手机未配对时画的画布，配对后并入新工作空间）。
     pub fn rebind_workspace(&mut self, from: &str, to: &str) -> Result<(), CanvasError> {
-        if to.is_empty() || self.workspace_id()?.as_deref() != Some(from) {
-            return Err(CanvasError::WorkspaceMismatch);
-        }
-        self.conn.execute("UPDATE canvas_meta SET value = ?1 WHERE key = 'workspace_id'", params![to])?;
+        if to.is_empty() || from.is_empty() || from == to { return Err(CanvasError::WorkspaceMismatch); }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE canvas_meta SET value = ?1 WHERE key = 'workspace_id' AND value = ?2",
+            params![to, from],
+        )?;
+        if changed == 0 { return Err(CanvasError::WorkspaceMismatch); }
+        // 与改绑同时提交，即使搬库后应用中断，重开仍能定位原工作空间的本机草稿。
+        tx.execute("INSERT OR REPLACE INTO canvas_meta (key, value) VALUES ('previous_workspace_id', ?1)", [from])?;
+        tx.commit()?;
         Ok(())
+    }
+
+    pub fn previous_workspace_id(&self) -> Result<Option<String>, CanvasError> {
+        Ok(self.conn.query_row("SELECT value FROM canvas_meta WHERE key = 'previous_workspace_id'", [], |r| r.get(0)).optional()?)
+    }
+
+    /// 从已验证的备份副本读取恢复水位。恢复换号后旧水位自动失效。
+    pub fn journal_checkpoint(&self) -> Result<JournalCheckpoint, CanvasError> {
+        Ok(self.conn.query_row(
+            "SELECT value, COALESCE((SELECT seq FROM sqlite_sequence WHERE name='canvas_op_journal'),0)
+             FROM canvas_meta WHERE key='device_id'", [],
+            |row| Ok(JournalCheckpoint { device_id: row.get(0)?, seq: row.get(1)? }))?)
+    }
+
+    /// 调用方须列出所有仍在同步的设备（含离线设备），未知确认值传 None。
+    /// 每次最多处理 512 条连续旧日志，保留元素身份，防止旧 add 重放复活。
+    pub fn compact_journal(&mut self, baseline: &JournalCheckpoint, devices: &[Option<JournalCheckpoint>], undo_before: i64, now: i64) -> Result<usize, CanvasError> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (device, last): (String, i64) = tx.query_row(
+            "SELECT value, COALESCE((SELECT seq FROM sqlite_sequence WHERE name='canvas_op_journal'),0)
+             FROM canvas_meta WHERE key='device_id'", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
+        if devices.is_empty() || baseline.device_id != device || baseline.seq > last { return Ok(0); }
+        let mut through = baseline.seq;
+        for ack in devices {
+            let Some(ack) = ack else { return Ok(0) };
+            if ack.device_id != device || ack.seq > last { return Ok(0); }
+            through = through.min(ack.seq);
+        }
+        let cutoff = undo_before.min(now.saturating_sub(ASSET_GRACE_MS));
+        let floor = journal_floor(&tx)?;
+        let mut end = floor;
+        {
+            let mut stmt = tx.prepare("SELECT seq, created_at FROM canvas_op_journal WHERE seq>?1 AND seq<=?2 ORDER BY seq LIMIT 512")?;
+            let mut rows = stmt.query(params![floor, through])?;
+            while let Some(row) = rows.next()? {
+                if row.get::<_,i64>(1)? >= cutoff { break; }
+                end = row.get(0)?;
+            }
+        }
+        if end == floor { return Ok(0); }
+        tx.execute("UPDATE canvas_element SET payload=X'' WHERE deleted_at < ?2 AND (canvas_id,element_id) IN
+            (SELECT canvas_id,element_id FROM canvas_op_journal WHERE seq<=?1 AND op='delete')", params![end, cutoff])?;
+        let removed = tx.execute("DELETE FROM canvas_op_journal WHERE seq<=?1", [end])?;
+        tx.execute("INSERT OR REPLACE INTO canvas_meta VALUES('journal_floor',?1)", [end.to_string()])?;
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// 出站队列中 `after_seq` 之后的记录，按序号从小到大，最多 `limit` 条（供同步引擎读取）。
     pub fn journal_after(&self, after_seq: i64, limit: usize) -> Result<Vec<JournalEntry>, CanvasError> {
+        let tx = self.conn.unchecked_transaction()?;
+        if after_seq < journal_floor(&tx)? { return Err(CanvasError::BaselineRequired); }
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT seq, op_id, device_id, canvas_id, generation, element_id, op, created_at
              FROM canvas_op_journal WHERE seq > ?1 ORDER BY seq LIMIT ?2",
         )?;
@@ -593,6 +663,12 @@ impl CanvasStore {
         now: i64,
         quota: &dyn CanvasQuota,
     ) -> Result<(), CanvasError> {
+        self.create_organized(canvas_id, title, paper, None, now, quota)
+    }
+
+    pub fn create_organized(&mut self, canvas_id: &str, title: &str, paper: Option<&CanvasPaper>,
+                            organization: Option<&Organization>, now: i64, quota: &dyn CanvasQuota) -> Result<(), CanvasError> {
+        let layout = organization.map(Organization::initial).transpose()?;
         let paper = CanvasPaper::encode(paper)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(limit) = quota.writable_limit() {
@@ -601,8 +677,8 @@ impl CanvasStore {
             }
         }
         tx.execute(
-            "INSERT INTO canvas (canvas_id, title, created_at, updated_at, paper) VALUES (?1, ?2, ?3, ?3, ?4)",
-            params![canvas_id, title, now, paper],
+            "INSERT INTO canvas (canvas_id, title, created_at, updated_at, paper, layout) VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
+            params![canvas_id, title, now, paper, layout],
         )?;
         // 有自选名单时，新画布占用一个名额加入名单。
         let has_list: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM canvas_writable)", [], |r| r.get(0))?;
@@ -691,16 +767,7 @@ impl CanvasStore {
 
     /// 保存布局（页面与定位点）。加页、删页、改定位点属于对画布的编辑，只读画布拒绝。
     pub fn set_layout(&mut self, canvas_id: &str, layout: &CanvasLayout, now: i64, quota: &dyn CanvasQuota) -> Result<CanvasLayout, CanvasError> {
-        let text = layout.encode()?;
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !canvas_exists(&tx, canvas_id)? { return Err(CanvasError::CanvasNotFound); }
-        if let Some(limit) = quota.writable_limit() {
-            if !writable_ids(&tx, limit)?.iter().any(|id| id == canvas_id) { return Err(CanvasError::ReadOnly { limit }); }
-        }
-        tx.execute("UPDATE canvas SET layout = ?2, updated_at = ?3 WHERE canvas_id = ?1", params![canvas_id, text, now])?;
-        journal(&tx, canvas_id, "", "canvas.layout", now)?;
-        tx.commit()?;
-        Ok(layout.clone())
+        self.commit_batch(canvas_id, &[], Some(layout), now, quota)?.1.ok_or(CanvasError::CanvasNotFound)
     }
 
     /// 删除画布，释放可写名额；顺带回收不再有引用的图片资源（见 [`Self::purge_unreferenced_assets`]）。
@@ -718,6 +785,15 @@ impl CanvasStore {
 
     /// 在一个事务里应用一批元素操作。画布只读时整批拒绝，不写入任何内容。
     pub fn apply_ops(&mut self, canvas_id: &str, ops: &[ElementOp], now: i64, quota: &dyn CanvasQuota) -> Result<ApplyReport, CanvasError> {
+        self.save_batch(canvas_id, ops, None, now, quota)
+    }
+
+    /// 自动补页与元素共享一次权限检查和提交。任一步失败都回滚空间索引与操作日志。
+    pub fn save_batch(&mut self, canvas_id: &str, ops: &[ElementOp], layout: Option<&CanvasLayout>, now: i64, quota: &dyn CanvasQuota) -> Result<ApplyReport, CanvasError> {
+        self.commit_batch(canvas_id, ops, layout, now, quota).map(|(report, _)| report)
+    }
+
+    fn commit_batch(&mut self, canvas_id: &str, ops: &[ElementOp], layout: Option<&CanvasLayout>, now: i64, quota: &dyn CanvasQuota) -> Result<(ApplyReport, Option<CanvasLayout>), CanvasError> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !canvas_exists(&tx, canvas_id)? { return Err(CanvasError::CanvasNotFound); }
         if let Some(limit) = quota.writable_limit() {
@@ -744,11 +820,21 @@ impl CanvasStore {
                 report.ignored += 1;
             }
         }
-        if report.applied > 0 {
+        let saved = layout.map(|value| library::editor_layout(&tx, canvas_id, value)).transpose()?;
+        let layout_changed = if let Some(layout) = &saved {
+            let text = layout.encode()?;
+            let changed = tx.execute(
+                "UPDATE canvas SET layout = ?2 WHERE canvas_id = ?1 AND layout IS NOT ?2",
+                params![canvas_id, text],
+            )?;
+            if changed != 0 { journal(&tx, canvas_id, "", "canvas.layout", now)?; }
+            changed != 0
+        } else { false };
+        if report.applied > 0 || layout_changed {
             tx.execute("UPDATE canvas SET updated_at = MAX(updated_at, ?2) WHERE canvas_id = ?1", params![canvas_id, now])?;
         }
         tx.commit()?;
-        Ok(report)
+        Ok((report, saved))
     }
 
     /// 取与视口相交、未删除的元素，按层级从下到上排列。

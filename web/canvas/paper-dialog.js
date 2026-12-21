@@ -28,7 +28,7 @@
    * 打开对话框。mode 为 'create'（新建：名称 + 纸张 + 设为默认）或 'edit'（更换纸张）。
    * 返回 Promise：确定时为 { title, paper, makeDefault }，取消为 null。
    */
-  function openPaperDialog({ mode = 'create', title = '', placeholder = '', paper } = {}) {
+  function openPaperDialog({ mode = 'create', title = '', placeholder = '', folder = '', paper } = {}) {
     const state = { ...(paper ? NS.paperOf({ paper }) : defaultPaper()) };
     const mine = palette();
     const creating = mode === 'create';
@@ -42,7 +42,8 @@
         </div>
         <form class="mk-paper-right">
           <h2 id="mkPaperTitle">${creating ? '新建画布' : '更换纸张'}</h2>
-          ${creating ? `<label class="mk-paper-field"><span>名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>` : ''}
+          ${creating ? `<label class="mk-paper-field"><span>名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>
+          <label class="mk-paper-field"><span>目录（可选）</span><input class="mk-paper-name mk-paper-folder" value="${esc(folder)}" placeholder="例如 学习/Kafka"></label>` : ''}
           <div class="mk-paper-field"><span>纸张类型</span><div class="mk-paper-kinds" role="radiogroup" aria-label="纸张类型"></div></div>
           <div class="mk-paper-field"><span>背景颜色</span><div class="mk-paper-colors" data-key="background"></div></div>
           <div class="mk-paper-field" data-guide><span>辅助线颜色</span><div class="mk-paper-colors" data-key="guide"></div></div>
@@ -167,10 +168,21 @@
       });
       $('.mk-paper-right').addEventListener('submit', event => {
         event.preventDefault();
+        const path = $('.mk-paper-folder');
+        let organization;
+        if (path?.value.trim()) {
+          try { organization = NS.normalizeOrganization({ folder: path.value }); }
+          catch (error) {
+            path.setCustomValidity(error.message);
+            path.oninput = () => path.setCustomValidity('');
+            path.reportValidity();
+            return;
+          }
+        }
         const makeDefault = $('.mk-paper-default').checked;
         const clean = NS.normalizePaper(state);
         if (makeDefault) writeJson(DEFAULT_KEY, clean);
-        finish({ title: creating ? ($('.mk-paper-name').value.trim() || placeholder) : null, paper: clean, makeDefault });
+        finish({ organization, title: creating ? ($('.mk-paper-name').value.trim() || placeholder) : null, paper: clean, makeDefault });
       });
       doc.addEventListener('keydown', onKey, true);
       doc.body.append(overlay);

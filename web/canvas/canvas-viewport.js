@@ -3,16 +3,16 @@
  *
  * - 开始（begin）后，干墨层和 DOM 图层（便利贴、图片操作层）只做 CSS 整体变换，不重画；
  *   底下的整板缩略图补上露出来的区域。
- * - 变换比例变化较大或拖出较远时，在下一帧按当前位置以半分辨率重画一次干墨层（中途重画），
+ * - 变换比例变化较大或拖出较远时，以半分辨率重画干墨层。预览可用时双指移动期间先沿用当前画面，停顿时再重画，
  *   干墨层换成新的基准；DOM 图层始终相对手势开始时的位置变换。
- * - 结束（end）时去掉所有变换；干墨层还是半分辨率画面时先同步画清晰，避免闪一下。
+ * - 结束（end）时去掉所有变换，由编辑器在同一帧恢复完整画面。
  *
  * 拖动接着双指、双指接着惯性都在同一个会话里，不需要交接基准。
  */
 (function (global) {
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
-  const REBASE_GAP = 180, LITE_RES = 0.5;
+  const REBASE_GAP = 180, PINCH_IDLE = 50, LITE_RES = 0.5;
   const tf = (x, y, s) => `translate3d(${x}px, ${y}px, 0) scale(${s})`;
 
   /**
@@ -32,22 +32,38 @@
     function begin() {
       if (session) return false;
       const at = { x: view.x, y: view.y, z: view.z };
-      session = { dom: at, dry: { ...at, lite: false, at: 0 } };
-      for (const el of [o.dry, ...o.layers()]) { el.style.transformOrigin = '0 0'; el.style.willChange = 'transform'; }
+      session = { layers: o.layers(), dom: at, dry: { ...at, lite: false, at: 0 } };
+      for (const el of [o.dry, ...session.layers]) { el.style.transformOrigin = '0 0'; el.style.willChange = 'transform'; }
       return true;
     }
 
-    function frame() {
+    function frame(pinching = false) {
       if (!session) return;
-      const { width, height, dpr } = o.size();
-      o.overview.paint(view, dpr);
+      const { width, height } = o.size();
+      const preview = o.overview.paint(view);
       const s = view.z / session.dom.z;
       const domTf = tf(view.x - session.dom.x * s, view.y - session.dom.y * s, s);
-      for (const el of o.layers()) el.style.transform = domTf;
+      for (const el of session.layers) el.style.transform = domTf;
       const d = session.dry, ds = view.z / d.z, dx = view.x - d.x * ds, dy = view.y - d.y * ds;
       o.dry.style.transform = tf(dx, dy, d.lite ? ds / LITE_RES : ds);
       const far = ds < 0.7 || ds > 1.6 || Math.abs(dx) > width * 0.3 || Math.abs(dy) > height * 0.3;
-      if (!far || queued || performance.now() - d.at < REBASE_GAP) return;
+      if (!far) { cancelRebase(); return; }
+      // 连续缩放只改变合成层。停顿后补画，手指直接离开则交给松手时的完整绘制。
+      if (pinching && preview) {
+        cancelRebase();
+        idle = setTimeout(queueRebase, PINCH_IDLE);
+      } else if (performance.now() - d.at >= REBASE_GAP) queueRebase();
+    }
+
+    let idle = 0;
+    function cancelRebase() {
+      if (idle) clearTimeout(idle);
+      if (queued) cancelAnimationFrame(queued);
+      idle = queued = 0;
+    }
+    function queueRebase() {
+      idle = 0;
+      if (!session || queued) return;
       const owner = session;
       queued = requestAnimationFrame(() => {
         queued = 0;
@@ -69,19 +85,19 @@
      * 不能按当前视图直接画满分辨率，干墨层身上还带着相对旧基准的变换。
      */
     function repaint() {
-      if (session) rebase();
+      if (!session) return;
+      cancelRebase();
+      rebase();
     }
 
-    /** 结束手势：去掉变换。返回 true 表示干墨层已按当前视图画好（调用方可以跳过一次重画）。 */
+    /** 结束手势后由调用方同步重画完整画面，销毁编辑器时无需再画。 */
     function end() {
-      if (!session) return false;
-      const lite = session.dry.lite;
+      if (!session) return;
+      const { layers } = session;
       session = null;
-      cancelAnimationFrame(queued); queued = 0;
-      if (lite) o.renderDry(o.size().dpr);
-      for (const el of [o.dry, ...o.layers()]) { el.style.transform = ''; el.style.willChange = ''; }
+      cancelRebase();
+      for (const el of [o.dry, ...layers]) { el.style.transform = ''; el.style.willChange = ''; }
       o.overview.hide();
-      return lite;
     }
 
     return { begin, frame, end, repaint, get active() { return !!session; } };
@@ -109,6 +125,43 @@
     };
   }
 
+  // 只移动预览副本，避免手势取消前的临时坐标被其他布局写入带走。
+  function createAnchorDrag({ sessions, draw, save }) {
+    let drag = null;
+    function start(anchor, id, p, zoom) {
+      drag?.session.cancel();
+      drag = { anchor, id, p, zoom, preview: null, session: sessions.open('anchor', () => {
+        const moved = drag.preview;
+        drag = null;
+        if (moved) draw();
+      }) };
+    }
+    function move(p) {
+      const { anchor, zoom } = drag;
+      const dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+      if (!drag.preview && Math.hypot(dx, dy) < 3) return;
+      drag.preview = { ...anchor, wx: anchor.wx + dx / zoom, wy: anchor.wy + dy / zoom };
+      draw();
+    }
+    function finish(p) {
+      if (!p) { drag.session.cancel(); return; }
+      move(p);
+      const { anchor, preview, session } = drag;
+      session.close();
+      drag = null;
+      if (!preview || (preview.wx === anchor.wx && preview.wy === anchor.wy)) return;
+      anchor.wx = preview.wx;
+      anchor.wy = preview.wy;
+      save();
+    }
+    return {
+      start, move, finish, owns: id => !!drag && drag.id === id,
+      cancel: () => drag?.session.cancel(),
+      display: list => drag?.preview ? list.map(a => a === drag.anchor ? drag.preview : a) : list,
+    };
+  }
+
+  NS.createAnchorDrag = createAnchorDrag;
   NS.createGestureView = createGestureView;
   NS.createSessions = createSessions;
 })(typeof window !== 'undefined' ? window : globalThis);

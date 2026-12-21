@@ -330,6 +330,11 @@ fn layout_is_saved_validated_and_rejected_on_read_only_canvases() {
     let journal = s.journal_after(0, 100).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(journal.last().map(|j| j.op.as_str()), Some("canvas.layout"));
 
+    s.set_layout("d", &saved, 11, &FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.journal_after(0, 100).unwrap_or_else(|e| panic!("{e}")).len(), journal.len());
+    let after = s.list_canvases(&FreeQuota).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(after.iter().find(|c| c.canvas_id == "d").map(|c| c.updated_at), Some(10));
+
     for bad in [layout(&[]), layout(&[[0, 0], [0, 0]]), layout(&[[5000, 0]])] {
         assert!(matches!(s.set_layout("d", &bad, 11, &FreeQuota), Err(CanvasError::InvalidLayout(_))));
     }
@@ -533,4 +538,159 @@ fn upgraded_database_has_the_same_structure_as_a_new_one_and_keeps_a_backup() {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or_default();
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM canvas", [], |r| r.get(0)).unwrap_or_default();
     assert_eq!((v, n), (1, 1));
+}
+
+#[test]
+fn compaction_requires_offline_ack_undo_window_and_recoverable_prefix() -> Result<(), Box<dyn std::error::Error>> {
+    let (dir, mut store) = store();
+    store.create_canvas("c", "canvas", 1, &Unlimited)?;
+    let mut element = stroke("old", 0., 0.);
+    element.payload = vec![7; 65536];
+    let add = ElementOp::Add { element };
+    store.apply_ops("c", std::slice::from_ref(&add), 2, &Unlimited)?;
+    let offline = store.journal_checkpoint()?;
+    store.apply_ops("c", &[ElementOp::Delete {element_id:"old".into(), version:"2@ipad".into()}], 3, &Unlimited)?;
+    let db = rusqlite::Connection::open(dir.path().join("canvas.sqlite"))?;
+    let backup = dir.path().join("backup.sqlite");
+    db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+    let mut restored = CanvasStore::open(&backup)?;
+    let base = restored.journal_checkpoint()?;
+    let now = ASSET_GRACE_MS + 20;
+    let size = || db.query_row("SELECT length(payload) FROM canvas_element WHERE element_id='old'", [], |r| r.get::<_,i64>(0));
+    assert_eq!(store.compact_journal(&base, &[None], 10, now)?, 0);
+    assert_eq!(store.compact_journal(&base, &[Some(base.clone())], 10, 5)?, 0);
+    assert_eq!(store.compact_journal(&base, &[Some(offline.clone()),Some(base.clone())], 10, now)?, 2);
+    assert_eq!(size()?,65536);
+    assert_eq!(store.journal_after(offline.seq,10)?[0].op,"delete");
+    assert_eq!(store.compact_journal(&offline, &[Some(base.clone())], 10, now)?, 0);
+    assert_eq!(store.compact_journal(&base, &[Some(base.clone())], 10, now)?, 1);
+    assert_eq!(size()?,0);
+    assert!(matches!(store.journal_after(offline.seq,10), Err(CanvasError::BaselineRequired)));
+    assert_eq!(store.apply_ops("c", &[add], now, &Unlimited)?.applied, 0);
+    store.rename_canvas("c","continued")?;
+    assert_eq!(store.journal_after(base.seq,10)?[0].seq,base.seq+1);
+    restored.reset_device_id()?;
+    assert_eq!(restored.compact_journal(&base, &[Some(base.clone())], 10, now)?,0);
+    assert_eq!(restored.journal_after(0,10)?.len(),3);
+    Ok(())
+}
+
+#[test]
+#[ignore = "isolated mixed canvas save benchmark"]
+fn mixed_canvas_save() -> Result<(), Box<dyn std::error::Error>> {
+    for _ in 0..3 {
+        let (_dir, mut s) = store();
+        s.create_canvas("a", "Canvas", 1, &Unlimited)?;
+        let start = std::time::Instant::now();
+        for i in 1..=200 {
+            let ops = [ElementOp::Add { element: stroke(&format!("s{i}"), f64::from(i), 2.0) }];
+            let pages = layout(&[[0,0],[i,0]]);
+            s.save_batch("a", &ops, Some(&pages), i64::from(i), &Unlimited)?;
+        }
+        println!("mixed_save_us={}", start.elapsed().as_micros());
+        assert_eq!(s.query_viewport("a", ALL)?.len(), 200);
+        assert_eq!(s.list_canvases(&Unlimited)?[0].layout, Some(layout(&[[0,0],[200,0]])));
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_save_rolls_back_index_journal_and_layout_and_retries_once() -> Result<(), Box<dyn std::error::Error>> {
+    let (dir, mut s) = store();
+    s.create_canvas("a", "A", 1, &Unlimited)?;
+    let baseline = s.pending_journal("a")?;
+    let ops = [ElementOp::Add { element: stroke("s", 800.0, 3.0) }];
+    let pages = layout(&[[0, 0], [1, 0]]);
+    let db = rusqlite::Connection::open(dir.path().join("canvas.sqlite"))?;
+    db.execute_batch("CREATE TRIGGER fail_layout BEFORE UPDATE OF layout ON canvas BEGIN SELECT RAISE(ABORT, 'failure'); END;")?;
+    assert!(s.save_batch("a", &ops, Some(&pages), 2, &Unlimited).is_err());
+    assert_eq!(s.pending_journal("a")?, baseline);
+    assert!(s.list_canvases(&Unlimited)?[0].layout.is_none());
+    assert_eq!(db.query_row("SELECT count(*) FROM canvas_element_rtree", [], |r| r.get::<_, i64>(0))?, 0);
+    assert!(s.query_viewport("a", ALL)?.is_empty());
+    db.execute_batch("DROP TRIGGER fail_layout")?;
+    assert!(s.save_batch("a", &ops, Some(&layout(&[])), 2, &Unlimited).is_err());
+    assert_eq!(s.save_batch("a", &ops, Some(&pages), 3, &Unlimited)?.applied, 1);
+    assert_eq!(s.save_batch("a", &ops, Some(&pages), 4, &Unlimited)?.ignored, 1);
+    assert_eq!(s.pending_journal("a")?, baseline + 2);
+    assert_eq!(s.query_viewport("a", ALL)?.len(), 1);
+    let info = &s.list_canvases(&Unlimited)?[0];
+    assert_eq!(info.layout, Some(pages));
+    assert_eq!(info.updated_at, 3);
+    Ok(())
+}
+
+#[test]
+fn library_survives_stale_layout_rename_and_reopen() -> Result<(), Box<dyn std::error::Error>> {
+    use memokeep_storage::canvas_api::{handle, CanvasRequest};
+    use serde_json::json;
+    let (dir, mut db) = store();
+    let create = |folder: &str| CanvasRequest::parse(json!({
+        "op":"create", "canvasId":"a", "title":"旧名", "organization":{"folder":folder}
+    }));
+    assert!(handle(&mut db, create("../失败")?, &Unlimited, 1).is_err());
+    handle(&mut db, create("学习")?, &Unlimited, 2)?;
+    let mut stale = db.list_canvases(&Unlimited)?[0].layout.clone().ok_or("layout")?;
+    assert_eq!(stale.extra["organization"]["folder"], "学习");
+    stale.extra.insert("future".into(), json!(1));
+    db.set_layout("a", &stale, 3, &Unlimited)?;
+    let organize = CanvasRequest::parse(json!({
+        "op":"organize", "canvasId":"a",
+        "organization":{"folder":" 学习 / Kafka /", "tags":[" Log ", "log", "笔记"], "favorite":true}
+    }))?;
+    let moved = handle(&mut db, organize, &Unlimited, 4)?;
+    assert_eq!(moved["future"], 1);
+    assert_eq!(db.list_canvases(&Unlimited)?[0].updated_at, 3);
+    stale.pages.push([1, 0]);
+    let updated = db.set_layout("a", &stale, 5, &Unlimited)?;
+    assert_eq!(updated.extra["organization"], moved["organization"]);
+    db.rename_canvas("a", "新名")?;
+    drop(db);
+    let db = CanvasStore::open(&dir.path().join("canvas.sqlite"))?;
+    let info = &db.list_canvases(&Unlimited)?[0];
+    assert_eq!(info.title, "新名");
+    let saved = info.layout.as_ref().ok_or("layout")?;
+    assert_eq!(saved.pages, stale.pages);
+    assert_eq!(saved.extra["organization"], json!({"folder":"学习/Kafka","tags":["Log","笔记"],"favorite":true}));
+    Ok(())
+}
+
+#[test]
+fn library_search_pages_filters_and_tracks_edits() -> Result<(), Box<dyn std::error::Error>> {
+    use memokeep_storage::canvas_api::{handle, CanvasRequest};
+    use serde_json::json;
+    let (_dir, mut db) = store();
+    db.create_canvas("a", "A", 1, &Unlimited)?;
+    let note = |i: usize| {
+        let mut e = stroke(&i.to_string(), 4300., -900.);
+        e.kind = "note".into();
+        e.payload = json!({"text":"学习 Kafka", "style":if i==0 {"textbox"} else {"plain"}}).to_string().into_bytes();
+        e
+    };
+    let mut ops: Vec<_> = (0..52).map(|i| ElementOp::Add { element: note(i) }).collect();
+    let mut ink = note(53);
+    ink.kind = "stroke".into();
+    ops.push(ElementOp::Add { element: ink });
+    db.apply_ops("a", &ops, 2, &Unlimited)?;
+    let search = |after: i64| CanvasRequest::parse(json!({"op":"searchNotes","query":"KAfka","after":after,"canvasIds":["a"]}));
+    let page = handle(&mut db, search(0)?, &Unlimited, 3)?;
+    assert_eq!(page.as_array().map(Vec::len), Some(51));
+    assert_eq!(page[0]["kind"], "textbox");
+    assert_eq!(page[0]["bounds"]["minX"], 4300.);
+    assert_eq!(page[1]["kind"], "note");
+    let more = handle(&mut db, search(page[49]["cursor"].as_i64().ok_or("cursor")?)?, &Unlimited, 3)?;
+    assert_eq!(more.as_array().map(Vec::len), Some(2));
+    assert_eq!(more[0]["elementId"], "50");
+    assert!(db.search_notes("学习", 0, Some(&[]))?.is_empty());
+    let mut updated = note(0);
+    updated.payload = json!({"text":"更新"}).to_string().into_bytes();
+    updated.version = "2@ipad".into();
+    db.apply_ops("a", &[ElementOp::Update { element: updated }, ElementOp::Delete {
+        element_id: "1".into(), version: "3@ipad".into()
+    }], 4, &Unlimited)?;
+    assert_eq!(db.search_notes("学习", 0, None)?.len(), 50);
+    assert_eq!(db.search_notes("更新", 0, None)?.len(), 1);
+    db.delete_canvas("a", 5)?;
+    assert!(db.search_notes("学习", 0, None)?.is_empty());
+    Ok(())
 }

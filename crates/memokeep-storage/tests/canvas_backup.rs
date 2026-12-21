@@ -168,3 +168,31 @@ fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     format!("{:x}", sha2::Sha256::digest(bytes))
 }
+
+#[test]
+fn compaction_invalidates_cached_snapshot_and_restore_keeps_the_floor() -> R {
+    use memokeep_storage::canvas::{CanvasError, ASSET_GRACE_MS};
+    let root = tempfile::tempdir()?;
+    let (source, source_canvas) = workspace(root.path(), "source")?;
+    let (target, target_canvas) = workspace(root.path(), "target")?;
+    add_canvas(&source_canvas, "c", 2)?;
+    let ext = CanvasBackup::new(source_canvas.clone());
+    let file = root.path().join("before.json");
+    backup::export_with_extensions(&source, &file, &[&ext])?;
+    let mut store = CanvasStore::open(&source_canvas)?;
+    let base = store.journal_checkpoint()?;
+    assert_eq!(store.compact_journal(&base, &[Some(base.clone())], 10, ASSET_GRACE_MS + 11)?, 3);
+    let after = root.path().join("after.json");
+    backup::export_with_extensions(&source, &after, &[&ext])?;
+    let restore = CanvasBackup::new(target_canvas.clone());
+    let preview = backup::preview_with_extensions(&target, &after, &[&restore])?;
+    backup::apply_preview_with_extensions(&target, &preview.token, &[&restore])?;
+    restore.finish()?;
+    assert_eq!(query_count(&target_canvas, "c")?, 2);
+    let mut restored = CanvasStore::open(&target_canvas)?;
+    assert_ne!(restored.device_id()?, base.device_id);
+    assert!(matches!(restored.journal_after(0, 10), Err(CanvasError::BaselineRequired)));
+    restored.rename_canvas("c", "after")?;
+    assert_eq!(restored.journal_after(base.seq, 10)?[0].seq, base.seq + 1);
+    Ok(())
+}

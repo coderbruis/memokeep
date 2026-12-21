@@ -42,6 +42,17 @@ pub trait WorkspaceWriter: Send + Sync {
     ) -> Result<Option<memokeep_storage::reminders::Context>, WorkspaceWriteError> {
         Ok(None)
     }
+    fn write_versioned_records(
+        &self,
+        _expected: i64,
+        _records: &[memokeep_storage::records::CollectionPatch],
+        _versions: &[memokeep_storage::records::RecordVersion],
+    ) -> Result<memokeep_storage::records::RecordCommit, WorkspaceWriteError> {
+        Err(WorkspaceWriteError {
+            code: "RECORD_WRITER_REQUIRED".into(),
+            message: "此版本尚未接入实体版本校验".into(),
+        })
+    }
     fn write_records(
         &self,
         _expected_revision: i64,
@@ -430,6 +441,7 @@ async fn note_summaries<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn write_records<R: Runtime>(
     window: WebviewWindow<R>,
     database: State<'_, Database>,
@@ -438,7 +450,8 @@ async fn write_records<R: Runtime>(
     updated: Fields,
     removed: Vec<String>,
     context: Option<serde_json::Value>,
-) -> Result<i64, CommandError> {
+    versions: Option<Vec<memokeep_storage::records::RecordVersion>>,
+) -> Result<serde_json::Value, CommandError> {
     database.access(window.label(), "desktop")?;
     database.require_direct_write("desktop")?;
     // The optional edition writer commits business and extension facts atomically.
@@ -446,31 +459,53 @@ async fn write_records<R: Runtime>(
         .try_state::<DesktopWriter>()
         .map(|writer| Arc::clone(&writer.0));
     let path = Arc::clone(&database.path);
-    let revision = tauri::async_runtime::spawn_blocking(move || match writer {
-        Some(writer) => writer
-            .write_records(
-                expected_revision,
-                &records,
-                &updated,
-                &removed,
-                context.as_ref(),
-            )
-            .map_err(CommandError::from),
-        None => Ok(memokeep_storage::records::write(
-            &path,
-            "desktop",
-            expected_revision,
-            &records,
-            &updated,
-            &removed,
-        )?),
-    })
-    .await
-    .map_err(|_| CommandError::Worker)??;
+    let (revision, response) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, CommandError> {
+            if let Some(versions) = versions {
+                if !updated.is_empty() || !removed.is_empty() || context.is_some() {
+                    return Err(StorageError::InvalidRecord.into());
+                }
+                let commit = match writer {
+                    Some(writer) => {
+                        writer.write_versioned_records(expected_revision, &records, &versions)?
+                    }
+                    None => memokeep_storage::records::write_versioned(
+                        &path,
+                        "desktop",
+                        expected_revision,
+                        &records,
+                        &versions,
+                    )?,
+                };
+                return Ok((commit.revision, serde_json::json!(commit)));
+            }
+            let revision = match writer {
+                Some(writer) => writer
+                    .write_records(
+                        expected_revision,
+                        &records,
+                        &updated,
+                        &removed,
+                        context.as_ref(),
+                    )
+                    .map_err(CommandError::from)?,
+                None => memokeep_storage::records::write(
+                    &path,
+                    "desktop",
+                    expected_revision,
+                    &records,
+                    &updated,
+                    &removed,
+                )?,
+            };
+            Ok((revision, serde_json::json!(revision)))
+        })
+        .await
+        .map_err(|_| CommandError::Worker)??;
     if revision != expected_revision {
         let _ = window.app_handle().emit("workspace-changed", ());
     }
-    Ok(revision)
+    Ok(response)
 }
 
 #[tauri::command]
@@ -519,13 +554,20 @@ async fn index_search<R: Runtime>(
     database: State<'_, Database>,
     revision: i64,
     entries: Vec<search::Entry>,
+    incremental: Option<bool>,
 ) -> Result<(), CommandError> {
     database.access(window.label(), "desktop")?;
     // The SQLite worker owns the path for the duration of the call.
     let path = Arc::clone(&database.path);
-    tauri::async_runtime::spawn_blocking(move || search::update(&path, revision, &entries))
-        .await
-        .map_err(|_| CommandError::Worker)??;
+    tauri::async_runtime::spawn_blocking(move || {
+        if incremental == Some(true) {
+            search::update_delta(&path, revision, &entries)
+        } else {
+            search::update(&path, revision, &entries)
+        }
+    })
+    .await
+    .map_err(|_| CommandError::Worker)??;
     Ok(())
 }
 
@@ -534,14 +576,19 @@ async fn query_search<R: Runtime>(
     window: WebviewWindow<R>,
     database: State<'_, Database>,
     terms: Vec<String>,
-) -> Result<Option<Vec<search::Entry>>, CommandError> {
+    allow_delta: Option<bool>,
+) -> Result<serde_json::Value, CommandError> {
     database.access(window.label(), "desktop")?;
     // The SQLite worker owns the path for the duration of the call.
     let path = Arc::clone(&database.path);
     Ok(
-        tauri::async_runtime::spawn_blocking(move || search::query(&path, &terms))
-            .await
-            .map_err(|_| CommandError::Worker)??,
+        tauri::async_runtime::spawn_blocking(move || match search::query(&path, &terms)? {
+            Some(rows) => Ok::<_, memokeep_storage::StorageError>(serde_json::json!(rows)),
+            None if allow_delta == Some(true) => Ok(serde_json::json!(search::pending(&path)?)),
+            None => Ok(serde_json::Value::Null),
+        })
+        .await
+        .map_err(|_| CommandError::Worker)??,
     )
 }
 

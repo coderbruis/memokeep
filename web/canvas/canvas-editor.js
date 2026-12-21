@@ -1,22 +1,51 @@
 // 无限画布编辑器（普通脚本，挂在 window.MemoKeepCanvas.mountCanvasEditor）。
 //
-// 分工：主线程只采集输入、画湿墨（正在写的这一笔）；轮廓、提交、渲染、擦除都交给笔迹 Worker（ink-client.js）；
+// 分工：主线程采集输入并用 WASM 画湿墨，长笔整笔预览、提交、回放和擦除交给笔迹 Worker（ink-client.js）；
 // 数据经 store 读写（内存版 memory-store.js，之后换成 Tauri / iPad 的实现，接口相同）。
 //
 // - 干墨层：按视口向 store 取元素，Worker 算好轮廓后缓存为 Path2D，平移缩放只重画缓存。
-// - 湿墨层：每个事件先画几段直线保证跟手，Worker 返回预览轮廓后换成准确形状；抬笔后等提交完成再换成干墨。
+// - 湿墨层：首次移动立即绘制，后续按帧合并。长笔复用 Worker 返回的前缀并补画笔尖；抬笔后等提交完成再换成干墨。
 // - 所有修改（提交、擦除、撤销）排成一条队列依次执行，不会交错。
 // - 笔画不可变：橡皮擦删除原笔、新增剩下的几段；撤销删除时用新 ID 复制原笔画（已删除的 ID 有墓碑，不能复活）。
 (function (global) {
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
-  const { HIGHLIGHTER, TOOL, FLAG, rgba, paintStroke, polygonPath, byLayer } = NS;
+  const { HIGHLIGHTER, TOOL, FLAG, polygonPath, byLayer } = NS;
 
+
+  // 同一批合并和预测点共用一次布局读取。预测点永远不进入草稿或提交。
+  function samplePoint(e, start, w, fallback = 0.5) {
+    const pen = e.pointerType === 'pen';
+    const pressure = pen && Number.isFinite(e.pressure) && e.pressure > 0 ? Math.min(1, e.pressure) : fallback;
+    const tilt = pen && Number.isFinite(e.altitudeAngle) ? Math.PI / 2 - e.altitudeAngle : 0;
+    const azimuth = pen && Number.isFinite(e.azimuthAngle) ? e.azimuthAngle : 0;
+    return [w.x, w.y, pressure, tilt, azimuth, Math.max(0, e.timeStamp - start) || 0];
+  }
+  NS.appendInkSamples = function appendInkSamples(s, e, localPoint, toWorld) {
+    const raw = s.raw;
+    const world = p => toWorld({ x: localPoint.x + (p.clientX - e.clientX), y: localPoint.y + (p.clientY - e.clientY) });
+    const up = e.type === 'pointerup';
+    const batch = up ? [] : e.getCoalescedEvents?.() || [];
+    for (const p of batch.length ? batch : [e]) {
+      const w = world(p);
+      if (!Number.isFinite(w.x) || !Number.isFinite(w.y)) continue;
+      if (up && w.x === raw.at(-6) && w.y === raw.at(-5)) continue;
+      // 抬笔报告的零压力不应把细尾突然加粗到中压。
+      const pt = samplePoint(p, s.start, w, raw.at(-4));
+      pt[5] = Math.max(raw.at(-1), pt[5]);
+      raw.push(...pt);
+    }
+    s.predicted = [];
+    if (up) return;
+    for (const p of e.getPredictedEvents?.() || []) {
+      const dt = p.timeStamp - e.timeStamp;
+      if (!(dt > 0 && dt <= 12 && Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) <= 6)) break;
+      s.predicted.push(world(p));
+      if (s.predicted.length === 2) break;
+    }
+  };
 
   const MIN_ZOOM = 0.2, MAX_ZOOM = 6, PAN_SLOP = 10;
-  // 存储明确拒绝、重试也不会成功的错误码；其余写入错误视为暂时的，稍后重试。
-  const REJECTED = new Set(['CANVAS_READ_ONLY', 'NOT_FOUND', 'PERMISSION_DENIED', 'INVALID_DATA', 'CANVAS_QUOTA']);
-  const RETRY_MIN = 2000, RETRY_MAX = 30000;
   const FINGER_KEY = 'memokeep.canvas.finger';
 
   // UUIDv7：时间有序，连续写入时数据库索引插入集中在末尾。
@@ -103,11 +132,9 @@
     const cache = new Map(); // elementId → { element, path, tool, color }
     let visible = [];        // 当前视口内的缓存条目，按层级排序
     let loaded = null;       // 已加载的世界坐标范围
-    let queryTimer = 0, querySeq = 0;
+    let queryTimer = 0, querySeq = 0, mutationRevision = 0;
     let clock = 0;
     const history = [], redoStack = [];
-    let chain = Promise.resolve();
-    let pendingWrites = 0;
     const stats = { strokes: 0, previewMs: 0, commitMs: 0, pointer: '', coalesced: null, predicted: null, error: '' };
 
     // ---------- 模块共用 ----------
@@ -137,36 +164,32 @@
       fail: error => { stats.error = String(error?.message || error); report(); notify(error); },
       // 换工具、选中便利贴时退出图片模式。
       onPick: () => images.exit(), onSelect: () => images.exit(),
-      onToolChange: () => { hover = null; drawWet(); },
+      onToolChange: () => { edits.reset(); hover = null; drawWet(); },
+      onClearPage: clearCurrentPage,
     };
     const tools = NS.mountToolbar(shared), notes = NS.mountNotes(shared), images = NS.mountImageEditor(shared);
 
-    let busy = 0; // 排队中的修改数：有修改进行中时推迟视口查询，避免还没写入的本地修改被查询结果覆盖。
-    const enqueue = task => {
-      busy++;
-      chain = chain.then(task).catch(error => {
-        stats.error = String(error?.message || error);
-        report();
-        // 存储明确拒绝（画布变为只读、已删除等）：本地改动不可能再写入，丢掉并按存储里的内容重新加载。
-        // 其他错误（如笔迹 Worker 出错）只影响这一步，保留已有内容和撤销记录。
-        if (REJECTED.has(error?.code)) {
-          unsaved = [];
-          cache.clear(); visible = []; loaded = null; history.length = 0; redoStack.length = 0;
-          scheduleQuery(); drawDry(); overview.load();
-        }
-        notify(error);
-      }).finally(() => { busy--; });
-      return chain;
-    };
-    // 同一段连续失败只提示一次，写入成功后重新计。
-    let notified = false;
-    const notify = error => { if (!notified) { notified = true; onError(error); } };
-    const report = () => onStats({ ...stats, strokes: visible.length, zoom: view.z, saving: pendingWrites > 0 });
+    const edits = NS.mountEditTools(shared, tools, notes, toEntries);
+    const persistence = NS.createCanvasPersistence({
+      store, canvasId, stats, onError, report: () => report(),
+      active: () => active, readOnly: () => readOnly, flushNotes: () => notes.flush(),
+      onBlocked() { stopInertia(false); cancelTempErase(); },
+      layout: () => ({ ...layoutExtra, pages: pages.toPages(), anchors: anchors.map(a => ({ ...a })) }),
+      onLayout(saved) {
+        options.onLayout?.(saved);
+        if (!migrateLegacy) return;
+        migrateLegacy = false;
+        try { global.localStorage?.removeItem(LEGACY_PAGES_KEY); global.localStorage?.removeItem(LEGACY_ANCHORS_KEY); } catch { /* 下次再清理 */ }
+      },
+    });
+    const { enqueue, write, notify, saveLayout } = persistence;
+    const report = () => onStats({ ...stats, strokes: visible.length, zoom: view.z, saving: persistence.saving });
     const nextVersion = () => `${++clock}@${deviceId}`;
     const nextZ = () => `${Date.now().toString(36).padStart(9, '0')}${(++clock).toString(36).padStart(4, '0')}`;
 
     // ---------- 尺寸与坐标 ----------
     function resize() {
+      edits.reset();
       const r = root.getBoundingClientRect();
       dpr = global.devicePixelRatio || 1;
       width = r.width; height = r.height;
@@ -185,7 +208,10 @@
     // 旧版本存在本机 localStorage 里的，第一次打开时搬进存储，成功后删掉本机副本。
     const LEGACY_PAGES_KEY = `mkc.pages.${canvasId || 'default'}`, LEGACY_ANCHORS_KEY = `memokeep.canvas.anchors.${canvasId}`;
     let initialLayout = options.layout || null, migrateLegacy = false;
-    if (!initialLayout) {
+    // 老画布可能在第一次打开前就被收藏。仅整理过的空布局仍需要读取本机旧页与定位点。
+    const organizedBlank = initialLayout?.organization && !initialLayout.anchors?.length
+      && initialLayout.pages?.length === 1 && initialLayout.pages[0].every(n => n === 0);
+    if (!initialLayout || organizedBlank) {
       const oldPages = readJson(LEGACY_PAGES_KEY, null), oldAnchors = readJson(LEGACY_ANCHORS_KEY, null);
       if (Array.isArray(oldPages) || Array.isArray(oldAnchors)) {
         const seen = new Set();
@@ -195,33 +221,13 @@
         const marks = (Array.isArray(oldAnchors) ? oldAnchors : [])
           .filter(a => a && [a.wx, a.wy, a.z].every(Number.isFinite) && a.z > 0)
           .slice(0, 9).map(a => ({ id: String(a.id || uuidv7()), name: String(a.name || '').slice(0, 80), wx: a.wx, wy: a.wy, z: a.z }));
-        try { initialLayout = NS.normalizeLayout({ pages: list.length ? list : [[0, 0]], anchors: marks }); migrateLegacy = true; } catch { /* 旧数据坏了就按新画布处理 */ }
+        try { initialLayout = NS.normalizeLayout({ ...initialLayout, pages: list.length ? list : [[0, 0]], anchors: marks }); migrateLegacy = true; } catch { /* 旧数据坏了就按新画布处理 */ }
       }
     }
     const pages = NS.createPages(initialLayout);
     const { pages: _p, anchors: _a, ...layoutExtra } = initialLayout || {};
-    if (migrateLegacy) setTimeout(() => saveLayout(), 0);
+
     const pageRect = pages.rect, pageAt = pages.at;
-    let layoutTimer = 0;
-    // 页面、定位点改动后稍等合并成一次保存；和笔迹写入互不影响顺序。
-    function saveLayout({ now = false } = {}) {
-      clearTimeout(layoutTimer);
-      layoutTimer = 0;
-      if (readOnly || typeof store.setLayout !== 'function') return Promise.resolve();
-      // layoutExtra：新版本加的布局字段，本版本不认识也要原样写回（定位点上的未知字段随 anchors 保留）。
-      const layout = () => ({ ...layoutExtra, pages: pages.toPages(), anchors: anchors.map(a => ({ ...a })) });
-      const run = () => store.setLayout(canvasId, layout())
-        .then(saved => {
-          options.onLayout?.(saved || layout());
-          if (!migrateLegacy) return;
-          migrateLegacy = false;
-          try { global.localStorage?.removeItem(LEGACY_PAGES_KEY); global.localStorage?.removeItem(LEGACY_ANCHORS_KEY); } catch { /* 无法访问时留着，不影响 */ }
-        })
-        .catch(error => { stats.error = String(error?.message || error); report(); });
-      if (now) return run();
-      layoutTimer = setTimeout(run, 300);
-      return Promise.resolve();
-    }
     function coverEntries(entries) {
       let added = false;
       for (const entry of entries) added = pages.cover(entry?.element?.bounds) || added;
@@ -290,71 +296,6 @@
     // ---------- 干墨层 ----------
     // 纸张（options.paper，见 paper.js）；没有时用默认米白点状纸。
     let paper = NS.paperOf?.({ paper: options.paper }) || { kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 24 };
-    function drawPaper(ctx) {
-      if (NS.drawPaper) return NS.drawPaper(ctx, paper, view, width, height);
-      ctx.fillStyle = paper.background;
-      ctx.fillRect(0, 0, width, height);
-    }
-    let dryQueued = false;
-    // 完整的一帧：干墨层加上便利贴、定位点、图片选框等随视图摆放的部分。
-    function renderDryFrame() {
-      // 手势中：只重画干墨层并换基准；便利贴等 DOM 图层还在随手势变换，松手时（changedView）再按新视图摆。
-      if (gesture.active) { gesture.repaint(); return; }
-      paintDry(dpr);
-      images.renderSel();
-      drawAnchors(dctx);
-      notes.render();
-      notes.paintInk();
-      zoomText.textContent = `${Math.round(view.z * 100)}%`;
-      if (!gesture.active) placePageAdds();
-      report();
-    }
-    // 只画干墨层（纸张、图片、笔迹）。k 是像素倍数：平时为 dpr，手势中途重画时更低（见 canvas-viewport.js）。
-    function paintDry(k) {
-      dctx.setTransform(1, 0, 0, 1, 0, 0);
-      dctx.clearRect(0, 0, dry.width, dry.height);
-      dctx.setTransform(k, 0, 0, k, 0, 0);
-      const darkDesk = NS.isDarkPaper?.(paper.background);
-      // 桌面底色由最外层容器 .mkc 承担，dry 保持透明，只绘制可写纸张区域，避免 GPU 缩放时外层桌面跟着缩进。
-      // 纸张投影
-      dctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
-      dctx.fillStyle = darkDesk ? 'rgba(0,0,0,.35)' : 'rgba(30,50,90,.08)';
-      for (const p of pages.values()) {
-        const q = pageRect(p);
-        dctx.fillRect(q.x + 2 / view.z, q.y + 4 / view.z, q.w, q.h);
-      }
-      // 在已拼好的纸面区域内裁剪并绘制纸张底纹、接缝细线，再绘制图片与笔迹（避免接缝线盖在图片上）
-      dctx.save();
-      dctx.beginPath();
-      for (const p of pages.values()) { const q = pageRect(p); dctx.rect(q.x, q.y, q.w, q.h); }
-      dctx.clip();
-      dctx.setTransform(k, 0, 0, k, 0, 0);
-      drawPaper(dctx);
-      dctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
-      // 相邻页接缝细线（画在纸面上、图片与笔迹下方）
-      dctx.strokeStyle = darkDesk ? 'rgba(255,255,255,.12)' : 'rgba(120,135,160,.22)';
-      dctx.lineWidth = 1 / view.z;
-      dctx.beginPath();
-      for (const p of pages.values()) {
-        const q = pageRect(p);
-        if (pages.has(p.c + 1, p.r)) { dctx.moveTo(q.x + q.w, q.y); dctx.lineTo(q.x + q.w, q.y + q.h); }
-        if (pages.has(p.c, p.r + 1)) { dctx.moveTo(q.x, q.y + q.h); dctx.lineTo(q.x + q.w, q.y + q.h); }
-      }
-      dctx.stroke();
-      for (const entry of visible) {
-        if (entry.path) paintStroke(dctx, entry.path, entry.tool, entry.color);
-        else if (entry.image) NS.drawCanvasImage(dctx, entry.element.bounds, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
-      }
-      dctx.restore();
-    }
-    function drawDry() {
-      if (dryQueued) return;
-      dryQueued = true;
-      requestAnimationFrame(() => {
-        dryQueued = false;
-        renderDryFrame();
-      });
-    }
     async function toEntries(elements) {
       // 便利贴是 DOM，不经笔迹 Worker；不认识的元素类型先跳过（原样留在存储里）。
       const strokes = elements.filter(e => e.kind === 'stroke');
@@ -368,19 +309,22 @@
       }).filter(Boolean);
     }
     function addEntries(entries) {
+      mutationRevision++;
       coverEntries(entries);
       for (const entry of entries) cache.set(entry.element.elementId, entry);
       visible = visible.concat(entries).sort((a, b) => byLayer(a.element, b.element));
       overview.put(entries);
     }
     function removeIds(ids) {
+      mutationRevision++;
       const set = new Set(ids);
-      for (const id of set) cache.delete(id);
+      for (const id of set) { notes.forget(id); cache.delete(id); }
       visible = visible.filter(e => !set.has(e.element.elementId));
       overview.remove(set);
     }
     // 换掉一个已加载的元素（移动、改样式等）；layout 时顺带扩页、更新整板缩略图。
     function putEntry(next, { layout = false } = {}) {
+      mutationRevision++;
       const id = next.element.elementId;
       if (layout) coverEntries([next]);
       cache.set(id, next);
@@ -392,24 +336,34 @@
       queryTimer = setTimeout(loadViewport, 60);
     }
     // 视口四周各多取半屏，小范围平移不用重新查询。
+    let locateId = null;
     async function loadViewport() {
-      if (busy || active) { scheduleQuery(); return; }
+      if (persistence.busy || active) { scheduleQuery(); return; }
       const r = viewRect();
       if (contains(loaded, r)) return;
       const w = r.maxX - r.minX, h = r.maxY - r.minY;
       const want = { minX: r.minX - w / 2, minY: r.minY - h / 2, maxX: r.maxX + w / 2, maxY: r.maxY + h / 2 };
-      const seq = ++querySeq;
+      const seq = ++querySeq, revision = mutationRevision;
+      // 读取或解码期间，整次写入可能已经结束，不能只检查 busy。
+      const stale = () => {
+        if (seq !== querySeq) return true;
+        if (revision === mutationRevision && !persistence.busy && !active) return false;
+        scheduleQuery();
+        return true;
+      };
       const elements = await store.queryViewport(canvasId, want);
+      if (stale()) return;
       // 整板缩略图里已经渲染过的直接复用，不重复渲染。
       const reuse = new Map();
       for (const e of elements) { const r = !cache.has(e.elementId) && overview.get(e.elementId, e.version); if (r) reuse.set(e.elementId, r); }
       const fresh = (await toEntries(elements.filter(e => !cache.has(e.elementId) && !reuse.has(e.elementId)))).concat([...reuse.values()]);
-      if (seq !== querySeq || busy || active) { if (seq === querySeq) scheduleQuery(); return; }
+      if (stale()) return;
       const byId = new Map(fresh.map(e => [e.element.elementId, e]));
       // 还没写进存储的改动（等待重试）以本地为准：新增的继续显示，删除的不要从查询结果里拿回来。
-      const pendingAdd = new Set(), pendingDel = new Set();
-      for (const op of unsaved) {
-        if (op.op === 'add') { pendingAdd.add(op.element.elementId); pendingDel.delete(op.element.elementId); }
+      const pendingAdd = new Set(notes.pendingIds()), pendingDel = new Set();
+      for (const stroke of committing) if (stroke.noteId) pendingAdd.add(stroke.noteId);
+      for (const op of persistence.unsaved) {
+        if (op.op === 'add' || op.op === 'update') { pendingAdd.add(op.element.elementId); pendingDel.delete(op.element.elementId); }
         else if (op.op === 'delete') { pendingDel.add(op.elementId); pendingAdd.delete(op.elementId); }
       }
       const next = [];
@@ -425,6 +379,11 @@
       visible = next;
       loaded = want;
       drawDry();
+      if (locateId) {
+        const note = [...root.querySelectorAll('.mkc-note')].find(el => el.dataset.id === locateId);
+        note?.animate?.([{ outline: '3px solid #2875ff' }, { outline: '3px solid transparent' }], 2200);
+        locateId = null;
+      }
     }
 
     // ---------- 湿墨层 ----------
@@ -432,155 +391,178 @@
     const committing = [];  // 已抬笔、等待提交完成的笔画（继续显示，避免闪烁）
     let hover = null;       // 橡皮擦光标（屏幕坐标）
     const erasing = new Set(); // 擦除中、还有轨迹没落到干墨层的手势
-    let wetQueued = false;
-    function drawWet() {
-      // 便利贴上的笔画结束（含被取消、被防误触撤销）后，湿墨层回到便利贴下面，便利贴才能再点、再写。
-      if (!active && !committing.some(c => c.noteId)) wet.classList.remove('mkc-wet-top');
-      if (wetQueued) return;
-      wetQueued = true;
-      requestAnimationFrame(() => {
-        wetQueued = false;
-        wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        wctx.clearRect(0, 0, width, height);
-        wctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
-        for (const s of committing) paintLive(s);
-        if (active && !active.eraser) paintLive(active);
-        // 橡皮擦：Worker 还没算完的擦除轨迹先用纸色盖住，擦除立刻可见，算完后换成真实结果。
-        // 用纸（底色加辅助线）盖，辅助线不会被抹掉；「只擦荧光笔」时普通笔画不能先被盖住，不做预览。
-        for (const g of erasing) if (!g.noteId && g.trail.length && tools.eraser.mode === 'partial' && !tools.eraser.hlOnly) {
-          const r = g.r;
-          wctx.save();
-          wctx.beginPath();
-          for (let i = 0; i < g.trail.length; i += 2) { wctx.moveTo(g.trail[i] + r, g.trail[i + 1]); wctx.arc(g.trail[i], g.trail[i + 1], r, 0, Math.PI * 2); }
-          wctx.clip();
-          wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawPaper(wctx);
-          wctx.restore();
-        }
-        wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if ((tools.tool === 'eraser' || active?.eraser) && hover && !readOnly) {
-          wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          wctx.strokeStyle = 'rgba(47,107,222,.85)'; wctx.fillStyle = 'rgba(47,107,222,.06)'; wctx.lineWidth = 1.2;
-          wctx.beginPath(); wctx.arc(hover.x, hover.y, tools.eraser.size / 2, 0, Math.PI * 2); wctx.fill(); wctx.stroke();
-        }
-      });
-    }
-    // 已有预览轮廓的部分画准确形状，之后新来的点先画成直线段，保证跟手。
-    function paintLive(s) {
-      if (s.path) paintStroke(wctx, s.path, s.style.tool, s.style.color);
-      const pts = s.raw, from = Math.max(0, (s.shown || 0) - 1) * 6;
-      wctx.save();
-      wctx.strokeStyle = rgba(s.style.color);
-      wctx.lineCap = wctx.lineJoin = 'round';
-      wctx.lineWidth = s.style.width * 0.8;
-      wctx.beginPath();
-      if (pts.length >= 6) {
-        wctx.moveTo(pts[from], pts[from + 1]);
-        for (let i = from + 6; i + 1 < pts.length; i += 6) wctx.lineTo(pts[i], pts[i + 1]);
-        for (const p of s.predicted || []) wctx.lineTo(p.x, p.y);
-        if (pts.length === 6 && !s.path) wctx.lineTo(pts[0] + 0.01, pts[1]);
-      }
-      wctx.stroke();
-      wctx.restore();
-    }
+    const { hitAnchor, drawWet, drawDry, flushDry, drawDryIncremental, paintDry, moveTip, previewReady, disposeWet } = NS.createCanvasRenderer(shared, {
+      dctx, wctx, dry, wet, pages, images, notes, tools, committing, erasing, report, placePageAdds, requestPreview, ink,
+      get moving() { return pinch || pan?.moving || inertiaAnim; },
+      get paper() { return paper; }, get hover() { return hover; }, get gesture() { return gesture; },
+      get zoomText() { return zoomText; }, get anchors() { return anchorDrag.display(anchors); },
+      get anchorStyle() { return anchorStyle; }, get activeAnchorId() { return activeAnchorId; },
+    });
     function requestPreview() {
       const s = active;
-      if (!s || s.eraser || s.inflight) return;
+      if (!s || s.eraser || s.inflight || s.raw.length <= 6 || s.shown * 6 === s.raw.length) return;
       s.inflight = true;
       const count = s.raw.length / 6, t0 = performance.now();
-      ink.preview(s.style, Float64Array.from(s.raw), s.gain, s.stabilization).then(polygon => {
+      ink.preview(s.style, Float64Array.from(s.raw), s.gain, s.stabilization, s.tolerance).then(polygon => {
         s.inflight = false;
         stats.previewMs = performance.now() - t0;
-        if (s.done) return;
+        if (s !== active || count <= s.shown) return;
+        s.polygon = polygon;
         s.path = polygonPath(polygon);
         s.shown = count;
-        drawWet();
-        if (s.raw.length / 6 > count) requestPreview();
+        if (count * 6 === s.raw.length) s.predicted = [];
+        previewReady(s);
       }, () => { s.inflight = false; });
     }
 
-    function pointOf(e, start) {
-      const w = toWorld(local(e));
-      const pen = e.pointerType === 'pen';
-      // altitudeAngle：0 为平躺，π/2 为垂直；格式里的倾角相反（0 为垂直）。
-      const tilt = pen && Number.isFinite(e.altitudeAngle) ? Math.PI / 2 - e.altitudeAngle : 0;
-      const azimuth = pen && Number.isFinite(e.azimuthAngle) ? e.azimuthAngle : 0;
-      return [w.x, w.y, pen ? (e.pressure || 0.5) : 0.5, tilt, azimuth, Math.max(0, e.timeStamp - start)];
-    }
-
-    let tempEraseTimer = 0, tempEraseOrigin = null;
+    let tempEraseTimer = 0, tempEraseOrigin = null, tempEraseStickyUntil = 0;
     function cancelTempErase() {
       if (tempEraseTimer) { clearTimeout(tempEraseTimer); tempEraseTimer = 0; }
       tempEraseOrigin = null;
     }
-    function beginStroke(e) {
+    function beginStroke(e, noteId = null) {
       cancelTempErase();
       const pen = e.pointerType === 'pen';
       const input = { tilt: pen && Number.isFinite(e.altitudeAngle), azimuth: pen && Number.isFinite(e.azimuthAngle) };
       const config = tools.tool === 'highlighter'
         ? { style: { ...HIGHLIGHTER, flags: HIGHLIGHTER.flags | (input.tilt ? FLAG.TILT : 0) | (input.azimuth ? FLAG.AZIMUTH : 0) }, gain: HIGHLIGHTER.gain, stabilization: HIGHLIGHTER.stabilization }
         : tools.strokeStyle(input);
-      active = { id: e.pointerId, start: e.timeStamp, raw: pointOf(e, e.timeStamp), shown: 0, path: null, predicted: [], ...config };
-      pageAddsEl?.classList.add('writing');
-      // 选中笔时，空白处原地长按（380ms 且移动 ≤ 8px）临时切为橡皮擦，抬笔自动恢复为笔。
       const origin = local(e);
+      config.style.zoom = view.z;
+      active = { id: e.pointerId, noteId, start: e.timeStamp, tolerance: 0.5 / view.z,
+        raw: samplePoint(e, e.timeStamp, toWorld(origin)), shown: 0, path: null, predicted: [], ...config };
+      pageAddsEl?.classList.add('writing');
+      // 选中笔时，空白处原地长按（380ms 且移动 ≤ 8px）临时切为橡皮擦，抬笔自动恢复为笔（画布与便利贴内均生效）。
       const pid = e.pointerId;
       const evSnapshot = { pointerId: pid, clientX: e.clientX, clientY: e.clientY };
       tempEraseOrigin = origin;
       tempEraseTimer = setTimeout(() => {
         tempEraseTimer = 0;
-        if (!active || active.eraser || active.id !== pid || anchorHold || images.holding) return;
+        if (!active || active.eraser || active.id !== pid || images.holding) return;
+        const targetNoteId = active.noteId || null;
         active = null;
-        beginErase(evSnapshot);
+        beginErase(evSnapshot, targetNoteId, true);
         toast('临时橡皮擦（抬笔恢复）');
       }, 380);
-      drawWet();
+      drawWet(true);
     }
-    function extendStroke(e) {
-      const events = e.getCoalescedEvents?.() || [];
+    function extendStroke(e, point) {
       stats.coalesced = typeof e.getCoalescedEvents === 'function';
       stats.predicted = typeof e.getPredictedEvents === 'function';
-      for (const ce of events.length ? events : [e]) active.raw.push(...pointOf(ce, active.start));
-      active.predicted = (e.getPredictedEvents?.() || []).map(p => toWorld(local(p)));
-      drawWet();
-      requestPreview();
+      NS.appendInkSamples(active, e, point, toWorld);
+      moveTip();
     }
-    function endStroke() {
+    function endStroke(e) {
       const s = active;
+      if (e) NS.appendInkSamples(s, e, local(e), toWorld);
       active = null;
       pageAddsEl?.classList.remove('writing');
-      s.done = true;
       s.predicted = [];
       committing.push(s);
-      drawWet();
+      drawWet(true);
       const t0 = performance.now();
-      enqueue(async () => {
-        try {
-          const strokes = await ink.commit(s.style, Float64Array.from(s.raw), s.gain, s.stabilization, 0.5 / view.z);
-          if (s.noteId) { notes.addInk(s.noteId, strokes); return; }
-          const z = nextZ();
-          const elements = strokes.map(st => ({ elementId: uuidv7(), kind: 'stroke', z, bounds: toBounds(st.bounds), payload: st.bytes, version: nextVersion() }));
-          addEntries(await toEntries(elements));
+      const input = {
+        elementId: uuidv7(), z: nextZ(), version: nextVersion(), style: s.style,
+        raw: s.raw, gain: s.gain, stabilization: s.stabilization, tolerance: s.tolerance,
+        ...(s.noteId ? { noteId: s.noteId, noteBounds: cache.get(s.noteId)?.element.bounds } : {}),
+      };
+      persistence.enqueueStroke(input, async () => {
+        const elements = await NS.strokeElements(ink, input);
+        if (!elements.length) await store.clearStroke?.(input.elementId);
+        if (s.noteId) {
+          if (!cache.get(s.noteId)?.note) throw new Error('便利贴暂不可用，手写草稿已保留');
+          return { strokes: elements.map(element => ({ bytes: element.payload })) };
+        }
+        return { elements, addedEntries: await toEntries(elements) };
+      }, async ({ strokes, elements, addedEntries }) => {
+        if (s.noteId) notes.addInk(s.noteId, strokes, input.elementId);
+        else {
+          addEntries(addedEntries);
           await write(elements.map(element => ({ op: 'add', element })));
           record({ added: elements, removed: [] });
           stats.commitMs = performance.now() - t0;
-        } finally {
-          committing.splice(committing.indexOf(s), 1);
-          drawDry(); drawWet();
         }
+        committing.splice(committing.indexOf(s), 1);
+        if (addedEntries) drawDryIncremental(addedEntries); else drawDry();
+        drawWet(true);
       });
     }
 
     // ---------- 橡皮擦 ----------
-    function beginErase(e) {
+    // 调用方已经进入写队列。删除和撤销必须使用同一批元素。
+    async function deleteStrokes(removed) {
+      if (!removed.length || readOnly) return;
+      const ids = removed.map(e => e.elementId);
+      removeIds(ids);
+      drawDry();
+      await write(ids.map(elementId => ({ op: 'delete', elementId, version: nextVersion() })));
+      record({ added: [], removed });
+    }
+    function clearCurrentPage() {
+      if (readOnly) return;
+      const { wx, wy } = currentCenter();
+      const page = pageAt(wx, wy);
+      if (!page) return toast('请将要清除的纸页移到屏幕中央');
+      const { x, y, w, h } = pageRect(page);
+      const area = { minX: x, minY: y, maxX: x + w, maxY: y + h };
+      const hlOnly = tools.eraser.hlOnly;
+      enqueue(async () => {
+        // visible 包含邻页预取，也可能缺少当前页的屏外部分。跨页整笔保留。
+        const rows = await store.queryViewport(canvasId, area);
+        const current = new Map(rows.map(e => [e.elementId, e]));
+        for (const op of persistence.unsaved) {
+          if (op.op === 'delete') current.delete(op.elementId);
+          else if (op.element) current.set(op.element.elementId, op.element);
+        }
+        const targets = [...current.values()].filter(e => e.kind === 'stroke' && contains(area, e.bounds));
+        const removed = hlOnly ? [] : targets;
+        if (hlOnly) {
+          for (let i = 0; i < targets.length; i += 128) {
+            const batch = targets.slice(i, i + 128);
+            const paths = await ink.render(batch.map(e => e.payload));
+            paths.forEach((path, j) => { if (path?.tool === TOOL.HIGHLIGHTER) removed.push(batch[j]); });
+          }
+        }
+        if (readOnly) return;
+        if (!removed.length) return toast('当前页面没有可清除的笔迹');
+        await deleteStrokes(removed);
+        toast(`已清除 ${removed.length} 条笔迹（跨页笔迹保留，可撤销）`);
+      });
+    }
+    function cancelLassoErase() {
+      if (!active?.lasso) return;
+      active = null;
+      hover = null;
+      wet.classList.remove('mkc-wet-top');
+      pageAddsEl?.classList.remove('writing');
+      drawWet();
+    }
+    function beginErase(e, noteId = null, tempEraser = false) {
+      tempEraseStickyUntil = 0;
       const p = toWorld(local(e));
-      active = { id: e.pointerId, eraser: true, last: p, circles: [p.x, p.y], trail: [p.x, p.y], r: tools.eraser.size / 2 / view.z, added: new Map(), removed: new Map(), flushing: null };
+      if (tools.eraser.mode === 'lasso') {
+        active = { id: e.pointerId, noteId, eraser: true, tempEraser, hlOnly: tools.eraser.hlOnly, lasso: [p], last: p, circles: [], trail: [], r: 0, added: new Map(), removed: new Map(), flushing: null };
+        wet.classList.add('mkc-wet-top');
+        hover = local(e);
+        drawWet();
+        return;
+      }
+      active = { id: e.pointerId, noteId, eraser: true, tempEraser, last: p, circles: [p.x, p.y], trail: [p.x, p.y], r: tools.eraser.size / 2 / view.z, added: new Map(), removed: new Map(), flushing: null };
       erasing.add(active);
       hover = local(e);
       flushErase();
       drawWet();
     }
     function extendErase(e) {
+      if (active.lasso) {
+        const p = toWorld(local(e));
+        if (Math.hypot(p.x - active.last.x, p.y - active.last.y) * view.z > 3) {
+          active.lasso.push(p);
+          active.last = p;
+          drawWet();
+        }
+        return;
+      }
       const events = e.getCoalescedEvents?.() || [];
       for (const ce of events.length ? events : [e]) {
         const p = toWorld(local(ce)), a = active.last;
@@ -645,9 +627,28 @@
     function endErase() {
       const g = active;
       active = null;
-      if (g.noteId) { erasing.delete(g); drawWet(); notes.endErase(g); return; }
+      if (g.noteId) {
+        erasing.delete(g);
+        drawWet();
+        enqueue(() => notes.endErase(g));
+        if (tools.tool === 'eraser' && tools.eraser.autoDeselect) tools.restorePrevTool();
+        return;
+      }
+      if (g.lasso) {
+        drawWet();
+        if (g.lasso.length >= 3) {
+          enqueue(async () => {
+            const candidates = g.hlOnly ? visible.filter(en => en.tool === TOOL.HIGHLIGHTER) : visible;
+            const hits = await NS.strokesInSelection(ink, candidates, g.lasso);
+            await deleteStrokes(hits.filter(e => cache.get(e.elementId)?.element === e));
+          });
+        }
+        if (tools.tool === 'eraser' && tools.eraser.autoDeselect) tools.restorePrevTool();
+        return;
+      }
       if (!g.trail.length) erasing.delete(g);
       drawWet();
+      if (tools.tool === 'eraser' && tools.eraser.autoDeselect) tools.restorePrevTool();
       enqueue(async () => {
         while (g.flushing || g.circles.length) { flushErase(g); await g.flushing; }
         if (!g.added.size && !g.removed.size) return;
@@ -659,28 +660,6 @@
     }
 
     // ---------- 写入与撤销 ----------
-    // 暂时写不进去（数据库忙、磁盘暂不可用等）的操作留在本地继续显示，稍后连同新操作一起重试。
-    // 元素操作可以安全重放：重复新增被忽略，删除留墓碑。
-    let unsaved = [], retryTimer = 0, retryDelay = RETRY_MIN;
-    async function write(ops) {
-      const batch = unsaved.concat(ops);
-      if (!batch.length) return;
-      pendingWrites++; report();
-      try {
-        await store.applyOps(canvasId, batch);
-        unsaved = []; retryDelay = RETRY_MIN; notified = false; stats.error = '';
-      } catch (error) {
-        if (REJECTED.has(error?.code)) throw error;
-        unsaved = batch;
-        stats.error = String(error?.message || error);
-        notify(error);
-        clearTimeout(retryTimer);
-        stopInertia(false);
-        cancelTempErase();
-        retryTimer = setTimeout(() => enqueue(() => write([])), retryDelay);
-        retryDelay = Math.min(RETRY_MAX, retryDelay * 2);
-      } finally { pendingWrites--; report(); }
-    }
     function record(entry) {
       history.push(entry);
       if (history.length > 200) history.shift();
@@ -688,18 +667,31 @@
     }
     // 反做一步：删除 added；removed 用新 ID 复制回来（已删 ID 有墓碑）。返回可再次反做的记录。
     async function invert(entry) {
+      edits.reset();
       // 图片的移动、缩放、翻转、旋转，和便利贴里的手写，由各自的模块换回。
       if (entry.imageEdit) return images.invertEdit(entry);
       if (entry.note) return notes.invertInk(entry);
-      const copies = entry.removed.map(e => ({ ...e, elementId: uuidv7(), version: nextVersion() }));
+      // 连续变换后撤销会恢复为新 ID。旧历史中对这些元素的引用也要随之更新。
+      const restored = new Map();
+      const copies = entry.removed.map(e => {
+        const copy = { ...e, elementId: uuidv7(), version: nextVersion() };
+        restored.set(e.elementId, copy);
+        return copy;
+      });
+      const entries = await toEntries(copies);
+      for (const step of [...history, ...redoStack]) {
+        if (step === entry || !step.added) continue;
+        step.added = step.added.map(e => restored.get(e.elementId) || e);
+      }
+      const current = entry.added.map(e => cache.get(e.elementId)?.element || e);
       removeIds(entry.added.map(e => e.elementId));
-      addEntries(await toEntries(copies));
+      addEntries(entries);
       drawDry();
       await write(entry.added.map(e => ({ op: 'delete', elementId: e.elementId, version: nextVersion() })).concat(copies.map(element => ({ op: 'add', element }))));
-      return { added: copies, removed: entry.added };
+      return { added: copies, removed: current };
     }
-    const undo = () => !readOnly && enqueue(async () => { const e = history.pop(); if (e) redoStack.push(await invert(e)); });
-    const redo = () => !readOnly && enqueue(async () => { const e = redoStack.pop(); if (e) history.push(await invert(e)); });
+    const undo = () => !readOnly && enqueue(async () => { const e = history.at(-1); if (e) { redoStack.push(await invert(e)); history.pop(); } });
+    const redo = () => !readOnly && enqueue(async () => { const e = redoStack.at(-1); if (e) { history.push(await invert(e)); redoStack.pop(); } });
 
     // ---------- 整板缩略图与手势画面（canvas-overview.js、canvas-viewport.js） ----------
     const zoomText = $('.mkc-zoom-text');
@@ -717,20 +709,23 @@
     overview.load();
     // 手势（拖动、双指、惯性）开始与结束只走这两处。
     function beginGesture() {
-      if (gesture.begin()) { const ovl = $('.mkc-ovl'); if (ovl.width !== dry.width || ovl.height !== dry.height) { ovl.width = dry.width; ovl.height = dry.height; } }
+      edits.reset();
+      gesture.begin();
       pageAddsEl?.classList.add('writing');
       root.classList.add('mkc-gesturing'); // 跟着元素的浮层（图片操作栏）手势中先藏起来，松手后按新位置摆
     }
     function gestureFrame() {
-      gesture.frame();
-      zoomText.textContent = `${Math.round(view.z * 100)}%`;
+      gesture.frame(!!pinch);
+      const label = `${Math.round(view.z * 100)}%`;
+      if (zoomText.textContent !== label) zoomText.textContent = label;
     }
     function endGesture() {
       if (!gesture.active) return;
       gesture.end();
       pageAddsEl?.classList.remove('writing');
       root.classList.remove('mkc-gesturing');
-      changedView();
+      // CSS 变换已移除，同步更新干墨和 DOM，避免下一帧前露出旧视口。
+      changedView(flushDry);
     }
 
     // ---------- 平移与缩放 ----------
@@ -767,7 +762,7 @@
       view.z = z;
       changedView();
     }
-    function changedView() { drawDry(); drawWet(); scheduleQuery(); }
+    function changedView(render = drawDry) { edits.reset(); render(); drawWet(); scheduleQuery(); }
     function pinchState() {
       const [a, b] = [...touches.values()];
       return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
@@ -777,7 +772,7 @@
     // 缩放和平移同时生效，没有起步阈值、不做平滑，手指在哪儿内容就在哪儿。
     function anchorPinch() {
       const ps = pinchState();
-      Object.assign(pinch, { startCx: ps.cx, startCy: ps.cy, startD: ps.d, startX: view.x, startY: view.y, startZ: view.z });
+      Object.assign(pinch, { rect: root.getBoundingClientRect(), startCx: ps.cx, startCy: ps.cy, startD: ps.d, startX: view.x, startY: view.y, startZ: view.z });
     }
     // 第一根手指写着字（没抬起）时第二根手指落下：那一笔清除，改成双指缩放（不论隔了多久）。
     // 拇指接触面大，单看大小会被当成手掌：它后落下时同上；它先落下时，另一根手指要在 300ms 内跟上才配对，
@@ -805,8 +800,9 @@
       if (touches.size < 2) return;
       // 第二根手指：放弃第一根手指开始的书写、拖动、长按、图片或便利贴操作；拖动中的手势会话继续用。
       stopInertia();
-      cancelAnchorHold(); cancelTempErase();
+      cancelTempErase();
       sessions.cancelAll();
+      if (active && touches.has(active.id)) cancelLassoErase();
       if (active && !active.eraser && touches.has(active.id)) { active = null; drawWet(); }
       pan = null;
       pinch = {};
@@ -816,9 +812,12 @@
       e.stopPropagation(); e.preventDefault();
     }
     function pinchMove(e) {
-      if (bigTouches.has(e.pointerId)) bigTouches.set(e.pointerId, local(e));
+      if (!bigTouches.has(e.pointerId) && !touches.has(e.pointerId)) return;
+      // 同一轮双指手势使用同一个坐标原点，避免写入图层变换后立即强制布局。
+      const p = pinch ? { x: e.clientX - pinch.rect.left, y: e.clientY - pinch.rect.top } : local(e);
+      if (bigTouches.has(e.pointerId)) bigTouches.set(e.pointerId, p);
       if (!touches.has(e.pointerId)) return;
-      touches.set(e.pointerId, local(e));
+      touches.set(e.pointerId, p);
       if (!pinch) return;
       e.stopPropagation(); e.preventDefault();
       if (touches.size < 2) return;
@@ -858,11 +857,15 @@
     const penBusy = () => pensDown.size > 0 || performance.now() - penUpAt < PALM_AFTER_PEN;
     const isPalm = e => e.pointerType === 'touch' && (Math.max(e.width || 0, e.height || 0) > PALM_SIZE || penBusy());
     function rejectTouches() {
-      for (const id of touches.keys()) ignored.add(id);
+      for (const id of touches.keys()) {
+        if (anchorDrag.owns(id)) anchorDrag.cancel();
+        ignored.add(id);
+      }
       touches.clear();
       bigTouches.clear(); downAt.clear();
       if (pinch) { pinch = null; endGesture(); }
       if (pan && ignored.has(pan.id)) pan = null;
+      if (active && ignored.has(active.id)) cancelLassoErase();
       if (active && ignored.has(active.id)) { if (active.eraser) endErase(); else { active = null; drawWet(); } }
     }
     // 上一笔的抬起事件丢了（Safari 偶尔会），active 会一直占着，之后所有落笔都被拒绝。
@@ -870,7 +873,11 @@
     function settleStale(e) {
       if (!active || active.id === e.pointerId) return;
       if (e.pointerType === 'touch' && touches.has(active.id)) return;
-      if (active.eraser) endErase(); else endStroke();
+      if (active.lasso) return cancelLassoErase();
+      if (active.eraser) {
+        if (active.tempEraser) tempEraseStickyUntil = performance.now() + 1800;
+        endErase();
+      } else endStroke();
     }
     // 在便利贴正文里落笔（能不能写由 canvas-notes.js 判断）：和画布上落笔同样防误触，这一笔写进那张便利贴。
     // 湿墨层临时提到便利贴上面，显示正在写的这一笔。
@@ -882,8 +889,9 @@
       if (e.pointerType === 'pen') { pensDown.add(e.pointerId); rejectTouches(); if (fingerDraws && !fingerManual) setFingerDraws(false, false); }
       wet.classList.add('mkc-wet-top');
       try { wet.setPointerCapture(e.pointerId); } catch { /* 指针已失效 */ }
-      if (tools.tool === 'eraser') beginErase(e); else beginStroke(e);
-      active.noteId = noteId;
+      if (tools.tool === 'eraser') beginErase(e, noteId);
+      else if (performance.now() < tempEraseStickyUntil) beginErase(e, noteId, true);
+      else beginStroke(e, noteId);
     }
     // 这个指针改做别的（例如轻点、长按选中了图片）：已经开始的一笔、拖动和临时橡皮擦都作废。
     function abandonPointer(id) {
@@ -904,10 +912,22 @@
       try { wet.setPointerCapture(e.pointerId); } catch { /* 指针已失效时忽略，不影响书写 */ }
       const p = local(e);
       if (pinch) return; // 双指由外层统一处理（见 pinchDown）
-      // 长按画布上的定位点图标（320ms）可拖动调整位置（iPad / 移动端 / 桌面通用）。
-      const hitA = hitAnchor(p);
-      if (hitA) startAnchorHold(hitA, e.pointerId, p);
-      else images.pointerDown(e, p);
+      // 优先命中画布上的图标和名称。轻点只选中，拖动不同时落笔或平移。
+      if (!active && !spaceDown && !e.button) {
+        const anchor = hitAnchor(p);
+        if (anchor) {
+          cancelAnimationFrame(anchorAnim);
+          edits.reset();
+          activeAnchorId = anchor.id;
+          renderAnchors();
+          drawDry();
+          if (readOnly) pan = newPan(e, p);
+          else anchorDrag.start(anchor, e.pointerId, p, view.z);
+          return;
+        }
+        if (!readOnly && edits.down(e, p)) return;
+      }
+      images.pointerDown(e, p);
       const drawing = tools.tool === 'pen' || tools.tool === 'highlighter' || tools.tool === 'eraser';
       const fingerPans = e.pointerType === 'touch' && !fingerDraws;
       if (readOnly || !drawing || fingerPans || e.button === 1 || e.button === 2 || spaceDown) {
@@ -923,7 +943,9 @@
       if (active) return;
       // 弹窗开着时点画布是为了关掉它：先不落笔，明显划开一段（DISMISS_SLOP）才从按下的位置开始写。
       if (dismissing) { holdDismiss(e, p); return; }
-      if (tools.tool === 'eraser') beginErase(e); else beginStroke(e);
+      if (tools.tool === 'eraser') beginErase(e);
+      else if (performance.now() < tempEraseStickyUntil) beginErase(e, null, true);
+      else beginStroke(e);
     }
     const DISMISS_SLOP = 14;
     let dismissTap = null;
@@ -950,18 +972,19 @@
     }
     function onMove(e) {
       if (ignored.has(e.pointerId)) return;
-      if (e.pointerType === 'touch' && !pinch && Math.max(e.width || 0, e.height || 0) > PALM_SIZE) { ignored.add(e.pointerId); touches.delete(e.pointerId); if (pan?.id === e.pointerId) pan = null; if (active?.id === e.pointerId && !active.eraser) { active = null; drawWet(); } return; }
-      const p = local(e);
-      if (anchorHold && e.pointerId === anchorHold.pointerId && Math.hypot(p.x - anchorHold.x, p.y - anchorHold.y) > 8) cancelAnchorHold();
-      if (images.pointerMove(e, p)) return;
-      if (dismissMove(e, p)) return;
-      if (draggingAnchor && e.pointerId === draggingAnchor.pointerId) {
-        const w = toWorld(p);
-        draggingAnchor.anchor.wx = w.x;
-        draggingAnchor.anchor.wy = w.y;
-        drawDry();
+      if (edits.dragging && edits.move(e)) return;
+      if (e.pointerType === 'touch' && !pinch && Math.max(e.width || 0, e.height || 0) > PALM_SIZE) {
+        if (anchorDrag.owns(e.pointerId)) anchorDrag.cancel();
+        ignored.add(e.pointerId);
+        touches.delete(e.pointerId);
+        if (pan?.id === e.pointerId) pan = null;
+        if (active?.id === e.pointerId && !active.eraser) { active = null; drawWet(); }
         return;
       }
+      const p = local(e);
+      if (anchorDrag.owns(e.pointerId)) { anchorDrag.move(p); return; }
+      if (images.pointerMove(e, p)) return;
+      if (dismissMove(e, p)) return;
       if (tools.tool === 'eraser' || active?.eraser) { hover = p; drawWet(); }
       if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
         lastTouchAt = performance.now();
@@ -983,24 +1006,19 @@
       }
       if (!active || e.pointerId !== active.id) return;
       if (tempEraseTimer && tempEraseOrigin && !active.eraser && Math.hypot(p.x - tempEraseOrigin.x, p.y - tempEraseOrigin.y) > 8) cancelTempErase();
-      if (active.eraser) extendErase(e); else extendStroke(e);
+      if (active.eraser) extendErase(e); else extendStroke(e, p);
     }
     function onUp(e) {
       cancelTempErase();
       if (pensDown.delete(e.pointerId)) penUpAt = performance.now();
-      if (anchorHold && e.pointerId === anchorHold.pointerId) cancelAnchorHold();
+      if (edits.dragging && edits.move(e, true)) return;
+      if (anchorDrag.owns(e.pointerId)) {
+        anchorDrag.finish(e.type === 'pointerup' && !readOnly ? local(e) : null);
+        return;
+      }
       const wasDismiss = dismissUp(e);
       if (images.pointerUp(e)) return;
       if (wasDismiss) { ignored.delete(e.pointerId); return; }
-      if (draggingAnchor && e.pointerId === draggingAnchor.pointerId) {
-        const moved = draggingAnchor.anchor;
-        draggingAnchor = null;
-        saveAnchors();
-        renderAnchors();
-        drawDry();
-        toast(`已移动「${moved.name || '定位点'}」`);
-        return;
-      }
       if (ignored.delete(e.pointerId)) return;
       if (pan && e.pointerId === pan.id) {
         const curPan = pan;
@@ -1012,25 +1030,36 @@
         return;
       }
       if (!active || e.pointerId !== active.id) return;
-      if (active && e.pointerId === active.id && active.eraser) pageAddsEl?.classList.remove('writing');
+      if (active.lasso && e.type !== 'pointerup') return cancelLassoErase();
+      if (active.eraser) pageAddsEl?.classList.remove('writing');
       if (e.type === 'pointercancel' && !active.eraser) { active = null; pageAddsEl?.classList.remove('writing'); drawWet(); }
-      else if (active.eraser) { endErase(); if (e.pointerType !== 'mouse' || tools.tool !== 'eraser') { hover = null; drawWet(); } } else endStroke();
+      else if (active.eraser) {
+        // 临时橡皮擦若因滑出屏幕边缘触发 pointercancel，短时间内滑回画布继续保持临时橡皮擦状态，直到真正抬笔。
+        if (e.type === 'pointercancel' && active.tempEraser) tempEraseStickyUntil = performance.now() + 1800;
+        else tempEraseStickyUntil = 0;
+        endErase();
+        if (e.pointerType !== 'mouse' || tools.tool !== 'eraser') { hover = null; drawWet(); }
+      } else endStroke(e);
       if (!active) wet.classList.remove('mkc-wet-top');
     }
     wet.addEventListener('pointerdown', onDown);
     wet.addEventListener('pointermove', onMove);
     wet.addEventListener('pointerup', onUp);
     wet.addEventListener('pointercancel', onUp);
-    const strayUp = e => { if (active && e.pointerId === active.id) onUp(e); };
+    wet.addEventListener('lostpointercapture', e => {
+      if (anchorDrag.owns(e.pointerId)) anchorDrag.cancel();
+      if (active?.lasso && active.id === e.pointerId) onUp(e);
+    });
+    const strayUp = e => { if (anchorDrag.owns(e.pointerId) || (active && e.pointerId === active.id) || edits.owns(e.pointerId)) onUp(e); };
     global.addEventListener('pointerup', strayUp);
     global.addEventListener('pointercancel', strayUp);
-    wet.addEventListener('pointerleave', () => { hover = null; drawWet(); });
+    wet.addEventListener('pointerleave', () => { if (hover) { hover = null; drawWet(); } });
     wet.addEventListener('contextmenu', e => e.preventDefault());
     // iPad Safari：长按或连续点按会触发选中文字、放大镜和双击缩放。取消触摸的默认行为（不影响指针事件），
     // 并禁止画布内开始选中文字。
     wet.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
     wet.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
-    root.addEventListener('selectstart', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
+    root.addEventListener('selectstart', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
     wet.addEventListener('dblclick', e => e.preventDefault());
     let wheelEnd = 0;
     wet.addEventListener('wheel', e => {
@@ -1057,6 +1086,7 @@
       const target = e.target;
       const onCanvas = root.contains(target) || target === global.document?.body || target === global.document?.documentElement;
       if (!onCanvas || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
+      if (e.key === 'Escape') anchorDrag.cancel();
       if (e.code === 'Space') spaceDown = e.type === 'keydown';
       if (e.type !== 'keydown') return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
@@ -1108,6 +1138,12 @@
 
     function setReadOnly(value) {
       readOnly = !!value;
+      if (readOnly) {
+        anchorDrag.cancel();
+        cancelLassoErase();
+      }
+      syncAnchorPermissions();
+      edits.reset();
       root.classList.toggle('mkc-is-readonly', readOnly);
       [...$$('.mkc-toolbar button'), undoBtn, redoBtn, fingerBtn].forEach(b => { b.disabled = readOnly || b.hasAttribute('data-soon'); });
       if (readOnly) { active = null; tools.closePops(); drawWet(); images.exit(); }
@@ -1118,36 +1154,8 @@
     let anchors = (initialLayout?.anchors || []).map(a => ({ ...a }));
     let activeAnchorId = '';
     let anchorAnim = 0;
-    let anchorHold = null;
-    let draggingAnchor = null;
-    function cancelAnchorHold() {
-      if (anchorHold) { clearTimeout(anchorHold.timer); anchorHold = null; }
-    }
-    function hitAnchor(p) {
-      for (let i = anchors.length - 1; i >= 0; i--) {
-        const a = anchors[i];
-        const sx = a.wx * view.z + view.x, sy = a.wy * view.z + view.y;
-        if (Math.hypot(p.x - sx, p.y - (sy - 14)) <= 26 || Math.hypot(p.x - sx, p.y - sy) <= 22) return a;
-      }
-      return null;
-    }
-    function startAnchorHold(anchor, pointerId, p) {
-      cancelAnchorHold();
-      anchorHold = {
-        pointerId, x: p.x, y: p.y,
-        timer: setTimeout(() => {
-          anchorHold = null;
-          if (active && !active.eraser && active.id === pointerId) { active = null; drawWet(); }
-          if (pan && pan.id === pointerId) pan = null;
-          draggingAnchor = { anchor, pointerId };
-          activeAnchorId = anchor.id;
-          renderAnchors();
-          drawDry();
-          toast(`拖动调整「${anchor.name || '定位点'}」位置`);
-        }, 320),
-      };
-    }
     const saveAnchors = () => saveLayout();
+    const anchorDrag = NS.createAnchorDrag({ sessions, draw: drawDry, save: saveAnchors });
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     function currentCenter() {
       return { wx: (width / 2 - view.x) / view.z, wy: (height / 2 - view.y) / view.z, z: view.z };
@@ -1157,91 +1165,6 @@
     const ANCHOR_STYLES = [['badge', '徽章'], ['flag', '旗帜'], ['target', '靶心'], ['nav', '导航']];
     let anchorStyle = readJson(ANCHOR_STYLE_KEY, 'nav');
     if (!ANCHOR_STYLES.some(([k]) => k === anchorStyle)) anchorStyle = 'nav';
-    const ANCHOR_COLOR = '#2F6BDE';
-    function rrect(ctx, x, y, w, h, r) {
-      ctx.beginPath();
-      if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
-      const [tl, tr, br, bl] = Array.isArray(r) ? r : [r, r, r, r];
-      ctx.moveTo(x + tl, y); ctx.arcTo(x + w, y, x + w, y + h, tr); ctx.arcTo(x + w, y + h, x, y + h, br);
-      ctx.arcTo(x, y + h, x, y, bl); ctx.arcTo(x, y, x + w, y, tl); ctx.closePath();
-    }
-    const UI_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif';
-    function drawAnchorIcon(ctx, sx, sy, idx, a, on) {
-      const col = a.color || ANCHOR_COLOR;
-      const rawName = (a.name || '').replace(/^位置\s+(\d+)$/, '位置$1');
-      const label = on ? (rawName || `位置${idx + 1}`) : '';
-      const num = String(idx + 1);
-      ctx.save();
-      if (anchorStyle === 'badge') {
-        ctx.beginPath(); ctx.arc(sx, sy, on ? 10 : 7, 0, Math.PI * 2); ctx.fillStyle = col + '26'; ctx.fill();
-        ctx.beginPath(); ctx.arc(sx, sy, 3.5, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
-        const by = sy - 22, text = label || num;
-        ctx.font = `600 12px ${UI_FONT}`;
-        const pw = Math.max(26, ctx.measureText(text).width + 16), ph = 24;
-        ctx.save(); ctx.shadowColor = 'rgba(15,23,42,0.16)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
-        rrect(ctx, sx - pw / 2, by - ph / 2, pw, ph, 12);
-        ctx.fillStyle = on ? col : 'rgba(255,255,255,0.94)'; ctx.fill();
-        ctx.lineWidth = 1.2; ctx.strokeStyle = on ? '#fff' : col + '66'; ctx.stroke(); ctx.restore();
-        ctx.fillStyle = on ? '#fff' : col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(text, sx, by + 0.5);
-      } else if (anchorStyle === 'flag') {
-        ctx.beginPath(); ctx.ellipse(sx, sy, 5, 2.2, 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(15,23,42,0.18)'; ctx.fill();
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx, sy - 34);
-        ctx.strokeStyle = '#475569'; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.stroke();
-        const text = label || num;
-        ctx.font = `600 11px ${UI_FONT}`;
-        const fw = Math.max(28, ctx.measureText(text).width + 16);
-        ctx.save(); ctx.shadowColor = 'rgba(15,23,42,0.16)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-        rrect(ctx, sx + 1, sy - 35, fw, 20, [3, 9, 9, 3]); ctx.fillStyle = on ? col : col + 'CC'; ctx.fill(); ctx.restore();
-        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(text, sx + 8, sy - 24.5);
-      } else if (anchorStyle === 'target') {
-        ctx.beginPath(); ctx.arc(sx, sy, 12, 0, Math.PI * 2); ctx.strokeStyle = col + '55'; ctx.lineWidth = 1.5; ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(sx - 16, sy); ctx.lineTo(sx - 6, sy); ctx.moveTo(sx + 6, sy); ctx.lineTo(sx + 16, sy);
-        ctx.moveTo(sx, sy - 16); ctx.lineTo(sx, sy - 6); ctx.moveTo(sx, sy + 6); ctx.lineTo(sx, sy + 16);
-        ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
-        ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
-        const bx = sx + 14, by = sy - 14, text = label || num;
-        ctx.font = `600 11px ${UI_FONT}`;
-        const pw = Math.max(20, ctx.measureText(text).width + 12);
-        rrect(ctx, bx, by - 10, pw, 20, 10); ctx.fillStyle = col; ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(text, bx + pw / 2, by + 0.5);
-      } else {
-        // 风格 4：导航定位（地面光环 + 定位标 + 名称胶囊）
-        ctx.beginPath(); ctx.ellipse(sx, sy, on ? 13 : 10, on ? 5.2 : 4, 0, 0, Math.PI * 2); ctx.fillStyle = col + '26'; ctx.fill();
-        ctx.beginPath(); ctx.ellipse(sx, sy, 4.5, 2, 0, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
-        ctx.save(); ctx.shadowColor = 'rgba(15,23,42,0.22)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
-        ctx.beginPath(); ctx.arc(sx, sy - 20, 12, Math.PI * 0.22, Math.PI * 0.78, true); ctx.lineTo(sx, sy - 2); ctx.closePath();
-        ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.restore();
-        ctx.beginPath(); ctx.arc(sx, sy - 20, 7.5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
-        ctx.fillStyle = col; ctx.font = `700 11px ${UI_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(num, sx, sy - 19.5);
-        if (label) {
-          ctx.font = `500 11px ${UI_FONT}`;
-          const pw = ctx.measureText(label).width + 12;
-          ctx.save(); ctx.shadowColor = 'rgba(15,23,42,0.12)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-          rrect(ctx, sx + 16, sy - 29, pw, 19, 9.5); ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.fill();
-          ctx.lineWidth = 1; ctx.strokeStyle = col + '44'; ctx.stroke(); ctx.restore();
-          ctx.fillStyle = '#1b1f27'; ctx.textAlign = 'left'; ctx.fillText(label, sx + 22, sy - 19.5);
-        }
-      }
-      ctx.restore();
-    }
-    function drawAnchors(ctx) {
-      if (!anchors.length) return;
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        const sx = a.wx * view.z + view.x, sy = a.wy * view.z + view.y;
-        if (sx < -60 || sx > width + 200 || sy < -60 || sy > height + 60) continue;
-        drawAnchorIcon(ctx, sx, sy, i, a, a.id === activeAnchorId);
-      }
-      ctx.restore();
-    }
     const ANCHOR_STYLE_SVG = {
       badge: '<svg viewBox="0 0 28 28"><circle cx="14" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="14" y="13" text-anchor="middle" font-size="9" font-weight="700" fill="currentColor">1</text><circle cx="14" cy="23" r="2.6" fill="currentColor"/></svg>',
       flag: '<svg viewBox="0 0 28 28"><line x1="9" y1="5" x2="9" y2="24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="10" y="5" width="13" height="10" rx="3" fill="currentColor"/><text x="16.5" y="13" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">1</text></svg>',
@@ -1252,6 +1175,23 @@
       const box = $('.mkc-anchor-styles');
       box.innerHTML = ANCHOR_STYLES.map(([k, name]) =>
         `<button class="mkc-anchor-style${k === anchorStyle ? ' on' : ''}" data-anchor-style="${k}" title="${name}">${ANCHOR_STYLE_SVG[k] || ''}<span>${name}</span></button>`).join('');
+    }
+    function syncAnchorPermissions() {
+      for (const control of $$('[data-act="anchor-add"], .mkc-anchor-name, [data-anchor-act]:not([data-anchor-act="jump"])')) {
+        control.disabled = readOnly;
+      }
+    }
+    function addAnchor() {
+      if (readOnly) return;
+      if (anchors.length >= 9) return toast('最多支持 9 个定位点（快捷键 1–9）');
+      const n = anchors.length + 1;
+      const a = { id: uuidv7(), name: `位置${n}`, ...currentCenter() };
+      anchors.push(a);
+      activeAnchorId = a.id;
+      saveAnchors();
+      renderAnchors();
+      drawDry();
+      toast(`已保存定位点 ${n}（按 ${n} 快速返回）`);
     }
     function renderAnchors() {
       const listEl = $('.mkc-anchor-list');
@@ -1269,6 +1209,7 @@
           <button class="mkc-anchor-op" data-anchor-act="update" title="更新为当前视角">更新</button>
           <button class="mkc-anchor-op del" data-anchor-act="delete" title="删除">✕</button>
         </div>`).join('') : '<p class="mkc-anchor-empty">还没有定位点，轻点上方「＋ 添加位置」记录当前视角</p>';
+      syncAnchorPermissions();
     }
     function jumpToAnchor(anchor) {
       if (!anchor) return;
@@ -1294,13 +1235,8 @@
       const btn = e.target.closest('[data-anchor-id]');
       if (btn) { const a = anchors.find(x => x.id === btn.dataset.anchorId); if (a) jumpToAnchor(a); return; }
       const act = e.target.closest('[data-act]')?.dataset.act;
-      if (act === 'anchor-add') {
-        if (anchors.length >= 9) { toast('最多支持 9 个定位点（快捷键 1–9）'); return; }
-        const c = currentCenter(), n = anchors.length + 1;
-        const a = { id: uuidv7(), name: `位置${n}`, wx: c.wx, wy: c.wy, z: c.z };
-        anchors.push(a); activeAnchorId = a.id; saveAnchors(); renderAnchors(); drawDry();
-        toast(`已保存定位点 ${n}（按 ${n} 快速返回）`);
-      } else if (act === 'anchor-pop') {
+      if (act === 'anchor-add') return addAnchor();
+      if (act === 'anchor-pop') {
         const pop = $('.mkc-anchor-pop');
         const wasOpen = pop.classList.contains('on');
         tools.closePops();
@@ -1308,14 +1244,7 @@
       }
     });
     $('.mkc-anchor-pop').addEventListener('click', e => {
-      if (e.target.closest('[data-anchor-act="add-here"]')) {
-        if (anchors.length >= 9) { toast('最多支持 9 个定位点'); return; }
-        const c = currentCenter(), n = anchors.length + 1;
-        const a = { id: uuidv7(), name: `位置${n}`, wx: c.wx, wy: c.wy, z: view.z };
-        anchors.push(a); activeAnchorId = a.id; saveAnchors(); renderAnchors(); drawDry();
-        toast(`已保存定位点 ${n}`);
-        return;
-      }
+      if (e.target.closest('[data-anchor-act="add-here"]')) return addAnchor();
       const st = e.target.closest('[data-anchor-style]');
       if (st) { anchorStyle = st.dataset.anchorStyle; writeJson(ANCHOR_STYLE_KEY, anchorStyle); renderAnchorStyles(); drawDry(); return; }
       const row = e.target.closest('.mkc-anchor-row');
@@ -1323,16 +1252,26 @@
       const a = anchors.find(x => x.id === row.dataset.anchorId);
       if (!a) return;
       const act = e.target.closest('[data-anchor-act]')?.dataset.anchorAct;
-      if (act === 'jump') { jumpToAnchor(a); tools.closePops(); }
-      else if (act === 'update') { Object.assign(a, currentCenter()); saveAnchors(); renderAnchors(); drawDry(); toast(`已更新「${a.name || '定位点'}」为当前视角`); }
+      if (act === 'jump') { jumpToAnchor(a); tools.closePops(); return; }
+      if (readOnly) return;
+      if (act === 'update') { Object.assign(a, currentCenter()); saveAnchors(); renderAnchors(); drawDry(); toast(`已更新「${a.name || '定位点'}」为当前视角`); }
       else if (act === 'delete') { anchors = anchors.filter(x => x.id !== a.id); if (activeAnchorId === a.id) activeAnchorId = ''; saveAnchors(); renderAnchors(); drawDry(); }
     });
     $('.mkc-anchor-pop').addEventListener('input', e => {
       const input = e.target.closest('.mkc-anchor-name');
-      if (!input) return;
+      if (!input || readOnly) return;
       const row = input.closest('.mkc-anchor-row');
-      const a = anchors.find(x => x.id === row?.dataset.anchorId);
-      if (a) { a.name = input.value.trim(); saveAnchors(); renderAnchors(); }
+      const index = anchors.findIndex(x => x.id === row?.dataset.anchorId);
+      if (index < 0) return;
+      const a = anchors[index];
+      a.name = input.value.trim();
+      saveAnchors();
+      // 不替换正在输入的节点，保留光标和中文输入法组合态。
+      const label = a.name || `位置${index + 1}`;
+      const button = $('.mkc-anchor-list').children[index];
+      button.title = `${label}（快捷键 ${index + 1}）`;
+      if (a.id === activeAnchorId) button.firstElementChild.textContent = label;
+      drawDry();
     });
 
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
@@ -1340,27 +1279,38 @@
     global.addEventListener('resize', resize);
     tools.render();
     renderAnchors();
+    if (migrateLegacy) saveLayout();
     syncFinger();
     setReadOnly(readOnly);
     resize();
 
     return {
       setReadOnly,
+      locate(target) {
+        resize();
+        const next = NS.searchView(target, anchors, width, height, MIN_ZOOM, MAX_ZOOM);
+        if (!next) return;
+        cancelAnimationFrame(anchorAnim);
+        activeAnchorId = target.anchorId || null;
+        renderAnchors();
+        Object.assign(view, next);
+        locateId = target.elementId;
+        loaded = null;
+        changedView();
+      },
       /** 更换纸张后重画背景。 */
       setPaper(next) { paper = NS.paperOf({ paper: next }); root.classList.toggle('mkc-dark-paper', NS.isDarkPaper(paper.background)); overview.relayout(); drawDry(); drawWet(); },
       /** 宿主页面左上角的按钮宽度变了（例如改名）时调用，重新摆放顶部工具栏。 */
       relayout: () => tools.layout(),
       /** 等待所有排队中的写入完成（切换画布、关闭前调用）；有暂未写入的操作时再试一次。 */
-      flush: () => {
-        notes.flush();
-        if (unsaved.length) { clearTimeout(retryTimer); enqueue(() => write([])); }
-        const layoutSaved = layoutTimer ? saveLayout({ now: true }) : Promise.resolve();
-        return Promise.all([chain, layoutSaved]).then(() => undefined); },
-      /** 还没写进存储的操作数。 */
-      get unsavedCount() { return unsaved.length; },
+      flush: persistence.flush,
+      canLeaveDraft: persistence.canLeaveDraft,
+      get unsavedCount() { return persistence.unsavedCount + notes.pendingCount + Number(!!active); },
       destroy() {
-        overview.dispose(); gesture.end();
-        if (layoutTimer) saveLayout({ now: true });
+        querySeq++;
+        edits.reset(); overview.dispose(); gesture.end();
+        disposeWet();
+        persistence.dispose();
         notes.destroy(); images.destroy(); sessions.cancelAll();
         observer?.disconnect();
         global.removeEventListener('resize', resize);
@@ -1370,11 +1320,10 @@
         global.removeEventListener('keyup', onKey);
         clearTimeout(queryTimer);
         clearTimeout(toastTimer);
-        clearTimeout(retryTimer);
+
         stopInertia(false);
         cancelTempErase();
         cancelAnimationFrame(anchorAnim);
-        cancelAnchorHold();
         for (const b of slotted) b.remove();
         root.innerHTML = '';
         root.classList.remove('mkc', 'mkc-is-readonly', 'mkc-dark-paper');

@@ -13,12 +13,13 @@
 //! - `delete { canvasId }`
 //! - `chooseWritable { canvasIds }`
 //! - `rename { canvasId, title }` → 规范化后的名称
+//! - `saveBatch { canvasId, ops, layout? }` → 同一事务提交元素与布局。
 //! - `apply { canvasId, ops }` → `{ applied, ignored }`；ops 同桌面：`{op:"add"|"update", element}` / `{op:"delete", elementId, version}`
 //! - `query { canvasId, bounds }` → 元素数组（payload 为 base64）
 //! - `putAsset { data }`（图片 base64）→ `{ assetId, mime, size }`
 //! - `getAsset { assetId }` → `{ assetId, mime, data }`（base64），不存在时为 null
 //! - `purgeAssets` → 回收的图片资源个数
-//! - `meta` → `{ deviceId, workspaceId }`
+//! - `meta` → `{ deviceId, workspaceId, previousWorkspaceId? }`
 //! - `adopt { from }`（带 `workspaceId` 为新工作空间）：库当前绑定在 `from` 时改绑到新工作空间，用于手机配对后并入未配对时的画布
 //!
 //! 任何请求都可以带 `workspaceId`：库第一次见到时绑定，之后别的工作空间来访问会被拒绝（`WORKSPACE_MISMATCH`）。
@@ -186,10 +187,13 @@ mod tests {
         let element = json!({ "elementId": "e1", "kind": "stroke", "z": "a0", "bounds": { "minX": 0.0, "minY": 0.0, "maxX": 10.0, "maxY": 10.0 }, "payload": STANDARD.encode([1u8, 2, 3]), "version": "1" });
         let applied = ask(&db, json!({ "op": "apply", "canvasId": "c1", "ops": [{ "op": "add", "element": element }] }));
         assert_eq!(applied["value"]["applied"], 1, "{applied}");
+        let saved = ask(&db, json!({"op":"saveBatch","canvasId":"c1","ops":[{"op":"add","element":element}],"layout":{"pages":[[0,0],[1,0]],"anchors":[]}}));
+        assert_eq!(saved["value"]["ignored"], 1, "{saved}");
         let found = ask(&db, json!({ "op": "query", "canvasId": "c1", "bounds": { "minX": -5.0, "minY": -5.0, "maxX": 5.0, "maxY": 5.0 } }));
         assert_eq!(found["value"][0]["payload"], STANDARD.encode([1u8, 2, 3]), "{found}");
         let list = ask(&db, json!({ "op": "list" }));
         assert_eq!(list["value"][0]["title"], "第一张");
+        assert_eq!(list["value"][0]["layout"]["pages"], json!([[0,0],[1,0]]));
         // 免费版第 4 张被拒，返回代码而不是崩溃。
         for i in 2..=3 {
             assert_eq!(ask(&db, json!({ "op": "create", "canvasId": format!("c{i}"), "title": "x" }))["ok"], true);
@@ -213,6 +217,25 @@ mod tests {
         assert_eq!(ask(&db, json!({ "op": "adopt", "from": "ws-x", "workspaceId": "ws-b" }))["code"], "WORKSPACE_MISMATCH");
         assert_eq!(ask(&db, json!({ "op": "adopt", "from": "ws-a", "workspaceId": "ws-b" }))["ok"], true);
         assert_eq!(ask(&db, json!({ "op": "list", "workspaceId": "ws-b" }))["ok"], true);
+    }
+
+    #[test]
+    fn adoption_preserves_draft_identity_after_reopen() {
+        let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+        let db = dir.path().join("canvas.sqlite3");
+        let original = ask(&db, json!({"op":"meta","workspaceId":"unpaired"}));
+        assert!(original["value"]["previousWorkspaceId"].is_null());
+        let bad = ask(&db, json!({"op":"adopt","from":"other","workspaceId":"paired"}));
+        assert_eq!(bad["code"], "WORKSPACE_MISMATCH");
+        assert_eq!(ask(&db, json!({"op":"meta"})), original);
+        assert_eq!(ask(&db, json!({"op":"adopt","from":"unpaired","workspaceId":"paired"}))["ok"], true);
+        let path = CString::new(db.to_string_lossy().as_bytes()).unwrap_or_default();
+        mk_canvas_close(path.as_ptr());
+        let paired = ask(&db, json!({"op":"meta","workspaceId":"paired"}));
+        assert_eq!(paired["value"]["previousWorkspaceId"], "unpaired");
+        assert_eq!(paired["value"]["workspaceId"], "paired");
+        assert_eq!(paired["value"]["deviceId"], original["value"]["deviceId"]);
+        assert_eq!(ask(&db, json!({"op":"meta","workspaceId":"unpaired"}))["code"], "WORKSPACE_MISMATCH");
     }
 
     #[test]

@@ -364,3 +364,133 @@ fn portable_backup_restore_and_undo_preserve_the_v4_record_layout() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn independent_writers_share_snapshot_but_not_conflicts() -> Result<(), Box<dyn Error>> {
+    let (_dir, path) = fixture()?;
+    records::activate(&path, "desktop", 1)?;
+    let mut requests = patch("a", None);
+    requests.extend(patch("b", None));
+    let set = records::read_set(&path, "desktop", &requests)?;
+    let versions = set.versions.ok_or("versions")?;
+    let barrier = std::sync::Barrier::new(2);
+    let save = |index: usize| {
+        let id = &versions[index].id;
+        barrier.wait();
+        records::write_versioned(
+            &path,
+            "desktop",
+            set.revision,
+            &patch(id, Some(json!({"id":id,"changed":true}))),
+            &versions[index..=index],
+        )
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| save(0));
+        let b = save(1);
+        (a.join(), b)
+    });
+    let a = left.map_err(|_| "worker")??;
+    let b = right?;
+    assert_ne!(a.rebased, b.rebased);
+    assert_eq!(read(&path, "desktop")?.revision, 3);
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 1, &patch("a", None), &versions[..1]),
+        Err(StorageError::StaleRevision)
+    ));
+    Ok(())
+}
+
+#[test]
+fn all_dependencies_are_checked_including_absent_rows_and_recreation() -> Result<(), Box<dyn Error>>
+{
+    let (_dir, path) = fixture()?;
+    records::activate(&path, "desktop", 1)?;
+    let mut both = patch("a", None);
+    both[0].changes.push(records::RecordChange {
+        id: "new".into(),
+        value: Some(json!({"id":"new"})),
+    });
+    let original = records::read_set(&path, "desktop", &both)?
+        .versions
+        .ok_or("versions")?;
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 1, &both, &original[..1]),
+        Err(StorageError::InvalidRecord)
+    ));
+    let initial = read(&path, "desktop")?;
+    let mut changed = initial.data.clone();
+    changed["documents"][1]["title"] = json!("changed");
+    write(&path, "desktop", 1, &changed)?;
+    write(&path, "desktop", 2, &initial.data)?;
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 1, &both, &original),
+        Err(StorageError::StaleRevision)
+    ));
+    let versions = records::read_set(&path, "desktop", &both)?
+        .versions
+        .ok_or("versions")?;
+    records::write(
+        &path,
+        "desktop",
+        3,
+        &patch("new", Some(json!({"id":"new"}))),
+        &Fields::new(),
+        &[],
+    )?;
+    records::write(
+        &path,
+        "desktop",
+        4,
+        &patch("new", None),
+        &Fields::new(),
+        &[],
+    )?;
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 3, &patch("a", None), &versions),
+        Err(StorageError::StaleRevision)
+    ));
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 3, &both, &versions),
+        Err(StorageError::StaleRevision)
+    ));
+    assert_eq!(read(&path, "desktop")?.data, initial.data);
+    let current = records::read_set(&path, "desktop", &both)?
+        .versions
+        .ok_or("versions")?;
+    let result = records::write_versioned(&path, "desktop", 5, &both, &current)?;
+    assert_eq!(result.revision, 6);
+    assert!(!result.rebased);
+    Ok(())
+}
+
+#[test]
+fn only_one_initial_versioned_write_can_use_revision_zero() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("empty.sqlite");
+    initialize(&path)?;
+    assert_eq!(records::activate(&path, "desktop", 0)?, 0);
+    let first = patch("a", Some(json!({"id":"a","title":"first"})));
+    let second = patch("b", Some(json!({"id":"b"})));
+    let read = |patches: &[records::CollectionPatch]| records::read_set(&path, "desktop", patches);
+    let set = read(&first)?;
+    let versions = set.versions.ok_or("versions")?;
+    let other = read(&second)?.versions.ok_or("versions")?;
+    assert_eq!((set.revision, versions[0].version), (0, 0));
+    assert!(matches!(
+        records::write_versioned(&path, "desktop", 0, &first, &other),
+        Err(StorageError::InvalidRecord)
+    ));
+    let committed = records::write_versioned(&path, "desktop", 0, &first, &versions)?;
+    assert_eq!(committed.revision, 1);
+    assert!(!committed.rebased);
+    for (patches, deps) in [(&first, &versions), (&second, &other)] {
+        assert!(matches!(
+            records::write_versioned(&path, "desktop", 0, patches, deps),
+            Err(StorageError::StaleRevision)
+        ));
+    }
+    assert_eq!(read(&second)?.revision, 1);
+    assert_eq!(read(&first)?.versions.ok_or("versions")?[0].version, 1);
+    Ok(())
+}
