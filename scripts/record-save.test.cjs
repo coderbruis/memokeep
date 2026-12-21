@@ -180,3 +180,16 @@ test('real note persist materializes repeatedly replaced metadata and old histor
   assert.equal(saved.metadata.sourceBlocks[0].text, 'second actual save');
   assert.deepEqual(saved.metadata.versions[0].inlineTagRows, [{ itemId: 'retained-row', tags: ['retained-tag'] }]);
 });
+
+test('versioned save returns no snapshot token after another note advanced the workspace', async () => {
+  const h = recordFixture({ count: 3, versioned: true, beforeWrite({ remote, bump }) {
+    remote.documents[2].title = 'parallel'; bump();
+  } });
+  await h.saving.transactNote(data => { data.documents[0].title = 'local'; });
+  const writes = h.calls.filter(row => row.name === 'write_records');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].args.versions, [{ field: 'documents', id: 'note-0', version: 0 }]);
+  assert.equal(h.remote().documents[2].title, 'parallel');
+  assert.equal(h.state.token, null);
+  assert.equal(h.state.refreshPending, true);
+});

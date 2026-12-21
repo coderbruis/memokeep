@@ -15,7 +15,7 @@ function syntheticData(count = 1000) {
     cardDocuments: [], cards: [], reviewRecords: [], settings: {} };
 }
 
-function recordFixture({ count = 1000, enabled = true, beforeWrite, beforeRead, afterRead, failWrite = false } = {}) {
+function recordFixture({ count = 1000, enabled = true, versioned = false, beforeWrite, beforeRead, afterRead, failWrite = false } = {}) {
   let remote = syntheticData(count), revision = 1, failed = failWrite;
   const state = { ready: true, data: copy(remote), baseline: copy(remote), token: revision, saving: false };
   const calls = [], errors = [], window = {};
@@ -31,21 +31,23 @@ function recordFixture({ count = 1000, enabled = true, beforeWrite, beforeRead, 
       if (name === 'record_status') result = { enabled, isolated: false, revision };
       else if (name === 'read') result = { revision, data: remote };
       else if (name === 'read_fields') result = { revision, data: Object.fromEntries(args.fields.filter(key => Object.hasOwn(remote, key)).map(key => [key, remote[key]])) };
-      else if (name === 'read_records') result = { revision, data: Object.fromEntries(args.requests.map(row => [row.field,
+      else if (name === 'read_records') result = { revision,
+        ...(versioned ? { versions: args.requests.flatMap(row => row.changes.map(({ id }) => ({ field: row.field, id, version: 0 }))) } : {}), data: Object.fromEntries(args.requests.map(row => [row.field,
         remote[row.field].filter(value => row.changes.some(change => change.id === value.id))])) };
       else if (name === 'note_summaries') result = { revision, total: remote[args.collection].length,
         rows: remote[args.collection].slice(args.offset, args.offset + args.limit).map(({ id, title, updatedAt }) => ({ id, title, updatedAt })) };
       else if (name === 'write_records' || name === 'write_fields') {
         await beforeWrite?.({ name, remote, revision, bump: () => ++revision });
         if (failed) { failed = false; throw new Error('synthetic disk full'); }
-        if (args.expectedRevision !== revision) throw Object.assign(new Error('stale'), { code: 'STALE_REVISION' });
+        const rebased = args.expectedRevision !== revision;
+        if (rebased && !args.versions) throw Object.assign(new Error('stale'), { code: 'STALE_REVISION' });
         for (const row of args.records || []) {
           const values = new Map(remote[row.field].map(value => [value.id, value]));
           for (const change of row.changes) { if (change.value === null) values.delete(change.id); else values.set(change.id, change.value); }
           remote[row.field] = [...values.values()];
         }
         Object.assign(remote, args.updated); for (const field of args.removed) delete remote[field];
-        result = ++revision;
+        revision++; result = args.versions ? { revision, rebased } : revision;
       } else throw new Error('unexpected synthetic IPC ' + name);
       call.responseBytes = bytes(result);
       const response = copy(result);

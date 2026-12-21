@@ -9,11 +9,21 @@
 //! - `list` → `CanvasInfo[]`
 //! - `create { canvasId, title, paper? }`
 //! - `setPaper { canvasId, paper }` → 规范化后的 paper
+//! - `setLayout { canvasId, layout }` → 保存后的布局（页面与定位点）
 //! - `delete { canvasId }`
 //! - `chooseWritable { canvasIds }`
 //! - `rename { canvasId, title }` → 规范化后的名称
+//! - `saveBatch { canvasId, ops, layout? }` → 同一事务提交元素与布局。
 //! - `apply { canvasId, ops }` → `{ applied, ignored }`；ops 同桌面：`{op:"add"|"update", element}` / `{op:"delete", elementId, version}`
 //! - `query { canvasId, bounds }` → 元素数组（payload 为 base64）
+//! - `putAsset { data }`（图片 base64）→ `{ assetId, mime, size }`
+//! - `getAsset { assetId }` → `{ assetId, mime, data }`（base64），不存在时为 null
+//! - `purgeAssets` → 回收的图片资源个数
+//! - `meta` → `{ deviceId, workspaceId, previousWorkspaceId? }`
+//! - `adopt { from }`（带 `workspaceId` 为新工作空间）：库当前绑定在 `from` 时改绑到新工作空间，用于手机配对后并入未配对时的画布
+//!
+//! 任何请求都可以带 `workspaceId`：库第一次见到时绑定，之后别的工作空间来访问会被拒绝（`WORKSPACE_MISMATCH`）。
+//! 原生层按工作空间把库放在不同目录，这一检查防止路径算错时把画布混到别的工作空间。
 
 // C 接口必须用裸指针，只在本 crate 放开 unsafe；每处都有说明。
 #![allow(unsafe_code)]
@@ -28,9 +38,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
-use memokeep_storage::canvas::{Bounds, CanvasError, CanvasPaper, CanvasQuota, CanvasStore, Element, ElementOp, FreeQuota};
-use serde::{Deserialize, Serialize};
+use memokeep_storage::canvas::{CanvasError, CanvasQuota, CanvasStore, FreeQuota};
+use memokeep_storage::canvas_api::{handle, CanvasRequest};
 use serde_json::{json, Value};
 
 static UNLIMITED: AtomicBool = AtomicBool::new(false);
@@ -55,7 +64,7 @@ fn quota() -> &'static dyn CanvasQuota {
     }
 }
 
-/// 出错时返回给网页的代码，与桌面 Tauri 命令一致（编辑器按代码决定是否重试）。
+/// 出错时返回给网页的代码（与桌面一致，见 [`CanvasError::code`]）。
 struct Failure {
     code: &'static str,
     message: String,
@@ -63,14 +72,7 @@ struct Failure {
 
 impl From<CanvasError> for Failure {
     fn from(error: CanvasError) -> Self {
-        let code = match &error {
-            CanvasError::InvalidElement(_) | CanvasError::InvalidTitle { .. } | CanvasError::InvalidPaper(_) => "INVALID_DATA",
-            CanvasError::QuotaExceeded { .. } => "CANVAS_QUOTA",
-            CanvasError::ReadOnly { .. } => "CANVAS_READ_ONLY",
-            CanvasError::CanvasNotFound => "NOT_FOUND",
-            _ => "STORAGE_FAILURE",
-        };
-        Self { code, message: error.to_string() }
+        Self { code: error.code(), message: error.to_string() }
     }
 }
 
@@ -78,126 +80,40 @@ fn invalid(message: impl Into<String>) -> Failure {
     Failure { code: "INVALID_DATA", message: message.into() }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WireElement {
-    element_id: String,
-    kind: String,
-    z: String,
-    bounds: Bounds,
-    payload: String,
-    version: String,
-}
-
-impl WireElement {
-    fn decode(self) -> Result<Element, Failure> {
-        Ok(Element {
-            payload: STANDARD.decode(self.payload).map_err(|_| invalid("画布元素内容无效"))?,
-            element_id: self.element_id,
-            kind: self.kind,
-            z: self.z,
-            bounds: self.bounds,
-            version: self.version,
-        })
-    }
-
-    fn encode(element: Element) -> Self {
-        Self {
-            payload: STANDARD.encode(&element.payload),
-            element_id: element.element_id,
-            kind: element.kind,
-            z: element.z,
-            bounds: element.bounds,
-            version: element.version,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-enum WireOp {
-    Add { element: WireElement },
-    Update { element: WireElement },
-    #[serde(rename_all = "camelCase")]
-    Delete { element_id: String, version: String },
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-enum Request {
-    List,
-    #[serde(rename_all = "camelCase")]
-    Create { canvas_id: String, title: String, paper: Option<CanvasPaper> },
-    #[serde(rename_all = "camelCase")]
-    SetPaper { canvas_id: String, paper: CanvasPaper },
-    #[serde(rename_all = "camelCase")]
-    Delete { canvas_id: String },
-    #[serde(rename_all = "camelCase")]
-    ChooseWritable { canvas_ids: Vec<String> },
-    #[serde(rename_all = "camelCase")]
-    Rename { canvas_id: String, title: String },
-    #[serde(rename_all = "camelCase")]
-    Apply { canvas_id: String, ops: Vec<WireOp> },
-    #[serde(rename_all = "camelCase")]
-    Query { canvas_id: String, bounds: Bounds },
-}
-
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
-
-fn to_value<T: Serialize>(value: T) -> Result<Value, Failure> {
-    serde_json::to_value(value).map_err(|e| Failure { code: "STORAGE_FAILURE", message: e.to_string() })
-}
-
-fn run(store: &mut CanvasStore, request: Request) -> Result<Value, Failure> {
-    let quota = quota();
-    match request {
-        Request::List => to_value(store.list_canvases(quota)?),
-        Request::Create { canvas_id, title, paper } => {
-            store.create_canvas_with_paper(&canvas_id, &title, paper.as_ref(), now_ms(), quota)?;
-            Ok(Value::Null)
-        }
-        Request::SetPaper { canvas_id, paper } => to_value(store.set_paper(&canvas_id, &paper)?),
-        Request::Delete { canvas_id } => {
-            store.delete_canvas(&canvas_id, now_ms())?;
-            Ok(Value::Null)
-        }
-        Request::ChooseWritable { canvas_ids } => {
-            store.choose_writable(&canvas_ids, quota)?;
-            Ok(Value::Null)
-        }
-        Request::Rename { canvas_id, title } => to_value(store.rename_canvas(&canvas_id, &title)?),
-        Request::Apply { canvas_id, ops } => {
-            let ops = ops
-                .into_iter()
-                .map(|op| {
-                    Ok(match op {
-                        WireOp::Add { element } => ElementOp::Add { element: element.decode()? },
-                        WireOp::Update { element } => ElementOp::Update { element: element.decode()? },
-                        WireOp::Delete { element_id, version } => ElementOp::Delete { element_id, version },
-                    })
-                })
-                .collect::<Result<Vec<_>, Failure>>()?;
-            to_value(store.apply_ops(&canvas_id, &ops, now_ms(), quota)?)
-        }
-        Request::Query { canvas_id, bounds } => {
-            to_value(store.query_viewport(&canvas_id, bounds)?.into_iter().map(WireElement::encode).collect::<Vec<_>>())
-        }
-    }
 }
 
 /// 处理一条 JSON 请求，返回 JSON 结果（供测试和其他 Rust 调用方直接使用）。
 pub fn call(db_path: &Path, request: &str) -> String {
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Value, Failure> {
-        let request: Request = serde_json::from_str(request).map_err(|e| invalid(format!("请求格式无效：{e}")))?;
+        let raw: Value = serde_json::from_str(request).map_err(|e| invalid(format!("请求格式无效：{e}")))?;
+        let workspace = match raw.get("workspaceId") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
+            Some(_) => return Err(invalid("workspaceId 无效")),
+        };
+        // adopt 涉及库和工作空间的绑定，只在这里处理；其余请求交给存储层的统一入口。
+        let adopt_from = if raw.get("op").and_then(Value::as_str) == Some("adopt") {
+            Some(raw.get("from").and_then(Value::as_str).ok_or_else(|| invalid("缺少 from"))?.to_owned())
+        } else {
+            None
+        };
         let mut stores = stores().lock().map_err(|_| Failure { code: "STORAGE_FAILURE", message: "画布存储已损坏，请重启 App".into() })?;
         if !stores.contains_key(db_path) {
             let store = CanvasStore::open(db_path)?;
             stores.insert(db_path.to_path_buf(), store);
         }
         let store = stores.get_mut(db_path).ok_or_else(|| Failure { code: "STORAGE_FAILURE", message: "画布数据库未打开".into() })?;
-        run(store, request)
+        if let Some(from) = adopt_from {
+            let to = workspace.ok_or_else(|| invalid("缺少 workspaceId"))?;
+            store.rebind_workspace(&from, &to)?;
+            return Ok(Value::Null);
+        }
+        if let Some(workspace) = workspace { store.bind_workspace(&workspace)?; }
+        let mut request = raw;
+        if let Some(map) = request.as_object_mut() { map.remove("workspaceId"); }
+        Ok(handle(store, CanvasRequest::parse(request)?, quota(), now_ms())?)
     }));
     let reply = match result {
         Ok(Ok(value)) => json!({ "ok": true, "value": value }),
@@ -256,6 +172,7 @@ pub extern "C" fn mk_canvas_free(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
 
     fn ask(path: &Path, request: Value) -> Value {
         serde_json::from_str(&call(path, &request.to_string())).unwrap_or(Value::Null)
@@ -270,10 +187,13 @@ mod tests {
         let element = json!({ "elementId": "e1", "kind": "stroke", "z": "a0", "bounds": { "minX": 0.0, "minY": 0.0, "maxX": 10.0, "maxY": 10.0 }, "payload": STANDARD.encode([1u8, 2, 3]), "version": "1" });
         let applied = ask(&db, json!({ "op": "apply", "canvasId": "c1", "ops": [{ "op": "add", "element": element }] }));
         assert_eq!(applied["value"]["applied"], 1, "{applied}");
+        let saved = ask(&db, json!({"op":"saveBatch","canvasId":"c1","ops":[{"op":"add","element":element}],"layout":{"pages":[[0,0],[1,0]],"anchors":[]}}));
+        assert_eq!(saved["value"]["ignored"], 1, "{saved}");
         let found = ask(&db, json!({ "op": "query", "canvasId": "c1", "bounds": { "minX": -5.0, "minY": -5.0, "maxX": 5.0, "maxY": 5.0 } }));
         assert_eq!(found["value"][0]["payload"], STANDARD.encode([1u8, 2, 3]), "{found}");
         let list = ask(&db, json!({ "op": "list" }));
         assert_eq!(list["value"][0]["title"], "第一张");
+        assert_eq!(list["value"][0]["layout"]["pages"], json!([[0,0],[1,0]]));
         // 免费版第 4 张被拒，返回代码而不是崩溃。
         for i in 2..=3 {
             assert_eq!(ask(&db, json!({ "op": "create", "canvasId": format!("c{i}"), "title": "x" }))["ok"], true);
@@ -282,6 +202,40 @@ mod tests {
         assert_eq!(over["code"], "CANVAS_QUOTA", "{over}");
         assert_eq!(ask(&db, json!({ "op": "rename", "canvasId": "nope", "title": "x" }))["code"], "NOT_FOUND");
         assert_eq!(ask(&db, json!({ "op": "bogus" }))["code"], "INVALID_DATA");
+    }
+
+    #[test]
+    fn workspace_binding_and_meta() {
+        let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+        let db = dir.path().join("canvas.sqlite3");
+        assert_eq!(ask(&db, json!({ "op": "list", "workspaceId": "ws-a" }))["ok"], true);
+        let meta = ask(&db, json!({ "op": "meta" }));
+        assert_eq!(meta["value"]["workspaceId"], "ws-a", "{meta}");
+        assert!(meta["value"]["deviceId"].as_str().is_some_and(|d| !d.is_empty()));
+        assert_eq!(ask(&db, json!({ "op": "list", "workspaceId": "ws-b" }))["code"], "WORKSPACE_MISMATCH");
+        assert_eq!(ask(&db, json!({ "op": "list", "workspaceId": 3 }))["code"], "INVALID_DATA");
+        assert_eq!(ask(&db, json!({ "op": "adopt", "from": "ws-x", "workspaceId": "ws-b" }))["code"], "WORKSPACE_MISMATCH");
+        assert_eq!(ask(&db, json!({ "op": "adopt", "from": "ws-a", "workspaceId": "ws-b" }))["ok"], true);
+        assert_eq!(ask(&db, json!({ "op": "list", "workspaceId": "ws-b" }))["ok"], true);
+    }
+
+    #[test]
+    fn adoption_preserves_draft_identity_after_reopen() {
+        let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+        let db = dir.path().join("canvas.sqlite3");
+        let original = ask(&db, json!({"op":"meta","workspaceId":"unpaired"}));
+        assert!(original["value"]["previousWorkspaceId"].is_null());
+        let bad = ask(&db, json!({"op":"adopt","from":"other","workspaceId":"paired"}));
+        assert_eq!(bad["code"], "WORKSPACE_MISMATCH");
+        assert_eq!(ask(&db, json!({"op":"meta"})), original);
+        assert_eq!(ask(&db, json!({"op":"adopt","from":"unpaired","workspaceId":"paired"}))["ok"], true);
+        let path = CString::new(db.to_string_lossy().as_bytes()).unwrap_or_default();
+        mk_canvas_close(path.as_ptr());
+        let paired = ask(&db, json!({"op":"meta","workspaceId":"paired"}));
+        assert_eq!(paired["value"]["previousWorkspaceId"], "unpaired");
+        assert_eq!(paired["value"]["workspaceId"], "paired");
+        assert_eq!(paired["value"]["deviceId"], original["value"]["deviceId"]);
+        assert_eq!(ask(&db, json!({"op":"meta","workspaceId":"unpaired"}))["code"], "WORKSPACE_MISMATCH");
     }
 
     #[test]

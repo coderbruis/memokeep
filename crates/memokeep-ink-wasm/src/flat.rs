@@ -93,6 +93,10 @@ pub fn commit(h: Header, points: &[f64], min_distance: f64) -> Result<Vec<Encode
     prepare_for_commit(&to_stroke(h, points)?, min_distance)?.iter().map(encoded).collect()
 }
 
+pub fn encode_writing(stroke: &Stroke) -> Result<Vec<Encoded>, InkError> {
+    memokeep_ink::geometry::finish_writing(stroke)?.iter().map(encoded).collect()
+}
+
 /// 轮廓多边形，扁平的 `x0, y0, x1, y1, …`。
 pub fn outline_flat(s: &Stroke) -> Vec<f64> {
     outline(s).into_iter().flatten().collect()

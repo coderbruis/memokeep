@@ -19,10 +19,19 @@
       const note = NS.readNote(e);
       if (note) notes.push({ x: e.bounds.minX, y: e.bounds.minY, w: note.w, h: note.collapsed ? NS.NOTE_HEAD : note.h, note });
     }
+    // 图片：和笔画按层级交错绘制；先解码好，导出时同步画。
+    const images = [];
+    if (NS.readImage) for (const e of all) if (e.kind === NS.IMAGE_KIND) {
+      const meta = NS.readImage(e);
+      if (!meta) continue;
+      const getAsset = id => (typeof store.getAsset === 'function' ? store.getAsset(id) : null);
+      // SVG 里内嵌图片数据；PNG 直接画解码好的图片。
+      images.push({ z: e.z, id: e.elementId, bounds: e.bounds, meta: { ...meta, href: await NS.imageDataUrl(meta, getAsset) }, img: await NS.loadImage(meta, getAsset) });
+    }
     const strokes = [];
     for (let i = 0; i < elements.length; i += BATCH) {
       const rendered = await ink.render(elements.slice(i, i + BATCH).map(e => e.payload));
-      for (const r of rendered) if (r && r.polygon && r.polygon.length >= 6) strokes.push(r);
+      rendered.forEach((r, k) => { if (r && r.polygon && r.polygon.length >= 6) strokes.push({ ...r, z: elements[i + k].z, id: elements[i + k].elementId }); });
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const { polygon } of strokes) {
@@ -40,17 +49,27 @@
       rendered.forEach((r, i) => { if (r && r.polygon && r.polygon.length >= 6) n.ink.push({ ...r, dx: n.x - n.note.ink[i].ox, dy: n.y - n.note.ink[i].oy }); });
     }
     for (const n of notes) {
+      // WebKit 文本框高度会取整。用实际折行布局扩展导出范围，不改写原始框高。
+      if (n.note.style === 'textbox') n.layout = textLayout(n);
+      const height = Math.max(n.h, n.layout?.height ?? 0);
       // 胶带会伸出上边一点，阴影往下，范围略放宽。
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
-      minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + n.h + 8);
+      minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + height + 8);
     }
-    return { strokes, notes, bounds: strokes.length || notes.length ? { minX, minY, maxX, maxY } : null };
+    for (const { bounds: b } of images) {
+      minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
+      minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
+    }
+    // 笔画和图片按层级排成一条绘制顺序（与编辑器一致）。
+    const layers = [...strokes.map(s => ({ stroke: s, z: s.z, id: s.id })), ...images.map(m => ({ image: m, z: m.z, id: m.id }))]
+      .sort((a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { strokes, images, layers, notes, bounds: strokes.length || notes.length || images.length ? { minX, minY, maxX, maxY } : null };
   }
 
   // ---------- 便利贴 ----------
   const NOTE_FONT = '15px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif', NOTE_LINE = 24, NOTE_PAD = 14;
   let measureCtx = null;
-  /** 按宽度折行（逐字，中英文都适用），只保留放得下的行数。 */
+  /** 按宽度折行。只有固定纸面的便利贴按可用高度截取。 */
   function noteLines(n, font = NOTE_FONT) {
     measureCtx = measureCtx || global.document.createElement('canvas').getContext('2d');
     measureCtx.font = font;
@@ -58,10 +77,14 @@
     for (const para of n.note.text.split('\n')) {
       let line = '';
       for (const ch of para) {
-        if (line && measureCtx.measureText(line + ch).width > max) { out.push(line); line = ch.trimStart(); } else line += ch;
+        if (line && measureCtx.measureText(line + ch).width > max) {
+          out.push(line);
+          line = n.note.style === 'textbox' ? ch : ch.trimStart();
+        } else line += ch;
       }
       out.push(line);
     }
+    if (n.note.style === 'textbox') return out;
     const room = Math.max(0, Math.floor((n.h - NS.NOTE_HEAD - NOTE_PAD + 4) / NOTE_LINE));
     return out.slice(0, room);
   }
@@ -72,7 +95,24 @@
     if (fold) { ctx.lineTo(n.x + n.w, n.y + n.h - 22); ctx.lineTo(n.x + n.w - 22, n.y + n.h); } else ctx.lineTo(n.x + n.w, n.y + n.h);
     ctx.lineTo(n.x, n.y + n.h); ctx.closePath();
   };
+  function textLayout(n) {
+    if (n.layout) return n.layout;
+    const { size, align, foreground, bold } = n.note;
+    const font = (bold ? '700 ' : '') + size + 'px -apple-system, "PingFang SC", sans-serif';
+    const x = align === 'center' ? n.w / 2 : align === 'right' ? n.w - NOTE_PAD : NOTE_PAD;
+    const lineHeight = size * 1.4, lines = noteLines(n, font);
+    return { font, align, foreground, height: Math.ceil(4 + lines.length * lineHeight),
+      lines: lines.map((text, i) => ({ text, x: n.x + x, y: n.y + 2 + (i + .5) * lineHeight })) };
+  }
   function paintNote(ctx, n) {
+    if (n.note.style === 'textbox') {
+      const t = textLayout(n);
+      ctx.save();
+      ctx.font = t.font; ctx.fillStyle = t.foreground; ctx.textAlign = t.align; ctx.textBaseline = 'middle';
+      for (const line of t.lines) ctx.fillText(line.text, line.x, line.y);
+      ctx.restore();
+      return;
+    }
     const { note } = n, fold = note.style === 'fold' && !note.collapsed;
     ctx.save();
     ctx.shadowColor = 'rgba(60,45,10,.16)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
@@ -116,6 +156,10 @@
   let clipSeq = 0;
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function noteSvg(n, f) {
+    if (n.note.style === 'textbox') {
+      const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];
+      return t.lines.map(line => `<text x="${num(line.x - f.x)}" y="${num(line.y - f.y)}" text-anchor="${anchor}" dominant-baseline="middle" font-weight="${n.note.bold ? 700 : 400}" font-size="${n.note.size}" fill="${t.foreground}" xml:space="preserve">${esc(line.text)}</text>`).join('');
+    }
     const { note } = n, x = n.x - f.x, y = n.y - f.y, fold = note.style === 'fold' && !note.collapsed, fill = NS.noteColor(note.color);
     const shape = fold
       ? `<path d="M${num(x)} ${num(y)}h${num(n.w)}v${num(n.h - 22)}l-22 22H${num(x)}Z" fill="${fill}" filter="url(#mkn)"/>`
@@ -160,7 +204,10 @@
   function toSvg(data, { margin = 32, background = PAPER } = {}) {
     if (!data.bounds) throw new Error('画布还是空的');
     const f = frame(data.bounds, margin);
-    const paths = data.strokes.map(({ tool, color, polygon }) => {
+    const layers = data.layers || data.strokes.map(stroke => ({ stroke }));
+    const paths = layers.map(layer => {
+      if (layer.image) return NS.imageSvg(layer.image.bounds, layer.image.meta, f.x, f.y);
+      const { tool, color, polygon } = layer.stroke;
       const look = NS.APPEARANCE[tool] || {};
       // 颗粒在矢量图里画不出来，按颗粒强度再淡一点近似。
       const opacity = ((color & 255) / 255) * (look.alpha ?? 1) * (look.grain ? 1 - 0.2 * look.grain : 1);
@@ -180,7 +227,11 @@
     const ctx = canvas.getContext('2d');
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     ctx.setTransform(scale, 0, 0, scale, -f.x * scale, -f.y * scale);
-    for (const { tool, color, polygon } of data.strokes) NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
+    for (const layer of data.layers || data.strokes.map(stroke => ({ stroke }))) {
+      if (layer.image) { NS.drawCanvasImage(ctx, layer.image.bounds, layer.image.meta, layer.image.img); continue; }
+      const { tool, color, polygon } = layer.stroke;
+      NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
+    }
     for (const n of data.notes || []) paintNote(ctx, n);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }

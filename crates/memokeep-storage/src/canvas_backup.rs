@@ -88,7 +88,11 @@ impl CanvasBackup {
                 |row| row.get(0),
             )
             .map_err(sql)?;
-        Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
+        // Older, unopened canvas databases may not yet have canvas_meta.
+        let floor = if conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='canvas_meta')", [], |r| r.get::<_,bool>(0)).map_err(sql)? {
+            super::canvas::journal_floor(conn).map_err(|err| failure(err.to_string()))?
+        } else { 0 };
+        Ok(format!("{:x}", Sha256::digest(format!("{text}|{floor}").as_bytes())))
     }
 
     /// 当前画布的快照；没有画布库或库里没有任何画布时为 `None`。
@@ -134,7 +138,10 @@ impl CanvasBackup {
         let result = (|| {
             fs::write(&temp, bytes)?;
             // 打开时会按需升级旧版本的画布库；比本机新的版本会被拒绝。
-            drop(CanvasStore::open(&temp).map_err(|error| failure(format!("备份里的画布无法打开：{error}")))?);
+            let mut store = CanvasStore::open(&temp).map_err(|error| failure(format!("备份里的画布无法打开：{error}")))?;
+            // 恢复出的库换新设备号：备份可能来自另一台设备，两台设备不能共用一个号（同步靠它区分操作来源）。
+            store.reset_device_id().map_err(|error| failure(format!("备份里的画布无法打开：{error}")))?;
+            drop(store);
             let conn = Connection::open(&temp).map_err(sql)?;
             let count: i64 = conn.query_row("SELECT COUNT(*) FROM canvas WHERE deleted_at IS NULL", [], |r| r.get(0)).map_err(sql)?;
             Ok(usize::try_from(count).unwrap_or(0))

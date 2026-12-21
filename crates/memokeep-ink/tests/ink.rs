@@ -329,3 +329,37 @@ fn rect_intersection() {
     assert!(a.intersects(&Rect { min_x: 10.0, min_y: 10.0, max_x: 20.0, max_y: 20.0 }));
     assert!(!a.intersects(&Rect { min_x: 10.1, min_y: 0.0, max_x: 20.0, max_y: 5.0 }));
 }
+
+#[test]
+fn smooth_writing_preserves_corners_and_has_no_constant_speed_lag() {
+    let samples = (0..100).map(|i| {
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        InkPoint::new(f64::from(i) * 1.25, 0.45 * sign, 0.5 + 0.07 * sign)
+    }).collect::<Vec<_>>();
+    let out = stabilize(&samples, 0.32);
+    assert_eq!(out.first(), samples.first());
+    assert_eq!(out.last(), samples.last());
+    for (p, raw) in out[2..98].iter().zip(&samples[2..98]) {
+        assert!(close(p.x, raw.x));
+        assert!(p.y.abs() < 0.12);
+        assert!((p.pressure - 0.5).abs() < 0.02);
+    }
+    let corner = [(0., 0.), (10., 0.), (10., 10.), (8., 2.)].map(|(x, y)| InkPoint::new(x, y, 0.5));
+    assert_eq!(stabilize(&corner, 0.5), corner);
+    assert_eq!(stabilize(&samples, f64::NAN), samples);
+}
+
+#[test]
+fn sparse_strokes_keep_time_order_and_tips_even_after_compaction() {
+    let mut stroke = Stroke::new(Tool::PEN, 0, 2., vec![
+        InkPoint::new(0., 0., 0.3),
+        InkPoint { t: 10., ..InkPoint::new(40., 0., 0.7) },
+        InkPoint { t: 11., ..InkPoint::new(40., 0., 0.7) },
+    ]);
+    shape_input(&mut stroke, 1., 0., 1., 0., 0.5);
+    assert_eq!(stroke.points.iter().map(|p| p.x).collect::<Vec<_>>(), [0., 5., 35., 40.]);
+    assert!(stroke.points.windows(2).all(|w| w[0].t < w[1].t && w[0].pressure < w[1].pressure));
+    let mut short = Stroke::new(Tool::PEN, 0, 2., vec![InkPoint::new(0., 0., 0.5), InkPoint::new(8., 0., 0.5)]);
+    shape_input(&mut short, 1., 0., 1., 0., 0.5);
+    assert_eq!(short.points.iter().map(|p| p.x).collect::<Vec<_>>(), [0., 4., 8.]);
+}

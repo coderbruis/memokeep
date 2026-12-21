@@ -36,14 +36,15 @@ async function writeRecordChanges(patch, token, context) {
     const records = notes.map(field => ({ field: field.key, changes: field.changes.map(row => ({ id: row.id, value: merged[field.key]?.find(value => value.id === row.id) || null })) }));
     const updated = Object.fromEntries(ordinary.filter(field => Object.hasOwn(merged, field.key)).map(field => [field.key, merged[field.key]]));
     const removed = ordinary.filter(field => !Object.hasOwn(merged, field.key)).map(field => field.key);
+    const versions = !ordinary.length && !context && selected.versions;
     let saved;
-    try { saved = await invoke('plugin:memokeep-workspace|write_records', { expectedRevision: selected.revision, records, updated, removed, ...(context ? { context } : {}) }); }
+    try { saved = await invoke('plugin:memokeep-workspace|write_records', { expectedRevision: selected.revision, records, updated, removed, ...(versions ? { versions } : {}), ...(context ? { context } : {}) }); }
     catch (error) { if (error?.code === 'STALE_REVISION') continue; throw error; }
     const response = { fields: patch.fields.map(field => field.kind === 'entities'
       ? { ...field, changes: field.changes.map(row => ({ id: row.id, before: row.before, after: merged[field.key]?.find(value => value.id === row.id) })) }
       : { ...field, after: merged[field.key] }) };
-    const refreshRequired = token !== selected.revision;
-    return { patch: response, token: refreshRequired ? null : saved, refreshRequired };
+    const refreshRequired = token !== selected.revision || saved?.rebased === true;
+    return { patch: response, token: refreshRequired ? null : (saved?.revision ?? saved), refreshRequired };
   }
   throw new Error('其他窗口正在保存，请重试。');
 }
@@ -51,12 +52,13 @@ async function writeRecordChanges(patch, token, context) {
 async function searchContent(query) {
   const terms = Search.searchTerms(query);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const rows = await invoke('plugin:memokeep-workspace|query_search', { terms });
-    if (rows) return rows;
+    const rows = await invoke('plugin:memokeep-workspace|query_search', { terms, allowDelta: true });
+    if (Array.isArray(rows)) return rows;
     updatingIndex ??= (async () => {
-      const snapshot = await readSnapshot();
+      const snapshot = rows || await readSnapshot();
       try {
         await invoke('plugin:memokeep-workspace|index_search', {
+          incremental: !!rows,
           revision: snapshot.revision, entries: Search.indexContent(snapshot.data),
         });
       } catch (error) {
@@ -210,9 +212,10 @@ const fileCommand = (name, args) => invoke(`plugin:memokeep-workspace|files_${na
 
 // 画布存储（canvas.sqlite3）：接口与 web/canvas/memory-store.js 相同；笔画二进制经 base64 传输。
 // 错误保留 code（CANVAS_QUOTA、CANVAS_READ_ONLY 等），页面据此提示开通会员或切换只读。
-const canvasCommand = (name, args) => invoke(`plugin:memokeep-workspace|canvas_${name}`, args).catch(error => {
-  throw Object.assign(bridgeError(error), error?.code ? { code: error.code } : {});
-});
+const canvasError = error => { throw Object.assign(bridgeError(error), error?.code ? { code: error.code } : {}); };
+// 读写都走 canvas_call（{ op, ...参数 }，与 iPad 的 C 接口同一套请求）；导出另走 canvas_save_export。
+const canvasCall = (op, args = {}) => invoke('plugin:memokeep-workspace|canvas_call', { request: { op, ...args } }).catch(canvasError);
+const canvasCommand = (name, args) => invoke(`plugin:memokeep-workspace|canvas_${name}`, args).catch(canvasError);
 function bytesToBase64(bytes) {
   let text = '';
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -224,18 +227,26 @@ function base64ToBytes(text) {
   return bytes;
 }
 const wireElement = element => ({ ...element, payload: bytesToBase64(element.payload) });
+const wireOps = ops => ops.map(op => op.op === 'delete'
+  ? { op: 'delete', elementId: op.elementId, version: op.version }
+  : { op: op.op, element: wireElement(op.element) });
 const canvasStore = {
-  listCanvases: () => canvasCommand('list'),
-  createCanvas: (canvasId, title, paper = null) => canvasCommand('create', { canvasId, title, paper }),
-  deleteCanvas: canvasId => canvasCommand('delete', { canvasId }),
-  chooseWritable: canvasIds => canvasCommand('choose_writable', { canvasIds }),
-  applyOps: (canvasId, ops) => canvasCommand('apply', {
-    canvasId,
-    ops: ops.map(op => (op.op === 'delete' ? { op: 'delete', elementId: op.elementId, version: op.version } : { op: op.op, element: wireElement(op.element) })),
-  }),
-  queryViewport: async (canvasId, bounds) => (await canvasCommand('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
-  renameCanvas: (canvasId, title) => canvasCommand('rename', { canvasId, title }),
-  setPaper: (canvasId, paper) => canvasCommand('set_paper', { canvasId, paper }),
+  meta: () => canvasCall('meta'),
+  listCanvases: () => canvasCall('list'),
+  createCanvas: (canvasId, title, paper = null, organization = null) => canvasCall('create', { canvasId, title, paper, organization }),
+  organize: (canvasId, organization) => canvasCall('organize', { canvasId, organization }),
+  searchNotes: (query, after = 0, canvasIds = null) => canvasCall('searchNotes', { query, after, canvasIds }),
+  deleteCanvas: canvasId => canvasCall('delete', { canvasId }),
+  chooseWritable: canvasIds => canvasCall('chooseWritable', { canvasIds }),
+  applyOps: (canvasId, ops) => canvasCall('apply', { canvasId, ops: wireOps(ops) }),
+  saveBatch: (canvasId, { ops, layout }) => canvasCall('saveBatch', { canvasId, ops: wireOps(ops), layout }),
+  queryViewport: async (canvasId, bounds) => (await canvasCall('query', { canvasId, bounds })).map(element => ({ ...element, payload: base64ToBytes(element.payload) })),
+  renameCanvas: (canvasId, title) => canvasCall('rename', { canvasId, title }),
+  setPaper: (canvasId, paper) => canvasCall('setPaper', { canvasId, paper }),
+  setLayout: (canvasId, layout) => canvasCall('setLayout', { canvasId, layout }),
+  putAsset: data => canvasCall('putAsset', { data }),
+  getAsset: assetId => canvasCall('getAsset', { assetId }),
+  purgeAssets: () => canvasCall('purgeAssets'),
   // 导出图片：弹出系统「存储为」窗口；返回保存路径，取消时返回 null。
   saveExport: ({ fileName, format, bytes }) => canvasCommand('save_export', { fileName, format, data: bytesToBase64(bytes) }),
 };

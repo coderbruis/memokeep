@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::geometry::{radius, ToolStyle};
-use crate::model::Stroke;
+use crate::model::{Nib, Stroke};
 
 /// 半圆笔帽的分段数。
 const CAP_SEGMENTS: usize = 8;
@@ -33,11 +33,11 @@ pub fn outline(stroke: &Stroke) -> Vec<[f64; 2]> {
     match samples.as_slice() {
         [] => Vec::new(),
         [only] => circle(only.x, only.y, only.r),
-        _ => ribbon(&samples),
+        _ => ribbon(&samples, stroke.nib),
     }
 }
 
-/// 去掉重合点（保留较大半径），再按收尖和扁笔尖调整每点半径。
+/// 去掉重合点（保留较大半径），再按收尖调整每点半径。
 fn samples(stroke: &Stroke) -> Vec<Sample> {
     let style = ToolStyle::of(stroke.tool);
     let mut out: Vec<Sample> = Vec::with_capacity(stroke.points.len());
@@ -50,31 +50,18 @@ fn samples(stroke: &Stroke) -> Vec<Sample> {
     }
     let n = out.len();
     if n < 2 { return out; }
+    if style.taper == 0.0 { return out; }
     let mut run = vec![0.0; n];
     for i in 1..n { run[i] = run[i - 1] + (out[i].x - out[i - 1].x).hypot(out[i].y - out[i - 1].y); }
     let total = run[n - 1];
     let span = (style.taper * stroke.width).max(1e-9);
-    let dirs: Vec<f64> = (0..n).map(|i| direction(&out, i)).collect();
     for (i, s) in out.iter_mut().enumerate() {
-        if style.taper > 0.0 {
-            let from_start = if stroke.cut_start { 1.0 } else { run[i] / span };
-            let to_end = if stroke.cut_end { 1.0 } else { (total - run[i]) / span };
-            let k = from_start.min(to_end);
-            if k < 1.0 { s.r *= k.max(MIN_TAPER); }
-        }
-        if let Some(nib) = stroke.nib {
-            let f = nib.flatness.clamp(0.0, 1.0);
-            s.r *= (1.0 - f) + f * (dirs[i] - nib.angle).sin().abs().max(MIN_NIB);
-        }
+        let from_start = if stroke.cut_start { 1.0 } else { run[i] / span };
+        let to_end = if stroke.cut_end { 1.0 } else { (total - run[i]) / span };
+        let k = from_start.min(to_end);
+        if k < 1.0 { s.r *= k.max(MIN_TAPER); }
     }
     out
-}
-
-/// 第 i 点的书写方向（弧度）。
-fn direction(s: &[Sample], i: usize) -> f64 {
-    let a = &s[i.saturating_sub(1)];
-    let b = &s[(i + 1).min(s.len() - 1)];
-    (b.y - a.y).atan2(b.x - a.x)
 }
 
 fn circle(cx: f64, cy: f64, r: f64) -> Vec<[f64; 2]> {
@@ -103,25 +90,25 @@ fn cap(cx: f64, cy: f64, r: f64, from: f64, out: &mut Vec<[f64; 2]>) {
     }
 }
 
-fn ribbon(s: &[Sample]) -> Vec<[f64; 2]> {
+fn ribbon(s: &[Sample], nib: Option<Nib>) -> Vec<[f64; 2]> {
     let n = s.len();
-    let mut left = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(2 * n + 2 * CAP_SEGMENTS);
     let mut right = Vec::with_capacity(n);
-    let mut normals = Vec::with_capacity(n);
+    let mut first = (0.0, 0.0);
+    // 法线与笔尖方向的点积绝对值等于 |sin(书写角 - 笔尖角)|，每笔只需一次三角运算。
+    let tip = nib.map(|v| (v.flatness.clamp(0.0, 1.0), v.angle.sin_cos()));
     for (i, p) in s.iter().enumerate() {
         let (nx, ny) = normal(s, i);
-        normals.push((nx, ny));
-        left.push([p.x + nx * p.r, p.y + ny * p.r]);
-        right.push([p.x - nx * p.r, p.y - ny * p.r]);
+        let mut r = p.r;
+        if let Some((flatness, (sin, cos))) = tip {
+            r *= (1.0 - flatness) + flatness * (nx * cos + ny * sin).abs().max(MIN_NIB);
+        }
+        out.push([p.x + nx * r, p.y + ny * r]);
+        right.push([p.x - nx * r, p.y - ny * r]);
+        if i == 0 { first = (r, (-ny).atan2(-nx)); }
+        if i == n - 1 { cap(p.x, p.y, r, ny.atan2(nx), &mut out); }
     }
-    let mut out = Vec::with_capacity(2 * n + 2 * CAP_SEGMENTS);
-    out.extend_from_slice(&left);
-    // 终点笔帽：从左边经过前进方向转到右边。
-    let (enx, eny) = normals[n - 1];
-    cap(s[n - 1].x, s[n - 1].y, s[n - 1].r, eny.atan2(enx), &mut out);
-    out.extend(right.iter().rev());
-    // 起点笔帽：从右边经过后退方向转回左边。
-    let (snx, sny) = normals[0];
-    cap(s[0].x, s[0].y, s[0].r, (-sny).atan2(-snx), &mut out);
+    out.extend(right.into_iter().rev());
+    cap(s[0].x, s[0].y, first.0, first.1, &mut out);
     out
 }

@@ -15,6 +15,7 @@
 .mkc-tool, .mkc-swatch, .mkc-size, .mkc-round, .mkc-grip { display: flex !important; align-items: center; justify-content: center; flex: none; }
 .mkc-swatch i, .mkc-size i { display: block; flex: none; }
 .mkc button:disabled { opacity: .35; cursor: default; }
+.mkc-ovl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; visibility: hidden; pointer-events: none; }
 .mkc-dry, .mkc-wet { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .mkc-wet { touch-action: none; cursor: crosshair; }
 .mkc-glass { background: var(--mkc-glass); -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); box-shadow: var(--mkc-glass-s); border-radius: 999px; }
@@ -22,14 +23,17 @@
 
 /* 工具栏：可拖到四边吸附，左右两侧竖排 */
 .mkc-toolbar { position: absolute; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 5px 8px 5px 4px; transition: left .24s cubic-bezier(.2,.8,.2,1), top .24s cubic-bezier(.2,.8,.2,1); }
-.mkc-toolbar.vertical { flex-direction: column; padding: 4px 5px 8px; border-radius: 28px; }
+.mkc-toolbar.vertical { flex-direction: column; padding: 4px 5px 8px; border-radius: 24px; }
+.mkc-toolbar.vertical .mkc-tool { width: 38px; }
+/* 手机端全局样式给按钮设了最小 44px 触控尺寸，会把笔套撑宽撑高，这里按设计尺寸来。 */
+.mkc .mkc-toolbar .mkc-tool { min-height: 0 !important; min-width: 0 !important; padding: 0; }
 .mkc-toolbar.dragging { transition: none; box-shadow: var(--mkc-e3); }
 .mkc-group { display: flex; gap: 2px; }
 .mkc-toolbar.vertical .mkc-group { flex-direction: column; }
 .mkc-sep { width: 1px; height: 22px; background: var(--mkc-line); margin: 0 6px; }
 .mkc-toolbar.vertical .mkc-sep { width: 22px; height: 1px; margin: 5px 0; }
 .mkc-grip { width: 20px; height: 34px; display: grid; place-items: center; color: #ADA898; cursor: grab; touch-action: none; border-radius: 10px; }
-.mkc-toolbar.vertical .mkc-grip { width: 34px; height: 20px; }
+.mkc-toolbar.vertical .mkc-grip { width: 30px; height: 20px; }
 .mkc-toolbar.vertical .mkc-grip svg { transform: rotate(90deg); }
 .mkc-toolbar.dragging .mkc-grip { cursor: grabbing; }
 .mkc-tool { position: relative; width: 44px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: #3B3F48; }
@@ -38,7 +42,10 @@
 .mkc-caret { position: absolute; right: 3px; bottom: 5px; border-left: 3px solid transparent; border-right: 3px solid transparent; border-top: 4px solid currentColor; opacity: .7; }
 .mkc-swatch { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; }
 .mkc-swatch i { width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
-.mkc-swatch.on { box-shadow: 0 0 0 2px var(--mkc-accent); }
+.mkc .mkc-swatch { min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+/* 选中的颜色：色块缩小一点，外面一圈白边再一圈同色细环 */
+.mkc .mkc-swatch i { transition: transform .12s; }
+.mkc .mkc-swatch.on i { transform: scale(.82); box-shadow: 0 0 0 2.5px #fff, 0 0 0 4px var(--mkc-sw, #1b1f27); }
 .mkc-size { width: 34px; height: 30px; display: grid; place-items: center; border-radius: 9px; }
 .mkc-size i { display: block; width: 18px; border-radius: 9px; background: #3B3F48; }
 .mkc-size.on { background: var(--mkc-accent-soft); }
@@ -62,7 +69,7 @@
 .mkc-zoom button { width: 34px; height: 34px; border-radius: 50%; font-size: 18px; }
 
 /* 左下角定位点胶囊（与右下角缩放条对称） */
-.mkc-anchors { position: absolute; left: 18px; bottom: 18px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px 6px; }
+.mkc-anchors { position: absolute; right: 136px; bottom: 18px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px 6px; }
 .mkc-anchor-list { display: flex; align-items: center; gap: 2px; }
 .mkc-anchor-sep { width: 1px; height: 16px; background: var(--mkc-line); margin: 0 2px; }
 .mkc-anchor-sep[hidden] { display: none; }
@@ -73,12 +80,14 @@
 .mkc-anchor-btn:hover { background: rgba(0,0,0,.06); }
 .mkc-anchor-btn.on { background: var(--mkc-accent); color: #fff; box-shadow: 0 2px 8px rgba(47,107,222,.3); }
 .mkc-anchor-btn small { font-size: 11px; font-weight: 400; opacity: .9; max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mkc-anchor-pop { left: 18px; bottom: 68px; width: 292px; padding: 12px 14px; border-radius: 20px; }
-.mkc-anchor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
-.mkc-anchor-head span { font-size: 11px; color: var(--mkc-mut); }
-.mkc-anchor-manage { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
-.mkc-anchor-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 10px; }
-.mkc-anchor-row:hover { background: rgba(47,107,222,.07); }
+.mkc-anchor-pop { right: 18px; bottom: 68px; width: 312px; padding: 16px; border-radius: 22px; background: rgba(255,255,255,.92); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
+.mkc-anchor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 15px; }
+.mkc-anchor-head span { font-size: 11px; color: var(--mkc-mut); font-weight: 500; }
+.mkc .mkc-anchor-add-pill { padding: 5px 12px !important; border-radius: 999px; background: var(--mkc-accent-soft); color: var(--mkc-accent); font-size: 12px; font-weight: 600; }
+.mkc .mkc-anchor-add-pill:hover { filter: brightness(.96); }
+.mkc-anchor-manage { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.mkc-anchor-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 12px; background: rgba(15,23,42,.035); }
+.mkc-anchor-row:hover { background: rgba(47,107,222,.08); }
 .mkc-anchor-badge { width: 22px; height: 22px; border-radius: 50%; background: var(--mkc-accent); color: #fff; font-size: 11px; font-weight: 600; display: flex !important; align-items: center; justify-content: center; flex: none; }
 .mkc-anchor-name { flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; font: inherit; font-size: 13px; color: var(--mkc-ink); padding: 3px 6px; border-radius: 6px; outline: none; }
 .mkc-anchor-name:focus { background: #fff; border-color: var(--mkc-accent); }
@@ -91,7 +100,7 @@
 .mkc-is-readonly .mkc-wet { cursor: grab; }
 
 /* 弹层 */
-.mkc-pop { position: absolute; z-index: 5; width: 344px; max-height: calc(100% - 24px); overflow: auto; padding: 16px 16px 14px; border-radius: 26px; background: rgba(255,255,255,.95); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: var(--mkc-e3); display: none; }
+.mkc-pop { position: absolute; z-index: 5; width: 344px; max-height: calc(100% - 24px); overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding: 16px 16px 14px; border-radius: 26px; background: rgba(255,255,255,.95); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: var(--mkc-e3); display: none; }
 .mkc-pop.on { display: block; }
 .mkc-pop-title { margin: 0 0 4px; text-align: center; font-size: 16px; }
 .mkc-preview { display: block; width: 100%; height: 84px; }
@@ -162,12 +171,16 @@
 .mk-canvas-menu button:hover, .mk-canvas-menu button:focus-visible { background: rgba(47,107,222,.08); outline: none; }
 .mk-canvas-menu button.danger { color: #B42318; }
 .mk-canvas-board { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 编辑页里任何地方（工具栏、顶栏、空白桌面）双指都不能缩放整个网页：iPad 上网页被放大后不会自己恢复。画布自己的双指缩放走指针事件，不受影响。 */
+.mk-canvas-board, .mk-canvas-board .mkc { touch-action: none; }
+.mk-canvas-board input, .mk-canvas-board .mkc-note textarea, .mk-canvas-board .mkc-pop { touch-action: pan-y; }
 .mk-canvas-bar { position: absolute; left: 16px; top: 16px; z-index: 6; display: flex; align-items: center; gap: 10px; pointer-events: none; }
 .mk-canvas-back { pointer-events: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer; color: #1B1F27; background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.7)); box-shadow: 0 10px 30px rgba(20,20,40,.12), 0 0 0 .5px rgba(0,0,0,.09); }
 .mk-canvas-title { pointer-events: auto; border: 0; background: none; padding: 4px 6px; border-radius: 6px; font: inherit; font-size: 13px; color: #6B6659; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; }
 .mk-canvas-title:hover { background: rgba(0,0,0,.05); color: #1B1F27; }
 .mk-canvas-title[hidden] { display: none; }
-.mk-canvas-rename { pointer-events: auto; font: inherit; font-size: 13px; color: #1B1F27; width: 200px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--accent, #2F6BDE); background: #fff; outline: none; }
+.mk-canvas-rename { pointer-events: auto; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; font: inherit; font-size: 13px; color: #1B1F27; width: 200px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--accent, #2F6BDE); background: #fff; outline: none; }
+.mkc input, .mkc textarea, .mk-canvas-board input, .mk-canvas-board textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .mk-canvas-name .mk-canvas-rename { flex: 1; min-width: 0; font-size: 14px; width: 100%; box-sizing: border-box; padding: 2px 6px; }
 .mk-canvas-export { position: relative; pointer-events: auto; }
 .mk-canvas-export-btn { border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer; color: #1B1F27; background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.7)); box-shadow: 0 10px 30px rgba(20,20,40,.12), 0 0 0 .5px rgba(0,0,0,.09); }
@@ -245,18 +258,40 @@ html .shell > header > nav:has(.canvas-nav-item.active) .nav[data-view="canvas"]
 .mk-paper-mine small { font-size: 12px; color: #9AA1AB; }
 @media (max-width: 720px) { .mk-paper-left { display: none; } .mk-paper-right { width: 100%; } }
 
-/* 笔盒：每种笔、荧光笔和橡皮擦都直接摆在工具栏上；底部/左侧严格齐平胶囊边缘，仅选中时笔尖探出。 */
-.mkc-tray { gap: 0; clip-path: inset(-14px 0 0 0); }
-.mkc-tool.mkc-pen { width: 30px; height: 50px; align-items: flex-end !important; overflow: visible; border-radius: 10px; }
+/* 滚动容器会裁切另一轴。为笔尖预留实际空间，负外边距保持工具栏尺寸和按钮位置。 */
+.mkc-toolbar .mkc-tray { gap: 0; min-width: 0; overflow: auto hidden; padding-top: 10px; margin-top: -10px; }
+.mkc-tool.mkc-pen { width: 34px; height: 52px; align-items: flex-end !important; overflow: visible; border-radius: 10px; }
 .mkc-tool.mkc-pen.on, .mkc-tool.mkc-pen:hover:not(:disabled) { background: none; }
-.mkc-pen-art { width: 24px; height: 58px; flex: none; transform: translateY(18px); transition: transform .18s cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 2px 3px rgba(0,0,0,.15)); }
-.mkc-pen:hover .mkc-pen-art { transform: translateY(11px); }
+.mkc-pen-art { width: 28px; height: 60px; flex: none; transform: translateY(18px); transition: transform .18s cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 2px 3px rgba(0,0,0,.15)); }
+@media (hover: hover) { .mkc-pen:hover .mkc-pen-art { transform: translateY(11px); } }
 .mkc-pen.on .mkc-pen-art { transform: translateY(1px); }
-.mkc-toolbar.vertical .mkc-tray { clip-path: inset(-4px -22px -4px 0); }
-.mkc-toolbar.vertical .mkc-tool.mkc-pen { width: 46px; height: 30px; justify-content: center !important; align-items: center !important; }
-.mkc-toolbar.vertical .mkc-pen-art { transform: rotate(90deg) translateY(18px); }
-.mkc-toolbar.vertical .mkc-pen:hover .mkc-pen-art { transform: rotate(90deg) translateY(11px); }
-.mkc-toolbar.vertical .mkc-pen.on .mkc-pen-art { transform: rotate(90deg) translateY(1px); }
+/* 竖排笔尖朝右。选中时右移 16px，右侧停靠时也能完整显示。 */
+.mkc-toolbar.vertical .mkc-tray {
+  min-height: 0; gap: 2px; overflow: hidden auto;
+  padding: 0 14px 0 0; margin: 0 -14px 0 0;
+}
+.mkc-toolbar.vertical .mkc-tool.mkc-pen { width: 44px; height: 32px; justify-content: center !important; align-items: center !important; }
+.mkc-toolbar.vertical .mkc-pen-art { width: 24px; height: 76px; transform: rotate(90deg) translateY(20px); filter: drop-shadow(0 2px 3px rgba(0,0,0,.16)); }
+@media (hover: hover) { .mkc-toolbar.vertical .mkc-pen:hover .mkc-pen-art { transform: rotate(90deg) translateY(13px); } }
+.mkc-toolbar.vertical .mkc-pen.on .mkc-pen-art { transform: rotate(90deg) translateY(4px); filter: drop-shadow(0 4px 6px rgba(0,0,0,.24)); }
+.mkc-toolbar.vertical .mkc-tool.mkc-pen.on { background: none; }
+/* 竖排笔套里笔杆统一为白色，只靠笔头形状和色环区分（色环、笔尖跟随当前颜色）。 */
+.mkc-toolbar.vertical .mkc-b0 { stop-color: #cfd4db; }
+.mkc-toolbar.vertical .mkc-b1 { stop-color: #ffffff; }
+.mkc-toolbar.vertical .mkc-b2 { stop-color: #f3f4f6; }
+.mkc-toolbar.vertical .mkc-b3 { stop-color: #c3c8d0; }
+/* 颜色和粗细：横排直接摆出来；竖排收进一颗「当前颜色」按钮，点开再选，工具栏不会超出屏幕。 */
+.mkc-cur { display: none !important; }
+.mkc-toolbar.vertical .mkc-cur { display: flex !important; width: 38px; height: 36px; }
+.mkc-toolbar.vertical .mkc-cur i { width: 20px; height: 20px; box-shadow: 0 0 0 2px #fff, 0 0 0 2.5px rgba(0,0,0,.12); }
+.mkc-toolbar.vertical .mkc-cur b { right: 0; bottom: 1px; min-width: 12px; padding: 0 2px; font-size: 8px; line-height: 11px; }
+.mkc-toolbar.vertical .mkc-colors, .mkc-toolbar.vertical .mkc-sizes, .mkc-toolbar.vertical .mkc-sep-sizes { display: none; }
+.mkc-cur i { display: block; width: 24px; height: 24px; border-radius: 50%; background: var(--mkc-pen, #1B1F27); box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0,0,0,.15); }
+.mkc-cur b { position: absolute; right: 1px; bottom: 2px; min-width: 14px; padding: 0 3px; border-radius: 5px; background: #fff; box-shadow: 0 0 0 .5px rgba(0,0,0,.15); font-size: 9px; font-weight: 600; line-height: 13px; color: #3B3F48; font-variant-numeric: tabular-nums; }
+.mkc-cur-pop { width: auto; min-width: 150px; padding: 12px 14px; border-radius: 20px; }
+.mkc-cur-pop h4 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--mkc-mut); }
+.mkc-cur-colors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-bottom: 10px; }
+.mkc-cur-sizes { display: flex; gap: 4px; }
 
 /* 笔设置面板：标题栏（重置 / 笔名 / 高级）、预览、推荐参数、参数、颜色 */
 .mkc-pen-pop { width: 360px; padding-top: 10px; }
@@ -281,10 +316,18 @@ html .shell > header > nav:has(.canvas-nav-item.active) .nav[data-view="canvas"]
 .mkc-preset b { font-weight: 600; margin-right: 2px; }
 .mkc-preset i { font-style: normal; font-size: 11px; padding: 0 7px; border-radius: 999px; color: #fff; background: #E39A35; }
 .mkc-preset i + i { background: #4BB2D3; }
-.mkc-step { display: inline-flex; align-items: center; gap: 8px; }
-.mkc .mkc-step button { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--mkc-accent); color: var(--mkc-accent); font-size: 13px; line-height: 1; }
-.mkc-pop-colors { margin-top: 12px; padding: 10px 2px 0; font-size: 14px; }
-.mkc-pop-swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+/* 粗细微调：一个浅灰胶囊「− 1.8 +」 */
+.mkc-step { display: inline-flex; align-items: center; height: 28px; padding: 0 2px; border-radius: 8px; background: rgba(120,128,140,.12); }
+.mkc .mkc-step button { min-width: 0; min-height: 0; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: #3b4250; display: grid; place-items: center; }
+.mkc .mkc-step button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.mkc .mkc-step button:active { background: #fff; }
+@media (hover: hover) { .mkc .mkc-step button:hover { background: #fff; } }
+.mkc-step em { min-width: 30px; text-align: center; font-style: normal; font-variant-numeric: tabular-nums; color: #1b1f27; font-size: 13px; }
+/* 颜色：和上面的滑块同样放在浅色卡片里，一行色块 */
+.mkc-pop-colors { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px 14px; border-radius: 18px; background: #F6F4EF; font-size: 14px; }
+.mkc-pop-swatches { display: flex; gap: 10px; margin: 0; }
+.mkc .mkc-pop-swatches .mkc-swatch { width: 26px; height: 26px; }
+.mkc .mkc-pop-swatches .mkc-swatch i { width: 22px; height: 22px; }
 
 /* 便利贴：一层随视图平移缩放的 DOM，始终在笔迹上面；空白处不拦截书写。 */
 .mkc-notes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
@@ -310,20 +353,38 @@ html .shell > header > nav:has(.canvas-nav-item.active) .nav[data-view="canvas"]
 .mkc-note-fold::after { content: ""; position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; background: linear-gradient(135deg, rgba(0,0,0,.16) 50%, transparent 50%); border-top-left-radius: 4px; pointer-events: none; }
 .mkc-note-fold.collapsed { clip-path: none; }
 .mkc-note-fold.collapsed::after { display: none; }
-/* 样式菜单 */
-.mkc-note-pop { width: 260px; }
-.mkc-note-colors { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 10px 0 12px; }
-.mkc .mkc-note-colors button { width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1); }
-.mkc .mkc-note-colors button.on { box-shadow: inset 0 0 0 1px rgba(0,0,0,.1), 0 0 0 2px #fff, 0 0 0 4px var(--mkc-accent); }
-.mkc-note-styles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-.mkc .mkc-note-styles button { display: grid; justify-items: center; gap: 4px; padding: 6px 0 !important; border-radius: 12px; font-size: 11px; color: #555; }
-.mkc .mkc-note-styles button.on { background: var(--mkc-accent-soft); color: var(--mkc-accent); font-weight: 600; }
-.mkc-note-swatch { position: relative; width: 30px; height: 30px; border-radius: 3px; background: var(--mkc-note); box-shadow: 0 1px 3px rgba(0,0,0,.15); overflow: hidden; }
+/* 样式菜单（方案 B：iOS 精致分组卡片） */
+.mkc-note-pop { width: 296px; padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 12px; }
+.mkc-note-pop:not(.on) { display: none; }
+.mkc-note-sec { display: flex; flex-direction: column; gap: 8px; }
+.mkc-note-label { font-size: 11.5px; font-weight: 600; color: #64748b; }
+.mkc-note-colors { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 6px; }
+.mkc .mkc-note-colors button {
+  width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0 !important; flex: none;
+  border-radius: 50%; position: relative;
+  box-shadow: inset 0 0 0 1px rgba(15,23,42,.12);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.mkc .mkc-note-colors button.on { box-shadow: inset 0 0 0 1px rgba(15,23,42,.12), 0 0 0 2px #fff, 0 0 0 4px var(--mkc-accent); }
+.mkc .mkc-note-colors button.on::after { content: '✓'; font-size: 12px; font-weight: 800; color: rgba(15,23,42,.72); }
+.mkc-note-styles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.mkc .mkc-note-styles button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  min-height: 0; padding: 7px 4px 5px !important; border-radius: 10px;
+  background: #f8fafc; border: 1.5px solid transparent; font-size: 11px; color: #475569;
+}
+.mkc .mkc-note-styles button.on { background: var(--mkc-accent-soft); border-color: var(--mkc-accent); color: var(--mkc-accent); font-weight: 600; }
+.mkc-note-swatch { position: relative; width: 32px; height: 32px; border-radius: 5px; background: var(--mkc-note); box-shadow: 0 1px 4px rgba(15,23,42,.12); overflow: hidden; }
 .mkc-note-swatch.mkc-note-lined { background: repeating-linear-gradient(var(--mkc-note) 0 6px, rgba(0,0,0,.18) 6px 7px); }
 .mkc-note-swatch.mkc-note-grid { background: linear-gradient(rgba(0,0,0,.12) 1px, transparent 1px) 0 0 / 6px 6px, linear-gradient(90deg, rgba(0,0,0,.12) 1px, transparent 1px) 0 0 / 6px 6px, var(--mkc-note); }
-.mkc-note-swatch.mkc-note-tape::before { content: ""; position: absolute; top: -2px; left: 7px; width: 16px; height: 7px; background: rgba(255,255,255,.7); }
+.mkc-note-swatch.mkc-note-tape::before { content: ""; position: absolute; top: -2px; left: 8px; width: 16px; height: 7px; background: rgba(255,255,255,.78); }
 .mkc-note-swatch.mkc-note-fold { clip-path: polygon(0 0, 100% 0, 100% 70%, 70% 100%, 0 100%); }
-.mkc .mkc-note-delete { width: 100%; margin-top: 12px; padding: 10px 0 !important; border-radius: 12px; background: #FBEDEB; color: #C0392B; font-size: 13px; }
+.mkc .mkc-note-delete {
+  width: 100%; min-height: 0; margin-top: 2px; padding: 11px 4px 2px !important;
+  border-top: 1px solid rgba(15,23,42,.08); border-radius: 0;
+  background: transparent; color: #dc2626; font-size: 13.5px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
 
 /* 便利贴手写：手写层铺满便利贴，文字在它上面；用笔模式下正文不接收点击（落笔由编辑器接管）。 */
 .mkc-note-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; border-radius: inherit; }
@@ -337,13 +398,434 @@ html .shell > header > nav:has(.canvas-nav-item.active) .nav[data-view="canvas"]
 .mkc-wet.mkc-wet-top { z-index: 2; }
 /* 应用全局的输入框样式（边框、底色、聚焦光圈）不要作用到便利贴上。 */
 .mkc .mkc-note textarea, .mkc .mkc-note textarea:focus, .mkc .mkc-note textarea:hover { box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; height: auto !important; margin: 0 !important; border: 0 !important; outline: 0 !important; box-shadow: none !important; background-color: transparent !important; border-radius: 0 !important; min-height: 0 !important; }
-.mkc-anchor-head2 { margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid var(--mkc-line); }
-.mkc-anchor-styles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.mkc-anchor-style { display: flex !important; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0 5px !important; border-radius: 12px; border: 1.5px solid transparent !important; font-size: 11px; color: var(--mkc-mut); }
-.mkc-anchor-style canvas { width: 44px; height: 44px; }
-.mkc-anchor-style:hover { background: rgba(0,0,0,.04); }
-.mkc-anchor-style.on { border-color: var(--mkc-accent) !important; background: rgba(47,107,222,.07); color: var(--mkc-accent); font-weight: 600; }
+.mkc-anchor-head2 { margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid var(--mkc-line); }
+.mkc-anchor-styles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.mkc-anchor-style { display: flex !important; flex-direction: column; align-items: center; gap: 6px; padding: 9px 4px 7px !important; border-radius: 14px; border: 1.5px solid transparent !important; background: rgba(15,23,42,.035); font-size: 11px; color: #4b5563; transition: all .15s; }
+.mkc-anchor-style svg { width: 28px; height: 28px; overflow: visible; }
+.mkc-anchor-style:hover { background: rgba(15,23,42,.06); }
+.mkc-anchor-style.on { border-color: rgba(47,107,222,.45) !important; background: var(--mkc-accent-soft); color: var(--mkc-accent); font-weight: 600; }
 /* 格子、横线只铺在便利贴正文里，不超出便利贴 */
 .mkc-note:not(.mkc-note-tape) { overflow: hidden; }
 .mkc-note-tape textarea { border-radius: 0 0 2px 2px; }
 .mkc-notes-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* 宿主顶栏接管撤销 / 重做 / 手指书写后，编辑器右上角不再放按钮。 */
+.mkc-slotted .mkc-corner-right { display: none; }
+
+/* 画布页顶栏：一整条实色工具栏，画布在它下面。 */
+.mk-canvas-board .mk-canvas-bar { position: relative; left: auto; top: auto; z-index: 7; flex: none; height: 52px; padding: 0 10px; gap: 2px; pointer-events: auto; background: #fff; border-bottom: .5px solid rgba(0,0,0,.1); }
+.mk-canvas-bar .mk-canvas-slot { display: flex; align-items: center; gap: 2px; }
+.mk-canvas-bar .mk-canvas-vsep { width: 1px; height: 20px; background: rgba(0,0,0,.1); margin: 0 4px; flex: none; }
+.mk-canvas-bar .mk-canvas-mid { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.mk-canvas-icon, .mk-canvas-bar .mk-canvas-back, .mk-canvas-bar .mk-canvas-paper-btn, .mk-canvas-bar .mk-canvas-export-btn { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 10px; background: none; box-shadow: none; color: #3C4250; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; -webkit-tap-highlight-color: transparent; }
+.mk-canvas-icon:hover:not(:disabled), .mk-canvas-bar .mk-canvas-back:hover, .mk-canvas-bar .mk-canvas-paper-btn:hover, .mk-canvas-bar .mk-canvas-export-btn:hover:not(:disabled) { background: rgba(0,0,0,.05); }
+.mk-canvas-icon:disabled { opacity: .35; cursor: default; }
+.mk-canvas-icon svg, .mk-canvas-bar .mk-canvas-back svg, .mk-canvas-bar .mk-canvas-paper-btn svg, .mk-canvas-bar .mk-canvas-export-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mk-canvas-icon.mkc-finger.on { color: #2F6BDE; background: rgba(47,107,222,.12); }
+.mk-canvas-bar .mk-canvas-title { max-width: 100%; font-size: 15px; font-weight: 600; color: #1B1F27; padding: 6px 10px; border-radius: 8px; }
+.mk-canvas-bar .mk-canvas-rename { width: min(260px, 100%); text-align: center; font-size: 15px; }
+.mk-canvas-bar .mk-canvas-export-menu { left: auto; right: 0; }
+
+/* 右下角定位和缩放：两颗紧挨着的深色半透明小胶囊，不抢画布的视线。 */
+.mkc .mkc-zoom, .mkc .mkc-anchors { height: 34px; padding: 0 3px; gap: 0; border-radius: 17px; background: rgba(34,38,46,.74); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.16); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.mkc .mkc-zoom { box-sizing: border-box; width: 108px; justify-content: space-between; font-size: 12px; }
+.mkc .mkc-zoom span { min-width: 0; flex: 1; font-weight: 500; }
+.mkc .mkc-zoom button, .mkc .mkc-anchor-icon { width: 28px; height: 28px; min-height: 0 !important; min-width: 0 !important; border-radius: 50%; font-size: 16px; color: rgba(255,255,255,.92); }
+.mkc .mkc-zoom button, .mkc .mkc-anchor-icon { display: grid; place-items: center; padding: 0; background: transparent; border: 0; -webkit-tap-highlight-color: transparent; transition: background .12s, transform .12s; }
+/* 悬停只给有鼠标的设备：触屏上 :hover 点完会一直留着，变成一个灰圆。按下时轻微缩小作反馈。 */
+@media (hover: hover) { .mkc .mkc-zoom button:hover, .mkc .mkc-anchor-icon:hover { background: rgba(255,255,255,.14); color: #fff; } }
+.mkc .mkc-zoom button:active, .mkc .mkc-anchor-icon:active { background: rgba(255,255,255,.2); transform: scale(.92); }
+.mkc .mkc-zoom .mkc-ico, .mkc .mkc-anchor-icon .mkc-ico { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mkc .mkc-anchor-icon .mkc-ico { width: 15px; height: 15px; stroke-width: 1.9; }
+.mkc .mkc-anchor-sep { background: rgba(255,255,255,.22); }
+.mkc .mkc-anchor-btn { height: 24px !important; min-height: 0 !important; min-width: 24px !important; padding: 0 8px !important; border-radius: 12px; color: rgba(255,255,255,.88); font-size: 12px; font-weight: 500; line-height: 1; transition: background .15s, color .15s; }
+.mkc .mkc-anchor-btn:active { background: rgba(255,255,255,.2); }
+@media (hover: hover) { .mkc .mkc-anchor-btn:hover { background: rgba(255,255,255,.14); color: #fff; } }
+.mkc .mkc-anchor-btn.on { background: rgba(255,255,255,.24); color: #fff; font-weight: 600; box-shadow: inset 0 0.5px 0 rgba(255,255,255,.28); }
+.mkc .mkc-anchor-btn small { font-size: 11px; font-weight: 400; opacity: .88; max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mkc .mkc-anchor-pop { bottom: 62px; }
+
+/* ---------- 图片（canvas-image.js）：图片画在干墨层里，图片模式下由透明操作层接管指针 ---------- */
+.mkc .mkc-imgedit { position: absolute; inset: 0; z-index: 3; display: none; touch-action: none; cursor: default; }
+.mkc.mkc-image-mode .mkc-imgedit { display: block; }
+.mkc .mkc-imgsel { position: absolute; display: none; box-sizing: border-box; border: 1.5px solid var(--mkc-accent, #2F6FED); box-shadow: 0 0 0 1px rgba(255,255,255,.8); cursor: move; pointer-events: none; }
+.mkc .mkc-imgsel i { position: absolute; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: #fff; border: 1.5px solid var(--mkc-accent, #2F6FED); box-shadow: 0 1px 4px rgba(0,0,0,.18); pointer-events: auto; touch-action: none; }
+.mkc .mkc-imgsel i[data-h="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.mkc .mkc-imgsel i[data-h="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.mkc .mkc-imgsel i[data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.mkc .mkc-imgsel i[data-h="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+/* 触屏上手柄要好按：加一圈看不见的点击范围。 */
+.mkc .mkc-imgsel i::after { content: ''; position: absolute; inset: -12px; }
+.mkc .mkc-imgbar { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 6; display: none; align-items: center; gap: 2px; padding: 5px; border-radius: 14px; white-space: nowrap; }
+.mkc.mkc-image-mode .mkc-imgbar:not(:empty) { display: flex; }
+.mkc .mkc-imgbar button { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 38px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.mkc .mkc-imgbar button:hover { background: rgba(0,0,0,.06); }
+.mkc .mkc-imgbar .mkc-ico { width: 20px; height: 20px; }
+.mkc .mkc-imgbar-done { background: var(--mkc-accent, #2F6FED) !important; color: #fff !important; font-weight: 600; margin-left: 2px; }
+.mkc .mkc-imgbar-hint { padding: 0 10px; font-size: 13px; opacity: .65; }
+.mkc .mkc-imgbar.mkc-imgbar-near { bottom: auto; transform: none; }
+.mkc.mkc-gesturing .mkc-imgbar.mkc-imgbar-near { visibility: hidden; }
+.mkc .mkc-imgbar button { min-height: 0 !important; }
+.mkc .mkc-imgbar-danger { color: #D33A2C !important; }
+.mkc .mkc-imgbar-sep { width: 1px; height: 22px; margin: 0 4px; background: rgba(0,0,0,.12); }
+.mkc .mkc-image-btn.on { background: var(--mkc-accent-soft, rgba(47,111,237,.14)); color: var(--mkc-accent, #2F6FED); }
+/* 长按拿起图片时：选框加阴影，表示正在拖动。 */
+.mkc.mkc-image-lifted .mkc-imgsel { box-shadow: 0 0 0 1px rgba(255,255,255,.8), 0 10px 28px rgba(0,0,0,.25); }
+
+/* 有边界拼页：方案 3 极微呼吸点加页交互 */
+.mkc-page-adds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  transition: opacity 0.22s ease;
+}
+.mkc-page-adds.writing {
+  opacity: 0.06;
+}
+.mkc-page-dot-hit {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  margin: -18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.mkc-page-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(100, 116, 139, 0.34);
+  color: transparent;
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mkc-page-dot-hit:hover .mkc-page-dot,
+.mkc-page-dot-hit:focus-visible .mkc-page-dot {
+  width: 26px;
+  height: 26px;
+  background: #2f6fed;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(47, 111, 237, 0.34);
+}
+.mkc-page-ghost {
+  position: absolute;
+  display: none;
+  border-radius: 6px;
+  border: 1.5px solid rgba(47, 111, 237, 0.28);
+  background: rgba(47, 111, 237, 0.05);
+  pointer-events: none;
+}
+
+/* 拼页桌面底色由最外层容器承载，不受 dry 画布层 GPU 缩放影响 */
+.mkc {
+  background: #EEF2F8;
+}
+.mkc.mkc-dark-paper {
+  background: #1b1f27;
+}
+
+/* 点选的便利贴 */
+.mkc-note.mkc-note-selected { outline: 2px solid var(--mkc-accent, #2F6FED); outline-offset: 3px; }
+
+/* 自由笔记风格橡皮擦弹窗 */
+.mkc-eraser-pop { width: 300px; padding-top: 10px; }
+.mkc-er-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 6px 4px 10px;
+}
+.mkc-er-mode {
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.mkc-er-ico {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #1e293b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid transparent;
+  transition: all 0.15s ease;
+}
+.mkc-er-ico svg { width: 26px; height: 26px; }
+.mkc-er-mode.on .mkc-er-ico {
+  background: rgba(47, 111, 237, 0.14);
+  color: #2f6fed;
+  border-color: #2f6fed;
+}
+.mkc-er-mode.on { color: #2f6fed; font-weight: 600; }
+.mkc-er-size-wrap[hidden] { display: none; }
+.mkc-er-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+.mkc-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 4px;
+  font-size: 14px;
+  color: #1e293b;
+  cursor: pointer;
+}
+.mkc-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 99px;
+  background: #e2e8f0;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.18s ease;
+  flex: none;
+}
+.mkc-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mkc-switch:checked { background: #2f6fed; }
+.mkc-switch:checked::after { transform: translateX(18px); }
+.mkc-er-clear {
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 4px 6px;
+  border: 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  color: #1e293b;
+  cursor: pointer;
+}
+.mkc-er-clear:hover { color: #dc2626; }
+
+/* 方案 A：自定义笔预设卡片（名称独占一行 + 自定义角标 + 末尾保存卡 + 行内命名框） */
+.mkc-presets .mkc-preset {
+  position: relative;
+  width: 112px;
+  min-width: 112px;
+  flex: none;
+  padding: 8px 9px 7px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+}
+.mkc-preset-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1b1f27;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mkc-preset-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.mkc-preset-meta i {
+  font-style: normal;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: #fef3c7;
+  color: #b45309;
+}
+.mkc-preset-meta i.is-custom {
+  background: rgba(47, 111, 237, 0.12);
+  color: #2f6fed;
+}
+.mkc-preset-meta em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.mkc .mkc-preset-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 !important;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.08);
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mkc .mkc-preset-del:hover {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+}
+.mkc .mkc-preset-add {
+  width: 88px;
+  min-width: 88px;
+  border: 1.5px dashed rgba(47, 111, 237, 0.42) !important;
+  background: rgba(47, 111, 237, 0.04) !important;
+  align-items: center;
+  justify-content: center;
+  color: #2f6fed;
+  gap: 2px;
+}
+.mkc .mkc-preset-add span { font-size: 18px; line-height: 1; }
+.mkc .mkc-preset-add b { font-size: 11px; font-weight: 600; }
+.mkc-preset-naming {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #eff6ff;
+  border: 1.5px solid rgba(47, 111, 237, 0.35);
+}
+.mkc-preset-naming[hidden] { display: none; }
+.mkc-preset-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 13px;
+  color: #1b1f27;
+  padding: 2px 4px;
+}
+.mkc .mkc-preset-ok {
+  min-height: 0;
+  padding: 5px 11px !important;
+  border-radius: 8px;
+  background: #2f6fed;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.mkc .mkc-preset-cancel {
+  min-height: 0;
+  padding: 4px 6px !important;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.mkc-pop-title small.mkc-saved-pill {
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #dcfce7;
+  color: #15803d;
+  font-weight: 600;
+}
+
+/* 画布编辑工具。手写期间不建立额外位图。 */
+.mkc-edit-preview { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:2; }
+.mkc-edit-bar:not([hidden]) { display:flex; align-items:center; position:absolute; z-index:4; bottom:66px; left:50%; transform:translateX(-50%); max-width:calc(100% - 32px); width:max-content; gap:4px; padding:6px 12px; overflow:auto; font-size:14px; white-space:nowrap; color:#272f42; }
+.mkc-edit-bar button, .mkc-text-options button { flex:none; padding:7px 10px; border-radius:16px; font-size:14px; }
+.mkc-edit-bar .on, .mkc-text-options [aria-pressed=true] { background:#2464d9; color:white; }
+.mkc-edit-bar [data-edit=remove], .mkc-text-options [data-note-delete] { color:#bb3346; }
+.mkc-text-options { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.mkc-text-options input { width:36px; padding:0; border:none; }
+.mkc-note.mkc-note-textbox { background:transparent; box-shadow:none; border-radius:4px; }
+.mkc-note-textbox textarea { padding:2px 14px; word-break:break-all; }
+.mkc-note-textbox .mkc-note-head { position:absolute; top:-32px; left:0; right:0; height:32px; border-radius:8px; background:#edf4ff; color:#31507a; opacity:0; pointer-events:none; }
+.mkc-note-textbox .mkc-note-head:before { content:'⠿  文本框'; margin-left:6px; font-size:12px; }
+.mkc-note-textbox .mkc-note-head [data-note=fold], .mkc-note-textbox .mkc-note-head [data-note=mode] { display:none; }
+.mkc-note-textbox .mkc-note-resize { opacity:0; }
+.mkc-note-textbox:is(:focus-within,:hover,.mkc-note-selected) { outline:1px solid #387dfa; }
+.mkc-note-textbox:is(:focus-within,:hover,.mkc-note-selected) :is(.mkc-note-head,.mkc-note-resize) { opacity:1; pointer-events:auto; }
+.mkc-toolbar:not(.vertical) { max-width:calc(100% - 24px); box-sizing:border-box; }
+.mkc-toolbar.vertical { max-height:calc(100% - 96px); }
+@media(max-width:900px) {
+  .mkc-toolbar:not(.vertical) .mkc-colors, .mkc-toolbar:not(.vertical) .mkc-sizes, .mkc-toolbar:not(.vertical) .mkc-sep-sizes { display:none; }
+  .mkc-toolbar:not(.vertical) .mkc-cur { display:flex !important; align-items:center; justify-content:center; }
+  .mkc-toolbar:not(.vertical) .mkc-tool:not(.mkc-pen) { width:36px; }
+}
+.mkc-toolbar .mkc-tray > * { flex-shrink:0; }
+
+/* 画布库 */
+[data-library-card][hidden] { display: none !important; }
+[data-library-card] { min-width: 0; }
+[data-library-card] > .lib-canvas-card { width: 100%; }
+.mk-library-bar, .mk-library-actions, .mk-library-dialog footer, .mk-library-tags {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.mk-library-bar { margin: 14px 0; }
+.mk-library-bar > *, .mk-library-dialog input:not([type=checkbox]), .mk-library-dialog button {
+  font: inherit; font-size: 13px; border: 1px solid var(--line, #8884); border-radius: 9px;
+  background: transparent; color: inherit; padding: 6px 9px; min-height: 36px; min-width: 0; box-sizing: border-box;
+}
+.mk-library-bar input { flex: 1 1 290px; max-width: 460px; }
+.mk-library-bar select { max-width: 36%; }
+.mk-library-actions { flex-wrap: nowrap; margin-top: 4px; }
+.mk-library-actions button, .mk-library-results button {
+  font: inherit; font-size: 13px; border: none; color: inherit; background: transparent;
+  text-align: left; min-height: 34px; padding: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.mk-library-actions button:first-child { flex: none; width: 32px; text-align: center; font-size: 21px; }
+.mk-library-actions button[aria-pressed=true] { color: #d38a00; }
+.mk-library-bar button[aria-pressed=true], .mk-library-dialog button[type=submit] { color: white; background: var(--blue, #2864cb); }
+.mk-library-bar button:disabled { opacity: .5; }
+.mk-library-results { max-height: 36vh; overflow: auto; margin-bottom: 10px; }
+.mk-library-results button { display: grid; gap: 4px; width: 100%; padding: 9px; border-bottom: 1px solid #8882; }
+.mk-library-results button > * { overflow: hidden; text-overflow: ellipsis; }
+.mk-library-results button b { color: var(--blue, #2864cb); }
+.mk-library-results button:hover, .mk-library-actions button:hover { background: #688ac518; }
+.mk-library-dialog { margin: auto; border: none; border-radius: 16px; width: min(390px, 90vw); max-height: 85dvh; padding: 24px; box-sizing: border-box; background: var(--canvas, #fff); color: var(--ink, #1b1f27); }
+.mk-library-dialog::backdrop { background: #14233866; }
+.mk-library-dialog form { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.mk-library-dialog label { display: grid; gap: 6px; font-size: 14px; }
+.mk-library-dialog label:has([type=checkbox]) { display: block; }
+.mk-library-dialog footer { justify-content: flex-end; }
+.mk-library-dialog output { color: #d44848; font-size: 13px; }
+.mk-library-dialog :is(output, .mk-library-tags):empty { display: none; }
+.mk-library-tags { max-height: 110px; overflow: auto; }
+@media (max-width: 540px) {
+  .mk-library-bar input { flex-basis: 100%; }
+  .mk-library-bar > * { padding: 5px; font-size: 12px; }
+  .mk-library-bar input, .mk-library-dialog input:not([type=checkbox]) { font-size: 16px; }
+}

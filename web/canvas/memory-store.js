@@ -16,6 +16,7 @@
 
   function createMemoryCanvasStore() {
     const canvases = new Map();
+    const assets = new Map(); // assetId → { mime, data(base64) }
 
     function canvas(id) {
       const c = canvases.get(id);
@@ -23,23 +24,74 @@
       return c;
     }
 
+    function editorLayout(c, layout) {
+      const next = { ...layout };
+      delete next.organization;
+      if (c.layout?.organization) next.organization = c.layout.organization;
+      return NS.normalizeLayout(next);
+    }
     return {
+      async organize(canvasId, organization) {
+        const c = canvas(canvasId);
+        c.layout = NS.normalizeLayout({ pages: [[0, 0]], anchors: [], ...c.layout, organization: NS.normalizeOrganization(organization) });
+        return JSON.parse(JSON.stringify(c.layout));
+      },
+      async searchNotes(query, after = 0, canvasIds = null) {
+        const needle = query.trim().toLowerCase(), hits = [];
+        if (!needle) return hits;
+        const allowed = canvasIds && new Set(canvasIds);
+        let cursor = 0;
+        for (const c of canvases.values()) {
+          if (c.deletedAt || (allowed && !allowed.has(c.canvasId))) continue;
+          for (const e of c.elements.values()) {
+            if (e.kind !== 'note' || ++cursor <= after) continue;
+            const note = NS.readNote(e);
+            const index = note?.text.toLowerCase().indexOf(needle) ?? -1;
+            if (index < 0) continue;
+            const start = Math.max(0, index - 20);
+            hits.push({ canvasId: c.canvasId, cursor, elementId: e.elementId, bounds: { ...e.bounds },
+              kind: note.style === 'textbox' ? 'textbox' : 'note', snippet: note.text.slice(start, start + 100) });
+            if (hits.length === 51) return hits;
+          }
+        }
+        return hits;
+      },
       async listCanvases() {
         return [...canvases.values()].filter(c => !c.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt)
-          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true, paper: c.paper ? { ...c.paper } : null }));
+          .map(c => ({ canvasId: c.canvasId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, writable: true, paper: c.paper ? { ...c.paper } : null, layout: c.layout ? JSON.parse(JSON.stringify(c.layout)) : null }));
       },
       /** 第三个参数是纸张设置（paper.js 的格式，可省略）；为兼容旧调用，传数字时当作时间。 */
-      async createCanvas(canvasId, title, paper = null, now = Date.now()) {
-        if (typeof paper === 'number') { now = paper; paper = null; }
+      async createCanvas(canvasId, title, paper = null, metadata = null) {
+        const now = typeof paper === 'number' ? paper : typeof metadata === 'number' ? metadata : Date.now();
+        if (typeof paper === 'number') paper = null;
         if (canvases.has(canvasId)) throw new Error('画布已存在');
         const clean = paper ? NS.normalizePaper(paper) : null;
-        canvases.set(canvasId, { canvasId, title, paper: clean, createdAt: now, updatedAt: now, elements: new Map(), tombstones: new Set(), journal: 0 });
+        const organization = metadata && typeof metadata === 'object' ? NS.normalizeOrganization(metadata) : null;
+        const layout = organization ? { pages: [[0, 0]], anchors: [], organization } : null;
+        canvases.set(canvasId, { canvasId, title, layout, paper: clean, createdAt: now, updatedAt: now, elements: new Map(), tombstones: new Set(), journal: 0 });
       },
       /** 更换纸张：不算编辑，不改更新时间。 */
       async setPaper(canvasId, paper) {
         const c = canvas(canvasId);
         c.paper = NS.normalizePaper(paper);
         return { ...c.paper };
+      },
+      /** 保存布局（页面与定位点），校验规则同 Rust 版。 */
+      async setLayout(canvasId, layout) {
+        const c = canvas(canvasId);
+        c.layout = editorLayout(c, layout);
+        c.updatedAt = Date.now();
+        return JSON.parse(JSON.stringify(c.layout));
+      },
+      /** 图片资源：按内容编号，同一张图只存一份。 */
+      async putAsset(data) {
+        const a = await NS.imageAssetOf(data);
+        if (!assets.has(a.assetId)) assets.set(a.assetId, { mime: a.mime, data: a.data });
+        return { assetId: a.assetId, mime: a.mime, size: a.size };
+      },
+      async getAsset(assetId) {
+        const a = assets.get(assetId);
+        return a ? { assetId, mime: a.mime, data: a.data } : null;
       },
       /** 可写名单只在 Rust 版有意义（限额）；内存版所有画布都可写。 */
       async chooseWritable() {},
@@ -55,7 +107,11 @@
       },
       /** 一批操作要么全部生效，要么都不生效。 */
       async applyOps(canvasId, ops, now = Date.now()) {
+        return this.saveBatch(canvasId, { ops }, now);
+      },
+      async saveBatch(canvasId, { ops, layout }, now = Date.now()) {
         const c = canvas(canvasId);
+        const normalized = layout && editorLayout(c, layout);
         for (const op of ops) {
           if (op.op === 'add' || op.op === 'update') {
             const e = op.element;
@@ -81,6 +137,7 @@
             applied++;
           }
         }
+        if (normalized) c.layout = JSON.parse(JSON.stringify(normalized));
         c.journal += ops.length;
         c.updatedAt = now;
         return { applied, ignored };

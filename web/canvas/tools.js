@@ -6,12 +6,13 @@
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
 
   const TOOL = { PEN: 0, PENCIL: 1, HIGHLIGHTER: 2, BALLPOINT: 3, FINELINER: 4, BRUSH: 5, CALLIGRAPHY: 6, MARKER: 7, CRAYON: 8 };
-  const FLAG = { TILT: 1, AZIMUTH: 2, TIME: 4, NIB: 8 };
+  const FLAG = { TILT: 1, AZIMUTH: 2, TIME: 4, NIB: 8, CUT_START: 16 };
 
   // 每种笔记住自己的设置；sens 0–1（界面百分比，0.5 为原始压力），stab 防抖 0–1，angle 为度。
   const PEN_TYPES = [
-    { key: 'fountain', tool: TOOL.PEN, name: '钢笔', def: { size: 2.6, sens: 0.5, flat: 0, angle: 45, stab: 0.3 }, icon: '<path d="M12 3l4 7-4 11-4-11z"/><path d="M12 10v4"/>' },
-    { key: 'ballpoint', tool: TOOL.BALLPOINT, name: '圆珠笔', def: { size: 2.0, sens: 0.3, flat: 0, angle: 45, stab: 0.2 }, icon: '<path d="M9 3h6v11l-3 7-3-7z"/>' },
+    { key: 'fountain', tool: TOOL.PEN, name: '钢笔', def: { size: 2.6, sens: 0.65, flat: 0.15, angle: 45, stab: 0.32 }, icon: '<path d="M12 3l4 7-4 11-4-11z"/><path d="M12 10v4"/>' },
+    { key: 'dynamic', tool: TOOL.PEN, name: '灵动笔', def: { size: 2.8, sens: 0.82, flat: 0.12, angle: 42, stab: 0.24, speed: 0.65 }, icon: '<path d="M12 3l3.5 8-3.5 10-3.5-10z"/><circle cx="12" cy="11" r="1.5"/>' },
+    { key: 'ballpoint', tool: TOOL.BALLPOINT, name: '圆珠笔', def: { size: 2.0, sens: 0.15, flat: 0, angle: 45, stab: 0.35 }, icon: '<path d="M9 3h6v11l-3 7-3-7z"/>' },
     { key: 'fineliner', tool: TOOL.FINELINER, name: '针管笔', fixed: true, def: { size: 1.6, sens: 0, flat: 0, angle: 45, stab: 0.3 }, icon: '<path d="M9.5 3h5v11h-5z"/><path d="M11 14h2v5l-1 2-1-2z"/>' },
     { key: 'pencil', tool: TOOL.PENCIL, name: '铅笔', def: { size: 2.2, sens: 0.6, flat: 0, angle: 45, stab: 0.2 }, icon: '<path d="M9 3h6v12l-3 6-3-6z"/><path d="M9 15h6"/>' },
     { key: 'brush', tool: TOOL.BRUSH, name: '毛笔', def: { size: 7, sens: 0.8, flat: 0, angle: 45, stab: 0.5 }, icon: '<path d="M14 3c2 2 2 6-1 10l-2 2c-2 1-3 3-3 6 3 0 5-1 6-3l1-2c3-4 2-9-1-13z"/>' },
@@ -21,7 +22,9 @@
   ];
 
   const COLORS = [0x1b1f27ff, 0x2f6bdeff, 0xd2402cff, 0x2e8b57ff];
-  const HIGHLIGHTER = { tool: TOOL.HIGHLIGHTER, width: 14, color: 0xf2c94c73, flags: FLAG.NIB, nibFlatness: 0.9, nibAngle: Math.PI / 2, gain: 0, stabilization: 0.3 };
+  // 圈选预览统一用屏幕像素，缩放画布时虚线宽度和间距保持不变。
+  const LASSO_STYLE = { color: '#38aef8', width: 2.2, dash: [7, 6], cap: 'round', join: 'round' };
+  const HIGHLIGHTER = { tool: TOOL.HIGHLIGHTER, width: 15, color: 0xfacc1568, flags: FLAG.NIB, nibFlatness: 0.9, nibAngle: Math.PI / 2, gain: 0, stabilization: 0.45 };
 
   // 只影响观感：alpha 乘在颜色透明度上；grain 为纸面颗粒强度；blend 为混合方式。
   const APPEARANCE = {
@@ -37,6 +40,8 @@
     return {
       style: {
         tool: type.tool,
+        // 速度响应只在灵动笔输入时使用，保留原来的 v1 钢笔格式。
+        ...(type.key === 'dynamic' ? { speed: settings.speed ?? type.def.speed } : {}),
         color: color >>> 0,
         width: settings.size,
         flags: (input.tilt ? FLAG.TILT : 0) | (input.azimuth ? FLAG.AZIMUTH : 0) | (flat ? FLAG.NIB : 0),
@@ -98,5 +103,5 @@
   /** 层级排序：z 从下到上，相同时按元素 ID（UUIDv7 按时间递增）。 */
   const byLayer = (a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : a.elementId < b.elementId ? -1 : a.elementId > b.elementId ? 1 : 0);
 
-  Object.assign(NS, { TOOL, FLAG, PEN_TYPES, COLORS, HIGHLIGHTER, APPEARANCE, penStyle, rgba, paintStroke, polygonPath, byLayer });
+  Object.assign(NS, { TOOL, FLAG, PEN_TYPES, COLORS, HIGHLIGHTER, LASSO_STYLE, APPEARANCE, penStyle, rgba, paintStroke, polygonPath, byLayer });
 })(typeof window !== 'undefined' ? window : globalThis);

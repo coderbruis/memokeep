@@ -5,7 +5,7 @@ use crate::model::{InkPoint, Rect, Stroke, Tool, MAX_POINTS};
 
 /// 工具的形状参数（只影响轮廓几何；透明度、纸面颗粒等由渲染端按工具决定）。不认识的工具按钢笔处理。
 ///
-/// 防抖和压力灵敏度是用户设置，在输入阶段用 [`stabilize`]、[`adjust_pressure`] 处理后再保存，
+/// 防抖和压力灵敏度是用户设置，在输入阶段用 [`crate::stabilize`]、[`adjust_pressure`] 处理后再保存，
 /// 不在这里：保存下来的点就是最终形状，局部擦除切开后剩余部分不会变形。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolStyle {
@@ -35,27 +35,6 @@ impl ToolStyle {
 /// 压力灵敏度：`gain` 为 1 时不变，0 时压力恒为 0.5（粗细不随压力变化），大于 1 时放大压力的影响。
 pub fn adjust_pressure(pressure: f64, gain: f64) -> f64 {
     (0.5 + (pressure - 0.5) * gain.max(0.0)).clamp(0.0, 1.0)
-}
-
-/// 防抖：路径跟随平滑。`amount` 0–1，0 原样返回，越大越平滑但越「拖」。最后一个点保持在抬笔位置。
-/// 只处理坐标和压力，倾角、方位角和时间保留原值。书写中和抬笔时对整笔调用，结果一致。
-pub fn stabilize(points: &[InkPoint], amount: f64) -> Vec<InkPoint> {
-    let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
-    let follow = 1.0 - amount * 0.85;
-    let pressure_rate = 1.0 - amount * 0.5;
-    let mut out = Vec::with_capacity(points.len());
-    let Some(first) = points.first() else { return out };
-    let (mut x, mut y, mut pressure) = (first.x, first.y, first.pressure);
-    out.push(*first);
-    let last_index = points.len() - 1;
-    for (i, p) in points.iter().enumerate().skip(1) {
-        let t = if i == last_index { 1.0 } else { follow };
-        x += (p.x - x) * t;
-        y += (p.y - y) * t;
-        pressure += (p.pressure - pressure) * pressure_rate;
-        out.push(InkPoint { x, y, pressure, ..*p });
-    }
-    out
 }
 
 /// 某个压力下的笔画半径。压力 0.5 时等于基础宽度的一半；最小不低于基础宽度的 5%。
@@ -88,31 +67,46 @@ pub fn bounds(stroke: &Stroke) -> Option<Rect> {
 /// 超过 4096 点时切成首尾相接的多笔，并按存储精度量化。
 pub fn prepare_for_commit(stroke: &Stroke, min_distance: f64) -> Result<Vec<Stroke>, InkError> {
     if stroke.points.is_empty() { return Err(InkError::Empty); }
-    let mut kept: Vec<InkPoint> = Vec::with_capacity(stroke.points.len());
-    for p in &stroke.points {
-        match kept.last_mut() {
-            Some(last) if distance(last.x, last.y, p.x, p.y) < min_distance => {
-                // 太近的点不新增，但把压力取较大值，避免丢失落笔时的重压。
-                last.pressure = last.pressure.max(p.pressure);
-            }
-            _ => kept.push(*p),
+    let mut kept = stroke.points.clone();
+    compact_points(&mut kept, min_distance);
+    split_quantized(stroke, &kept)
+}
+
+/// 预览和提交使用相同的去重阈值。
+pub(crate) fn compact_points(points: &mut Vec<InkPoint>, min_distance: f64) {
+    if min_distance <= 0.0 { return; }
+    let last_raw = points.last().copied();
+    let limit = min_distance * min_distance;
+    points.dedup_by(|current, last| {
+        let (dx, dy) = (last.x - current.x, last.y - current.y);
+        if dx * dx + dy * dy < limit {
+            last.pressure = last.pressure.max(current.pressure);
+            true
+        } else { false }
+    });
+    // 末点合并时仍保留抬笔位置。只剩一点时保持落笔位置。
+    if points.len() > 1 {
+        if let (Some(raw), Some(kept)) = (last_raw, points.last_mut()) {
+            kept.x = raw.x;
+            kept.y = raw.y;
+            kept.t = raw.t;
         }
     }
-    // 最后一个原始点被合并掉时，把最后保留的点挪到笔尖抬起的位置，笔画终点不缩短。
-    // 只剩一个点（点按出的圆点）时保持落笔位置。
-    if kept.len() > 1 {
-        if let (Some(last_raw), Some(last_kept)) = (stroke.points.last(), kept.last_mut()) {
-            last_kept.x = last_raw.x;
-            last_kept.y = last_raw.y;
-            last_kept.t = last_raw.t;
-        }
-    }
+}
+
+/// 输入阶段已经去重的笔画直接切分、量化。
+pub fn finish_writing(stroke: &Stroke) -> Result<Vec<Stroke>, InkError> {
+    if stroke.points.is_empty() { return Err(InkError::Empty); }
+    if stroke.points.len() <= MAX_POINTS { return Ok(vec![quantize(stroke)?]); }
+    split_quantized(stroke, &stroke.points)
+}
+
+fn split_quantized(stroke: &Stroke, kept: &[InkPoint]) -> Result<Vec<Stroke>, InkError> {
     let mut pieces = Vec::new();
     let mut start = 0;
     loop {
         let end = (start + MAX_POINTS).min(kept.len());
-        let mut piece = Stroke { points: kept[start..end].to_vec(), ..stroke.clone() };
-        piece.points.shrink_to_fit();
+        let mut piece = Stroke { points: kept[start..end].to_vec(), ..*stroke };
         // 切开的接缝处不收尖，拼起来与一整笔一样。
         if start > 0 { piece.cut_start = true; }
         if end < kept.len() { piece.cut_end = true; }

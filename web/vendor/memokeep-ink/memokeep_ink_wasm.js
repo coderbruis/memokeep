@@ -230,6 +230,34 @@ export function commitStroke(style, points, min_distance) {
 }
 
 /**
+ * @param {StrokeStyle} style
+ * @param {Float64Array | number[]} points
+ * @param {number} gain
+ * @param {number} amount
+ * @param {number} zoom
+ * @param {number} speed
+ * @param {number} tolerance
+ * @returns {EncodedStroke[]}
+ */
+export function commitWriting(style, points, gain, amount, zoom, speed, tolerance) {
+    _assertClass(style, StrokeStyle);
+    const val2 = +gain;
+    const val3 = +amount;
+    const val4 = +zoom;
+    const val5 = +speed;
+    const val6 = +tolerance;
+    const ptr0 = passArrayF64ToWasm0(points, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.commitWriting(style.__wbg_ptr, ptr0, len0, val2, val3, val4, val5, val6);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v7 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v7;
+}
+
+/**
  * @param {Uint8Array | number[]} bytes
  * @returns {DecodedStroke}
  */
@@ -386,6 +414,34 @@ export function prepareInput(points, pressure_gain, stabilization) {
     var v4 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
     return v4;
+}
+
+/**
+ * @param {StrokeStyle} style
+ * @param {Float64Array | number[]} points
+ * @param {number} gain
+ * @param {number} amount
+ * @param {number} zoom
+ * @param {number} speed
+ * @param {number} tolerance
+ * @returns {Float64Array}
+ */
+export function previewWriting(style, points, gain, amount, zoom, speed, tolerance) {
+    _assertClass(style, StrokeStyle);
+    const val2 = +gain;
+    const val3 = +amount;
+    const val4 = +zoom;
+    const val5 = +speed;
+    const val6 = +tolerance;
+    const ptr0 = passArrayF64ToWasm0(points, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.previewWriting(style.__wbg_ptr, ptr0, len0, val2, val3, val4, val5, val6);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v7 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v7;
 }
 
 /**

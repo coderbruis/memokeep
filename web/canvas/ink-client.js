@@ -30,7 +30,7 @@
 
     return {
       /** 书写中的轮廓：压力灵敏度（gain，1 为不变）+ 防抖（0–1）+ 轮廓。 */
-      preview: (style, points, gain, stabilization) => call({ op: 'preview', style, points, gain, stabilization }, [points.buffer]).then(r => r.polygon),
+      preview: (style, points, gain, stabilization, minDistance = 0.25) => call({ op: 'preview', style, points, gain, stabilization, minDistance }, [points.buffer]).then(r => r.polygon),
       /** 抬笔提交，返回一笔或多笔 { bytes, bounds }。 */
       commit: (style, points, gain, stabilization, minDistance = 0.25) =>
         call({ op: 'commit', style, points, gain, stabilization, minDistance }, [points.buffer]).then(r => r.strokes),
@@ -40,12 +40,19 @@
       erase: (items, circles, r) => call({ op: 'erase', items, circles, r }).then(res => res.changes),
       /** 整笔擦除：返回碰到任一圆的笔画 id。 */
       hit: (items, circles, tolerance) => call({ op: 'hit', items, circles, tolerance }).then(r => r.ids),
+      transform: (payloads, change) => call({ op: 'transform', payloads, change }).then(r => r.strokes),
       terminate() { failAll('笔迹核心已关闭'); worker.terminate(); },
     };
   }
 
   function startInkWorker(baseUrl = global.location?.href) {
-    return createInkClient(new Worker(new URL('canvas/ink-worker.js', baseUrl), { type: 'module' }));
+    const client = createInkClient(new Worker(new URL('canvas/ink-worker.js', baseUrl), { type: 'module' }));
+    // 提前初始化，输入事件里不等待网络、编译或 Worker 回包。旧宿主加载失败时保留异步路径。
+    import(new URL('canvas/ink-core.js', baseUrl).href)
+      .then(m => m.loadInkCore())
+      .then(handle => { client.livePreview = request => handle(request).result.polygon; })
+      .catch(() => {});
+    return client;
   }
 
   global.MemoKeepInk = { createInkClient, startInkWorker };

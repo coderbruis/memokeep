@@ -6,10 +6,12 @@
 
 pub mod codec;
 pub mod geometry;
+mod input;
 pub mod model;
 pub mod outline;
 
 pub use codec::{decode, encode, quantize, InkError, FORMAT_VERSION};
-pub use geometry::{adjust_pressure, bounds, erase, hit_test, max_radius, prepare_for_commit, radius, stabilize, ToolStyle};
+pub use geometry::{adjust_pressure, bounds, erase, hit_test, max_radius, prepare_for_commit, radius, ToolStyle};
+pub use input::{shape_input, stabilize};
 pub use model::{InkPoint, Nib, Rect, Stroke, Tool, COORD_SCALE, MAX_POINTS, WIDTH_SCALE};
 pub use outline::outline;

@@ -2,13 +2,23 @@
 // 与 Worker 环境无关，Node 测试直接调用。规则全部在 Rust（crates/memokeep-ink），这里只做数据搬运。
 //
 // 请求 { op, ... }，返回 { result, transfer }：
-// - preview  { style, points, gain, stabilization }          → { polygon }   书写中：输入处理 + 轮廓
+// - preview  { style, points, gain, stabilization, minDistance }          → { polygon }   书写中：输入处理 + 轮廓
 // - commit   { style, points, gain, stabilization, minDistance } → { strokes: [{ bytes, bounds }] }  抬笔：输入处理 + 整理编码
 // - render   { payloads: [Uint8Array] }                       → { strokes: [{ tool, color, polygon } | null] }  损坏的为 null
 // - erase    { items: [{ id, bytes }], circles, r }           → { changes: [{ id, pieces: [{ bytes, bounds }] }] }  只返回擦到的
 // - hit      { items: [{ id, bytes }], circles, tolerance }   → { ids }       整笔擦除：碰到任一圆的笔画
-// style：{ tool, color, width, flags, nibFlatness, nibAngle }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
+// style：{ tool, color, width, flags, nibFlatness, nibAngle, zoom, speed }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
 // circles：Float64Array，圆心 x0, y0, x1, y1, …；gain：压力灵敏度（1 为不变）；stabilization：防抖 0–1。
+
+import init, * as wasm from '../vendor/memokeep-ink/memokeep_ink_wasm.js';
+
+// 主线程与 Worker 复用同一份笔迹模块。按字节加载，兼容未设置 WASM MIME 的宿主。
+export async function loadInkCore() {
+  const response = await fetch(new URL('../vendor/memokeep-ink/memokeep_ink_wasm_bg.wasm', import.meta.url));
+  if (!response.ok) throw new Error(`笔迹核心加载失败：${response.status}`);
+  await init({ module_or_path: await response.arrayBuffer() });
+  return createInkCore(wasm);
+}
 
 export function createInkCore(ink) {
   const withStyle = (style, use) => {
@@ -20,15 +30,16 @@ export function createInkCore(ink) {
     try { return { bytes: item.bytes, bounds: item.bounds }; } finally { item.free(); }
   });
   const buffers = strokes => strokes.map(s => s.bytes.buffer);
-  const prepared = ({ points, gain = 1, stabilization = 0 }) => (gain === 1 && !stabilization ? points : ink.prepareInput(points, gain, stabilization));
+  const writing = (fn, { style, points, gain = 1, stabilization = 0, minDistance = 0.25 }) =>
+    withStyle(style, s => fn(s, points, gain, stabilization, style.zoom ?? 1, style.speed ?? 0, minDistance));
 
   const ops = {
     preview: request => {
-      const polygon = withStyle(request.style, s => ink.outlinePoints(s, prepared(request)));
+      const polygon = writing(ink.previewWriting, request);
       return { result: { polygon }, transfer: [polygon.buffer] };
     },
     commit: request => {
-      const strokes = take(withStyle(request.style, s => ink.commitStroke(s, prepared(request), request.minDistance ?? 0.25)));
+      const strokes = take(writing(ink.commitWriting, request));
       return { result: { strokes }, transfer: buffers(strokes) };
     },
     render: ({ payloads }) => {
@@ -38,6 +49,29 @@ export function createInkCore(ink) {
         try { return { tool: rendered.tool, color: rendered.color, polygon: rendered.polygon }; } finally { rendered.free(); }
       });
       return { result: { strokes }, transfer: strokes.filter(Boolean).map(s => s.polygon.buffer) };
+    },
+    // 编辑已定型的坐标，不能重跑书写防抖、速度和压感。
+    transform: ({ payloads, change }) => {
+      const { x = 0, y = 0, dx = 0, dy = 0, scale = 1, color } = change;
+      if (![x, y, dx, dy, scale].every(Number.isFinite) || scale <= 0) throw new Error('无效变换');
+      const strokes = payloads.flatMap(bytes => {
+        const decoded = ink.decodeStroke(bytes);
+        try {
+          const style = decoded.style;
+          try {
+            const points = decoded.points;
+            for (let i = 0; i < points.length; i += 6) {
+              points[i] = x + (points[i] - x) * scale + dx;
+              points[i + 1] = y + (points[i + 1] - y) * scale + dy;
+            }
+            const rgba = color == null ? style.color : (color & 0xffffff00) | (style.color & 255);
+            return withStyle({ tool: style.tool, width: style.width * scale, color: rgba,
+              flags: style.flags, nibAngle: style.nibAngle, nibFlatness: style.nibFlatness },
+            s => take(ink.commitStroke(s, points, 0)));
+          } finally { style.free(); }
+        } finally { decoded.free(); }
+      });
+      return { result: { strokes }, transfer: buffers(strokes) };
     },
     erase: ({ items, circles, r }) => {
       const changes = [];

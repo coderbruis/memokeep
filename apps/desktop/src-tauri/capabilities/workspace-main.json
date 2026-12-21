@@ -49,14 +49,7 @@
     "memokeep-workspace:allow-note-summaries",
     "memokeep-workspace:allow-write-records",
     "memokeep-workspace:allow-activate-records",
-    "memokeep-workspace:allow-canvas-list",
-    "memokeep-workspace:allow-canvas-create",
-    "memokeep-workspace:allow-canvas-delete",
-    "memokeep-workspace:allow-canvas-choose-writable",
-    "memokeep-workspace:allow-canvas-apply",
-    "memokeep-workspace:allow-canvas-query",
-    "memokeep-workspace:allow-canvas-rename",
-    "memokeep-workspace:allow-canvas-set-paper",
+    "memokeep-workspace:allow-canvas-call",
     "memokeep-workspace:allow-canvas-save-export"
   ]
 }
