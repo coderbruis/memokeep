@@ -8,7 +8,8 @@
   const KINDS = ['blank', 'lines', 'grid', 'dots'];
   const KIND_LABELS = { blank: '空白', lines: '线条', grid: '网格', dots: '点状' };
   const SPACING_MIN = 8, SPACING_MAX = 96;
-  const DEFAULT_PAPER = Object.freeze({ kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 24 });
+  const RECOMMENDED_SPACING = Object.freeze({ blank: 28, lines: 32, grid: 28, dots: 28 });
+  const DEFAULT_PAPER = Object.freeze({ kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 28 });
   /** 新建对话框里直接列出的常用色；「＋」里还有更多颜色和自定义色盘。 */
   const BACKGROUNDS = ['#FFFFFF', '#FFFDF8', '#FFFBEA', '#1F2125'];
   const GUIDES = ['#C9CDD3', '#D9D3C4', '#B9D3F5', '#D9534F'];
@@ -116,7 +117,7 @@
   }
 
   Object.assign(NS, {
-    PAPER_KINDS: KINDS, PAPER_KIND_LABELS: KIND_LABELS, PAPER_SPACING_MIN: SPACING_MIN, PAPER_SPACING_MAX: SPACING_MAX,
+    PAPER_KINDS: KINDS, PAPER_KIND_LABELS: KIND_LABELS, PAPER_SPACING_MIN: SPACING_MIN, PAPER_SPACING_MAX: SPACING_MAX, PAPER_RECOMMENDED_SPACING: RECOMMENDED_SPACING,
     DEFAULT_PAPER, PAPER_BACKGROUNDS: BACKGROUNDS, PAPER_GUIDES: GUIDES, PAPER_MORE_BACKGROUNDS: MORE_BACKGROUNDS, PAPER_MORE_GUIDES: MORE_GUIDES,
     normalizePaper, paperOf, isDarkPaper: isDark, drawPaper, paperCss,
   });

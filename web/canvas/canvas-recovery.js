@@ -195,6 +195,7 @@
       }
       // 即使草稿超额也尝试写正本。正本失败时由编辑器保留整批并重试。
       const result = await store[method](id, value);
+      NS.sessionObserver?.committed();
       for (const id of ids) if (strokes.has(id)) await clearStroke(id);
       if (confirmed) {
         try {

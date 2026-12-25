@@ -158,8 +158,8 @@
         <span class="mkc-group mkc-tray">
           ${PEN_TYPES.map(t => `<button class="mkc-tool mkc-pen" data-tool="pen" data-type="${t.key}" title="${t.name}（再点一次调整粗细等）" aria-label="${t.name}">${penArt(t.key)}</button>`).join('')}
           <button class="mkc-tool mkc-pen" data-tool="highlighter" title="荧光笔" aria-label="荧光笔">${penArt('highlighter')}</button>
-          <button class="mkc-tool mkc-pen" data-tool="eraser" title="橡皮擦（再点一次调整大小和擦除方式）" aria-label="橡皮擦">${penArt('eraser')}</button>
         </span>
+        <button class="mkc-tool mkc-pen mkc-eraser-btn" data-tool="eraser" title="橡皮擦（再点一次调整大小和擦除方式）" aria-label="橡皮擦">${penArt('eraser')}</button>
         <span class="mkc-sep"></span>
         <span class="mkc-group mkc-colors"></span>
         <span class="mkc-sep mkc-sep-sizes"></span>

@@ -24,6 +24,9 @@
     const desktop = options.store || global.memoKeepDesktop?.canvas;
     const store = desktop || NS.createMemoryCanvasStore();
     const persistent = !!desktop;
+    const limit = desktop?.meta
+      ? desktop.meta().then(({ writableLimit = CANVAS_FREE_WRITABLE }) => writableLimit).catch(() => undefined)
+      : CANVAS_FREE_WRITABLE;
     const toast = (text, error) => options.toast?.(text, error);
     let canvases = [], notice = '', sortBy = 'updated';
     // 缩略图按画布缓存，更新时间变了才重画；thumbRun 用来丢弃过时的一轮。
@@ -69,12 +72,15 @@
     async function refresh() {
       if (NS.CANVAS_NO_WASM && !notice) showNotice('');
       try { canvases = await store.listCanvases(); } catch (error) { showNotice(`画布列表读取失败：${error.message}`); return; }
-      const writable = canvases.filter(c => c.writable).length;
+      const maximum = await limit;
       const quota = $('.mk-canvas-quota');
-      quota.hidden = !persistent;
-      quota.querySelector('b').style.width = `${Math.min(100, (writable / CANVAS_FREE_WRITABLE) * 100)}%`;
-      quota.querySelector('span').textContent = `可写 ${Math.min(writable, CANVAS_FREE_WRITABLE)} / ${CANVAS_FREE_WRITABLE}`;
-      quota.title = '免费版可写 3 张画布，其余为只读，仍可查看和导出';
+      quota.hidden = !persistent || maximum == null;
+      if (!quota.hidden) {
+        const writable = canvases.filter(c => c.writable).length;
+        quota.querySelector('b').style.width = maximum ? `${Math.min(100, (writable / maximum) * 100)}%` : '0%';
+        quota.querySelector('span').textContent = `可写 ${writable} / ${maximum}`;
+        quota.title = `可写 ${maximum} 张画布，其余为只读，仍可查看和导出`;
+      }
       $('.mk-canvas-sub').textContent = persistent ? '' : '浏览器预览：数据只在本页，刷新后清空';
       $('.mk-canvas-sub').hidden = persistent;
       renderGrid();
@@ -295,6 +301,8 @@
     new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ['class'] });
     // 恢复备份（或撤销恢复）会整体替换画布库：重新读取画布列表。恢复在设置页进行，此时编辑器已关闭。
     global.addEventListener?.('memokeep:workspace-restored', () => { void page.refresh(); });
+    global.addEventListener?.('memokeep:canvas-changed', () => { void page.refresh(); });
+    NS.notify = options.toast;
     const sidebar = options.sidebar || {};
     // 先让画布页面显示出来（由应用切换页面），再打开或新建。
     const showView = () => { if (view.classList.contains('hidden')) sidebar.showView?.(); sync(); };

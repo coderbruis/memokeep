@@ -163,7 +163,7 @@ pub fn handle(store: &mut CanvasStore, request: CanvasRequest, quota: &dyn Canva
         },
         CanvasRequest::PurgeAssets => to_value(store.purge_unreferenced_assets(now)?)?,
         CanvasRequest::Meta => {
-            let mut meta = json!({ "deviceId": store.device_id()?, "workspaceId": store.workspace_id()? });
+            let mut meta = json!({ "deviceId": store.device_id()?, "workspaceId": store.workspace_id()?, "writableLimit": quota.writable_limit() });
             if let Some(previous) = store.previous_workspace_id()? {
                 meta["previousWorkspaceId"] = json!(previous);
             }

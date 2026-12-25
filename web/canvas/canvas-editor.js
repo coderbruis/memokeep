@@ -21,7 +21,23 @@
     const azimuth = pen && Number.isFinite(e.azimuthAngle) ? e.azimuthAngle : 0;
     return [w.x, w.y, pressure, tilt, azimuth, Math.max(0, e.timeStamp - start) || 0];
   }
+  // 线段与图片包围盒的首次相交位置。快速移动时两次采样可能跨过整张图片。
+  function imageLimit(images, x, y, point) {
+    const dx = point.x - x, dy = point.y - y;
+    let limit = Infinity;
+    for (const { element: { bounds: b } } of images) {
+      if (Math.max(x, point.x) < b.minX || Math.min(x, point.x) > b.maxX ||
+          Math.max(y, point.y) < b.minY || Math.min(y, point.y) > b.maxY) continue;
+      const enter = Math.max(0, dx ? ((dx > 0 ? b.minX : b.maxX) - x) / dx : 0,
+        dy ? ((dy > 0 ? b.minY : b.maxY) - y) / dy : 0);
+      const exit = Math.min(1, dx ? ((dx > 0 ? b.maxX : b.minX) - x) / dx : 1,
+        dy ? ((dy > 0 ? b.maxY : b.minY) - y) / dy : 1);
+      if (enter <= exit) limit = Math.min(limit, enter);
+    }
+    return limit;
+  }
   NS.appendInkSamples = function appendInkSamples(s, e, localPoint, toWorld) {
+    if (s.stoppedAtImage) return;
     const raw = s.raw;
     const world = p => toWorld({ x: localPoint.x + (p.clientX - e.clientX), y: localPoint.y + (p.clientY - e.clientY) });
     const up = e.type === 'pointerup';
@@ -32,6 +48,22 @@
       if (up && w.x === raw.at(-6) && w.y === raw.at(-5)) continue;
       // 抬笔报告的零压力不应把细尾突然加粗到中压。
       const pt = samplePoint(p, s.start, w, raw.at(-4));
+      if (s.images?.length) {
+        const x = raw.at(-6), y = raw.at(-5), limit = imageLimit(s.images, x, y, w);
+        if (limit <= 1) {
+          s.stoppedAtImage = true;
+          s.predicted = [];
+          const distance = Math.hypot(w.x - x, w.y - y);
+          const length = distance * limit - s.style.width / 2;
+          if (length > 0) {
+            pt[0] = x + (w.x - x) * length / distance;
+            pt[1] = y + (w.y - y) * length / distance;
+            pt[5] = Math.max(raw.at(-1), pt[5]);
+            raw.push(...pt);
+          }
+          return;
+        }
+      }
       pt[5] = Math.max(raw.at(-1), pt[5]);
       raw.push(...pt);
     }
@@ -40,7 +72,9 @@
     for (const p of e.getPredictedEvents?.() || []) {
       const dt = p.timeStamp - e.timeStamp;
       if (!(dt > 0 && dt <= 12 && Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) <= 6)) break;
-      s.predicted.push(world(p));
+      const next = world(p);
+      if (s.images?.length && imageLimit(s.images, raw.at(-6), raw.at(-5), next) <= 1) break;
+      s.predicted.push(next);
       if (s.predicted.length === 2) break;
     }
   };
@@ -429,7 +463,7 @@
         : tools.strokeStyle(input);
       const origin = local(e);
       config.style.zoom = view.z;
-      active = { id: e.pointerId, noteId, start: e.timeStamp, tolerance: 0.5 / view.z,
+      active = { id: e.pointerId, noteId, images: noteId ? null : images.visibleImages(), start: e.timeStamp, tolerance: 0.5 / view.z,
         raw: samplePoint(e, e.timeStamp, toWorld(origin)), shown: 0, path: null, predicted: [], ...config };
       pageAddsEl?.classList.add('writing');
       // 选中笔时，空白处原地长按（380ms 且移动 ≤ 8px）临时切为橡皮擦，抬笔自动恢复为笔（画布与便利贴内均生效）。
@@ -442,11 +476,11 @@
         const targetNoteId = active.noteId || null;
         active = null;
         beginErase(evSnapshot, targetNoteId, true);
-        toast('临时橡皮擦（抬笔恢复）');
       }, 380);
       drawWet(true);
     }
     function extendStroke(e, point) {
+      if (active.stoppedAtImage) return;
       stats.coalesced = typeof e.getCoalescedEvents === 'function';
       stats.predicted = typeof e.getPredictedEvents === 'function';
       NS.appendInkSamples(active, e, point, toWorld);
@@ -927,7 +961,7 @@
         }
         if (!readOnly && edits.down(e, p)) return;
       }
-      images.pointerDown(e, p);
+      const onImage = images.pointerDown(e, p);
       const drawing = tools.tool === 'pen' || tools.tool === 'highlighter' || tools.tool === 'eraser';
       const fingerPans = e.pointerType === 'touch' && !fingerDraws;
       if (readOnly || !drawing || fingerPans || e.button === 1 || e.button === 2 || spaceDown) {
@@ -935,6 +969,8 @@
         pan = newPan(e, p);
         return;
       }
+      // 图片起笔只交给图片会话，不能先画湿墨再等抬笔撤销。
+      if (onImage && tools.tool !== 'eraser') return;
       const wp = toWorld(p);
       if (tools.tool !== 'eraser' && !pageAt(wp.x, wp.y)) {
         pan = newPan(e, p);
