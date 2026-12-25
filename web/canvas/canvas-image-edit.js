@@ -1,13 +1,13 @@
 // 编辑器里的图片操作（普通脚本，挂在 window.MemoKeepCanvas.mountImageEditor）。图片格式与绘制见 canvas-image.js。
 //
 // 点选画布上的图片进入图片模式：拖动、拖角缩放（保持比例）、翻转、旋转、置顶、删除；操作栏跟在图片下面。
-// 图片画在干墨层里；图片模式下上面盖一层透明的操作层接管指针，退出后照常书写（可以在图片上写字）。
+// 图片画在干墨层里；图片模式下上面盖一层透明的操作层接管指针，退出后在图片外照常书写。
 // 拖动和缩放过程中只改内存，松手时写一次存储、记一步撤销。
 // 不在图片模式时：手指、鼠标轻点图片直接选中；长按（450ms 内基本不动）直接拿起来拖动。
 (function (global) {
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
-  const IMG_MIN = 24, HOLD_MS = 450, TAP_MS = 350, HOLD_SLOP = 8, MOVE_SLOP = 3;
+  const IMG_MIN = 24, HOLD_MS = 450, HOLD_SLOP = 8, MOVE_SLOP = 3;
 
   /** ctx 即编辑器的 shared（见 canvas-editor.js 的「模块共用」）。 */
   function mountImageEditor(ctx) {
@@ -41,11 +41,6 @@
       if (mode) ctx.closePops();
       renderBar();
       renderSel();
-    }
-    function select(id) {
-      if (selected === id) return;
-      selected = id;
-      renderBar(); renderSel();
     }
     function renderSel() {
       const entry = mode && selected && cache.get(selected);
@@ -132,11 +127,20 @@
         ctx.record({ added: [], removed: [entry.element] });
       });
     }
+    // 编辑器增删、移动或重载元素时会替换 visible。书写采样只检查图片。
+    let source, pictures;
+    function visibleImages() {
+      if (source !== ctx.visible) {
+        source = ctx.visible;
+        pictures = source.filter(entry => entry.image);
+      }
+      return pictures;
+    }
     function entryAt(p) {
-      const w = ctx.toWorld(p), visible = ctx.visible;
+      const w = ctx.toWorld(p), visible = visibleImages();
       for (let i = visible.length - 1; i >= 0; i--) {
         const e = visible[i], b = e.element.bounds;
-        if (e.image && w.x >= b.minX && w.x <= b.maxX && w.y >= b.minY && w.y <= b.maxY) return e;
+        if (w.x >= b.minX && w.x <= b.maxX && w.y >= b.minY && w.y <= b.maxY) return e;
       }
       return null;
     }
@@ -181,7 +185,12 @@
       drag = null;
       g.session.close();
       endLift(g);
-      if (g.kind === 'pan') { ctx.endGesture(); if (!g.moved && selected) select(null); return; }
+      if (g.kind === 'pan') {
+        ctx.endGesture();
+        // 操作层覆盖整个画布。轻点空白必须退出模式，才能把下一笔交还给书写层。
+        if (!g.moved) setMode(false);
+        return;
+      }
       const cur = cache.get(g.id);
       if (!g.moved || !cur) return;
       // 拖动中的中间状态没写存储：松手时以最终位置写一次，撤销回到开始拖之前。
@@ -204,7 +213,7 @@
       } else {
         const hit = entryAt(p);
         if (hit) {
-          select(hit.element.elementId);
+          if (selected !== hit.element.elementId) setMode(true, hit.element.elementId);
           startDrag({ kind: 'move', id: hit.element.elementId, pointer: e.pointerId, before: hit.element, start: p, moved: false });
         } else startDrag({ kind: 'pan', pointer: e.pointerId, last: p, start: p, moved: false });
       }
@@ -213,7 +222,14 @@
     layer.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.pointer) moveDrag(drag, ctx.local(e)); });
     const layerUp = e => { if (drag && e.pointerId === drag.pointer) finishDrag(drag); };
     layer.addEventListener('pointerup', layerUp);
-    layer.addEventListener('pointercancel', layerUp);
+    const layerCancel = e => { if (drag && e.pointerId === drag.pointer) cancelDrag(); };
+    layer.addEventListener('pointercancel', layerCancel);
+    // 长按拿起图片时，捕获指针的仍是原来的书写层。
+    function lostCapture(e) {
+      if (hold?.pointerId === e.pointerId) cancelHold();
+      layerCancel(e);
+    }
+    root.addEventListener('lostpointercapture', lostCapture);
     layer.addEventListener('wheel', ctx.forwardWheel, { passive: false });
 
     // ---------- 不在图片模式时：轻点选中、长按拿起 ----------
@@ -225,13 +241,13 @@
       const hit = entryAt(p);
       if (!hit) return;
       const id = hit.element.elementId, pointerId = e.pointerId;
-      const h = { pointerId, id, at: performance.now(), x: p.x, y: p.y };
+      const h = { pointerId, id, x: p.x, y: p.y };
       h.session = ctx.sessions.open('image-hold', () => { clearTimeout(h.timer); if (hold === h) hold = null; });
       h.timer = setTimeout(() => {
         cancelHold();
         const cur = cache.get(id);
         if (!cur) return;
-        // 已经开始的那一笔作废，拿起图片跟着手指走。
+        // 结束可能已开始的平移，拿起图片跟着手指走。
         ctx.abandonPointer(pointerId);
         setMode(true, id);
         startDrag({ kind: 'move', id, pointer: pointerId, before: cur.element, start: { x: p.x, y: p.y }, moved: false, lifted: true });
@@ -239,6 +255,7 @@
         global.navigator?.vibrate?.(10);
       }, HOLD_MS);
       hold = h;
+      return true;
     }
     function pointerMove(e, p) {
       if (hold && e.pointerId === hold.pointerId && Math.hypot(p.x - hold.x, p.y - hold.y) > HOLD_SLOP) cancelHold();
@@ -246,20 +263,22 @@
       moveDrag(drag, p);
       return true;
     }
-    // 手指、鼠标在图片上轻点（没移动、很快抬起）直接选中图片；那一点笔迹作废。
-    // Apple Pencil 轻点仍是写字（可以在图片上点点、写字），要选图片用手指点或长按。
+    // 轻点选中图片；长按计时器触发后由拖动会话接管。
     function pointerUp(e) {
       const h = hold;
       if (h && e.pointerId === h.pointerId) {
         cancelHold();
-        if (e.pointerType !== 'pen' && performance.now() - h.at <= TAP_MS && cache.get(h.id)) {
+        const p = ctx.local(e);
+        if (e.type === 'pointerup' && !ctx.active?.eraser
+            && Math.hypot(p.x - h.x, p.y - h.y) <= HOLD_SLOP && cache.get(h.id)) {
           ctx.abandonPointer(e.pointerId);
           setMode(true, h.id);
           return true;
         }
       }
       if (!drag?.lifted || e.pointerId !== drag.pointer) return false;
-      finishDrag(drag);
+      if (e.type === 'pointerup') finishDrag(drag);
+      else cancelDrag();
       return true;
     }
 
@@ -313,9 +332,10 @@
       get holding() { return !!hold; },
       setMode, exit: () => setMode(false), renderSel, getAsset, invertEdit,
       openPicker: () => input.click(),
-      pointerDown, pointerMove, pointerUp,
+      pointerDown, pointerMove, pointerUp, visibleImages,
       destroy() {
         cancelHold();
+        root.removeEventListener('lostpointercapture', lostCapture);
         global.removeEventListener('keydown', onKey);
         global.removeEventListener('paste', onPaste);
       },

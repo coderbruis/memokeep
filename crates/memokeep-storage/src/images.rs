@@ -30,7 +30,7 @@ pub struct ReadImage {
     data_url: String,
 }
 
-pub(crate) fn image_type(bytes: &[u8]) -> Result<(&'static str, &'static str), StorageError> {
+pub fn image_type(bytes: &[u8]) -> Result<(&'static str, &'static str), StorageError> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Ok(("png", "image/png"))
     } else if bytes.starts_with(b"\xff\xd8\xff") {

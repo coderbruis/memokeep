@@ -36,13 +36,16 @@
   }
 
   /** 新建：先弹出对话框选名称和纸张，取消返回 null。失败时抛出错误，QUOTA 的提示文字已换好。 */
-  async function createCanvasWithDialog(store, { placeholder, folder }) {
+  async function createCanvasWithDialog(store, { placeholder, folder, folders, onCreateFolder }) {
     if (noWasm) throw Object.assign(new Error(NO_WASM_NOTICE), { code: 'NO_WASM' });
-    const choice = await paperDialog({ mode: 'create', placeholder, folder: folder === '/' ? '' : folder });
+    const choice = await paperDialog({ mode: 'create', placeholder, folder: folder === '/' ? '' : folder, folders, onCreateFolder });
     if (!choice) return null;
     const id = uuid();
     try {
       await store.createCanvas(id, choice.title || placeholder, choice.paper, choice.organization);
+      if (choice.expand && choice.expand !== 'both' && typeof store.setLayout === 'function') {
+        await store.setLayout(id, { pages: [[0, 0]], anchors: [], expand: choice.expand });
+      }
     } catch (error) {
       throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
     }
@@ -172,6 +175,12 @@
     // 每次打开或关闭都领一个序号；等上一张画布保存期间用户又点了别的，过时的那次不再挂载或收起。
     let nav = 0;
     async function open(info) {
+      const observer = NS.sessionObserver;
+      if (!observer) return mount(info);
+      await observer.enter();
+      try { return await mount(info); } finally { observer.ready(); }
+    }
+    async function mount(info) {
       if (noWasm) { toast(NO_WASM_NOTICE, true); return false; }
       const my = ++nav;
       if (!await close(my) || my !== nav) return false;
@@ -219,7 +228,10 @@
         stage.replaceWith(stage.cloneNode(false));
       }
       container.hidden = true;
-      if (leaving) options.onClosed?.();
+      if (leaving) {
+        options.onClosed?.();
+        NS.sessionObserver?.closed();
+      }
       return true;
     }
     /** 按编号打开：画布信息从存储的列表里取。 */

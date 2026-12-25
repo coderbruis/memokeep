@@ -78,7 +78,7 @@
     dialog.showModal();
   }
 
-  function mountCanvasLibrary(root, { store, canvases, state, onOpen, toast }) {
+  function mountCanvasLibrary(root, { store, canvases, state, onOpen, toast, extraFolders = [] }) {
     const slot = root.querySelector('[data-canvas-library]');
     const bar = node('div', '', 'mk-library-bar');
     const results = node('div', '', 'mk-library-results');
@@ -129,25 +129,86 @@
         organize.title = '整理目录和标签 · ' + organize.textContent;
       };
     }
+    let activePop = null;
+    const closePop = () => {
+      if (!activePop) return;
+      activePop.cleanup();
+      activePop = null;
+    };
     function filter(key, label, options) {
-      const select = node('select');
-      select.setAttribute('aria-label', label);
-      select.add(new Option(label, ''));
-      for (const [value, name] of options) select.add(new Option(name, value));
-      select.value = state[key] || '';
-      if (select.selectedIndex < 0) select.selectedIndex = 0;
-      state[key] = select.value;
-      select.onchange = () => { state[key] = select.value; search(); };
-      return select;
+      const items = [['', label], ...options];
+      const currentVal = state[key] || '';
+      const valid = items.some(([v]) => v === currentVal);
+      if (!valid) state[key] = '';
+      const currentLabel = items.find(([v]) => v === (state[key] || ''))?.[1] || label;
+      const btn = node('button', '', 'mk-lib-select');
+      btn.type = 'button';
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.innerHTML = `<span>${currentLabel}</span><svg class="mk-lib-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>`;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (activePop && activePop.btn === btn) { closePop(); return; }
+        closePop();
+        const pop = node('div', '', 'mk-lib-pop');
+        pop.setAttribute('role', 'listbox');
+        pop.setAttribute('aria-label', label);
+        for (const [value, name] of items) {
+          const opt = node('button', '', 'mk-lib-opt');
+          opt.type = 'button';
+          opt.setAttribute('role', 'option');
+          const on = (state[key] || '') === value;
+          opt.setAttribute('aria-selected', String(on));
+          if (on) opt.classList.add('on');
+          opt.innerHTML = `<span class="mk-lib-tick">${on ? '✓' : ''}</span><span>${name}</span>`;
+          opt.onclick = (ev) => {
+            ev.stopPropagation();
+            state[key] = value;
+            closePop();
+            btn.querySelector('span').textContent = name;
+            search();
+          };
+          pop.append(opt);
+        }
+        document.body.append(pop);
+        const rect = btn.getBoundingClientRect();
+        const popW = Math.max(168, pop.offsetWidth);
+        const left = Math.max(12, Math.min(rect.left, global.innerWidth - popW - 12));
+        const top = Math.min(rect.bottom + 6, global.innerHeight - pop.offsetHeight - 12);
+        pop.style.left = `${left}px`;
+        pop.style.top = `${Math.max(12, top)}px`;
+        pop.style.minWidth = `${popW}px`;
+        btn.setAttribute('aria-expanded', 'true');
+        const onDocDown = (ev) => {
+          if (!pop.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target)) closePop();
+        };
+        const onKey = (ev) => { if (ev.key === 'Escape') closePop(); };
+        document.addEventListener('pointerdown', onDocDown, true);
+        document.addEventListener('keydown', onKey, true);
+        activePop = {
+          btn,
+          cleanup() {
+            document.removeEventListener('pointerdown', onDocDown, true);
+            document.removeEventListener('keydown', onKey, true);
+            btn.setAttribute('aria-expanded', 'false');
+            pop.remove();
+          },
+        };
+      };
+      return btn;
     }
     const favorites = button('★ 收藏', () => { state.favorite = !state.favorite; search(); });
     const clear = button('重置', () => {
+      closePop();
       Object.assign(state, { folder: '', tag: '', favorite: false, query: '' });
       input.value = '';
       refresh();
     });
     function refresh() {
+      closePop();
       folders.clear(); tags.clear();
+      for (const f of extraFolders) if (f) folders.add(f);
       rows.forEach(row => row.decorate());
       const paths = [...folders].sort().map(path => [path, path]);
       bar.replaceChildren(input, filter('folder', '全部目录', [['/', '未归类'], ...paths]),

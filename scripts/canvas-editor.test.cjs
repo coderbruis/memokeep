@@ -835,3 +835,18 @@ test('短笔预测不重复请求 Worker，停顿后只对真实点请求一次�
   assert.deepEqual(f.requests, [2]);
   assert.equal(f.stroke.raw.at(-6), 33);
 });
+
+test('图片禁写：预测点不越界，合并采样遇最近图片收笔，后续抬笔不会续画', () => {
+  const ns = load('tools.js', 'canvas-editor.js');
+  const images = [box(20, 0, 30, 10), box(5, 0, 10, 10)].map(bounds => ({ element: { bounds } }));
+  const s = { raw: [0, 5, .5, 0, 0, 0], start: 0, images, style: { width: 2 } };
+  const pen = x => ({ clientX: x, clientY: 5, timeStamp: x, pointerType: 'pen' });
+  const append = e => ns.appendInkSamples(s, e, { x: e.clientX, y: 5 }, p => p);
+  append({ ...pen(2), getPredictedEvents: () => [pen(6)] });
+  assert.equal(s.predicted.length, 0);
+  assert.equal(s.raw.at(-6), 2);
+  append({ ...pen(40), getCoalescedEvents: () => [pen(3), pen(31), pen(40)] });
+  assert.equal(s.raw.at(-6), 4);
+  append({ ...pen(50), type: 'pointerup' });
+  assert.equal(s.raw.at(-6), 4);
+});

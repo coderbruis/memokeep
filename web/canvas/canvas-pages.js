@@ -11,6 +11,8 @@
   const PAGES_MAX = 400, ANCHORS_MAX = 9, INDEX_MAX = 1000, NAME_MAX = 80;
   const JSON_MAX = 64 * 1024; // 与 Rust 版 LAYOUT_JSON_MAX 一致
   const DIRS = [[1, 0, '右'], [-1, 0, '左'], [0, 1, '下'], [0, -1, '上']];
+  const EXPAND_MODES = ['both', 'vertical', 'horizontal'];
+  const normalizeExpand = v => (EXPAND_MODES.includes(v) ? v : 'both');
 
   function invalid(message) {
     const error = new Error(`页面布局无效：${message}`);
@@ -50,12 +52,19 @@
    */
   function createPages(layout) {
     const tiles = new Map();
+    const expand = normalizeExpand(layout?.expand);
+    const allowedDirs = expand === 'vertical'
+      ? DIRS.filter(([dc]) => dc === 0)
+      : expand === 'horizontal'
+        ? DIRS.filter(([, dr]) => dr === 0)
+        : DIRS;
     const key = (c, r) => `${c},${r}`;
     const put = (c, r) => tiles.set(key(c, r), { c, r });
     for (const [c, r] of layout?.pages?.length ? layout.pages : [[0, 0]]) put(c, r);
     const rect = p => ({ x: p.c * PAGE_W, y: p.r * PAGE_H, w: PAGE_W, h: PAGE_H });
     return {
       get size() { return tiles.size; },
+      get expand() { return expand; },
       values: () => tiles.values(),
       has: (c, r) => tiles.has(key(c, r)),
       key,
@@ -70,10 +79,10 @@
           for (let r = Math.floor(b.minY / PAGE_H); r <= Math.floor(b.maxY / PAGE_H); r++) added = this.add(c, r) || added;
         return added;
       },
-      /** 可以加页的空位：与现有页上下左右相邻。 */
+      /** 可以加页的空位：按画布扩展方向（自由/仅上下/仅左右）返回相邻空位。 */
       slots() {
         const out = new Map();
-        for (const p of tiles.values()) for (const [dc, dr, dir] of DIRS) {
+        for (const p of tiles.values()) for (const [dc, dr, dir] of allowedDirs) {
           const k = key(p.c + dc, p.r + dr);
           if (!tiles.has(k) && !out.has(k)) out.set(k, { c: p.c + dc, r: p.r + dr, from: p, dir });
         }
@@ -102,5 +111,5 @@
     return { x: width / 2 - wx * z, y: height / 2 - wy * z, z };
   }
 
-  Object.assign(NS, { PAGE_W, PAGE_H, searchView, normalizeLayout, createPages });
+  Object.assign(NS, { PAGE_W, PAGE_H, EXPAND_MODES, normalizeExpand, searchView, normalizeLayout, createPages });
 })(typeof window !== 'undefined' ? window : globalThis);

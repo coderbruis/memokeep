@@ -178,6 +178,97 @@ for (const engine of [webkit, chromium]) {
         board.destroy();
       }
     });
+    await page.evaluate(async () => {
+      const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore();
+      const root = document.querySelector('#board');
+      root.style.cssText = 'width:768px;height:1004px';
+      await store.createCanvas('photo', '图片');
+      const src = document.createElement('canvas').toDataURL();
+      await store.applyOps('photo', [{ op: 'add', element: {
+        elementId: 'pic', kind: 'image', z: '1', version: '1',
+        bounds: { minX: 324, minY: 442, maxX: 444, maxY: 562 },
+        payload: new TextEncoder().encode(JSON.stringify({ src, nw: 120, nh: 120 })),
+      } }]);
+      let loaded;
+      const ready = new Promise(resolve => { loaded = resolve; });
+      const editor = C.mountCanvasEditor(root, { ink: C.canvasInk(), store, canvasId: 'photo',
+        onStats: stats => { if (stats.strokes === 1) loaded(); } });
+      const layer = root.querySelector('.mkc-imgedit'), wet = root.querySelector('.mkc-wet');
+      const send = (target, type, x, y, pointerType = 'touch') => target.dispatchEvent(new PointerEvent(type, {
+        pointerId: 8, pointerType, clientX: x, clientY: y, bubbles: true, cancelable: true, pressure: .5,
+        buttons: type === 'pointerup' ? 0 : 1,
+      }));
+      const tap = (target, x, y) => {
+        send(target, 'pointerdown', x, y);
+        send(target, 'pointerup', x, y);
+      };
+      const check = (ok, message) => { if (!ok) throw Error(message); };
+      await ready;
+      tap(wet, 384, 502);
+      check(layer.offsetWidth, '点击已有图片未选中');
+      tap(layer, 600, 600);
+      check(!layer.offsetWidth && document.elementFromPoint(600, 600) === wet, '空白处轻点后图片层仍拦截书写');
+      tap(wet, 384, 502);
+      check(layer.offsetWidth, '手指未重新选中图片');
+      send(layer, 'pointerdown', 384, 502);
+      send(layer, 'pointermove', 444, 502);
+      send(layer, 'lostpointercapture', 444, 502);
+      const box = root.querySelector('.mkc-imgsel').getBoundingClientRect();
+      check(Math.abs(box.x + box.width / 2 - 384) < 1, '捕获丢失未还原图片位置');
+      const handle = layer.querySelector('[data-h=se]');
+      send(handle, 'pointerdown', 444, 562);
+      send(layer, 'pointermove', 484, 602);
+      check(root.querySelector('.mkc-imgsel').offsetWidth === 160, '缩放图片无响应');
+      send(layer, 'pointercancel', 484, 602);
+      check(root.querySelector('.mkc-imgsel').offsetWidth === 120, '取消缩放后图片未还原');
+      tap(layer, 600, 600);
+      check(!layer.offsetWidth && !root.querySelector('.mkc-image-btn.on'), '图片交互中断后不能取消选择');
+      send(wet, 'pointerdown', 384, 502, 'pen');
+      send(wet, 'pointermove', 385, 503, 'pen');
+      send(wet, 'pointerup', 385, 503, 'pen');
+      check(layer.offsetWidth, 'Apple Pencil 轻点未选中图片');
+      send(layer, 'pointerdown', 600, 600, 'pen');
+      send(layer, 'pointerup', 600, 600, 'pen');
+      check(!layer.offsetWidth, 'Apple Pencil 点空白未取消选图');
+      send(wet, 'pointerdown', 384, 502, 'pen');
+      send(wet, 'pointercancel', 384, 502, 'pen');
+      check(!layer.offsetWidth, '取消落笔不应选图');
+      send(wet, 'pointerdown', 384, 502, 'pen');
+      send(wet, 'pointermove', 390, 502, 'pen');
+      send(wet, 'pointerup', 384, 502, 'pen');
+      check(layer.offsetWidth, '轻点图片稍有抖动时未选图');
+      tap(layer, 600, 600);
+      send(wet, 'pointerdown', 384, 502, 'pen');
+      send(wet, 'pointermove', 420, 516, 'pen');
+      send(wet, 'pointerup', 550, 516, 'pen');
+      await editor.flush();
+      const all = () => store.queryViewport('photo', {minX:-1e6,minY:-1e6,maxX:1e6,maxY:1e6});
+      check((await all()).length === 1, '从图片起笔不应留下笔迹');
+      send(wet, 'pointerdown', 220, 500, 'pen');
+      send(wet, 'pointermove', 280, 500, 'pen');
+      send(wet, 'pointermove', 480, 500, 'pen');
+      send(wet, 'pointerup', 520, 500, 'pen');
+      await editor.flush();
+      const edge = (await all()).find(e => e.kind === 'stroke');
+      check(edge && edge.bounds.maxX <= 325 && edge.bounds.maxX > 300, '快速划过图片未在边缘收笔');
+      send(wet, 'pointerdown', 600, 600, 'pen');
+      send(wet, 'pointermove', 650, 650, 'pen');
+      send(wet, 'pointerup', 680, 680, 'pen');
+      await editor.flush();
+      const rows = await store.queryViewport('photo', {minX:-1e6,minY:-1e6,maxX:1e6,maxY:1e6});
+      check(rows.length === 3 && rows.filter(e => e.kind === 'stroke').length === 2, '取消选图后未恢复书写或生成了多余笔迹');
+      editor.destroy();
+      const board = C.createCanvasBoard(root, { store });
+      await board.openById('photo');
+      const title = root.querySelector('.mk-canvas-title');
+      const selection = el => getComputedStyle(el).getPropertyValue('-webkit-user-select') || getComputedStyle(el).userSelect;
+      check(selection(title) === 'none', '标题触发系统选词');
+      title.click();
+      const rename = root.querySelector('.mk-canvas-rename');
+      check(rename && selection(rename) === 'text' && rename.selectionEnd === rename.value.length, '标题无法正常重命名');
+      rename.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await board.close();
+    });
     if (errors.length) throw Error(errors.join('\n'));
   });
 }
