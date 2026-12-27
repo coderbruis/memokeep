@@ -35,6 +35,7 @@ pub enum InkError {
     UnknownFlags(u8),
     VarintOverflow,
     TrailingBytes,
+    InvalidEffect,
 }
 
 impl fmt::Display for InkError {
@@ -49,6 +50,7 @@ impl fmt::Display for InkError {
             InkError::UnsupportedVersion(v) => write!(f, "不支持的笔画格式版本 {v}"),
             InkError::UnknownFlags(v) => write!(f, "未知的笔画标记位 {v:#04x}"),
             InkError::VarintOverflow => write!(f, "变长整数溢出"),
+            InkError::InvalidEffect => write!(f, "无效的笔迹美化参数"),
             InkError::TrailingBytes => write!(f, "笔画数据末尾有多余字节"),
         }
     }
@@ -185,6 +187,11 @@ impl Reader<'_> {
 
 /// 解码一笔。任何损坏的输入都返回错误，不会崩溃。
 pub fn decode(bytes: &[u8]) -> Result<Stroke, InkError> {
+    if bytes.first() == Some(&FORMAT_VERSION) { return decode_raw(bytes); }
+    crate::natural::decode_styled(bytes)
+}
+
+pub(crate) fn decode_raw(bytes: &[u8]) -> Result<Stroke, InkError> {
     let mut r = Reader { bytes, pos: 0 };
     let version = r.u8()?;
     if version != FORMAT_VERSION { return Err(InkError::UnsupportedVersion(version)); }

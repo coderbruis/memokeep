@@ -5,7 +5,7 @@
 //! `flags` 与笔画格式相同：bit0 倾角、bit1 方位角、bit2 时间、bit3 扁笔尖、bit4 起点被擦断、bit5 终点被擦断。
 
 use memokeep_ink::{
-    adjust_pressure, bounds, decode, encode, erase, hit_test, outline, prepare_for_commit, stabilize, InkError, InkPoint, Nib, Stroke, Tool,
+    adjust_pressure, bounds, decode, encode, hit_test, outline, prepare_for_commit, stabilize, InkError, InkPoint, Nib, Stroke, Tool,
 };
 
 pub const POINT_STRIDE: usize = 6;
@@ -84,8 +84,20 @@ pub fn points_of(s: &Stroke) -> Vec<f64> {
 }
 
 fn encoded(s: &Stroke) -> Result<Encoded, InkError> {
+    with_bounds(encode(s)?, s)
+}
+
+fn with_bounds(bytes: Vec<u8>, s: &Stroke) -> Result<Encoded, InkError> {
     let b = bounds(s).ok_or(InkError::Empty)?;
-    Ok(Encoded { bytes: encode(s)?, bounds: [b.min_x, b.min_y, b.max_x, b.max_y] })
+    Ok(Encoded { bytes, bounds: [b.min_x, b.min_y, b.max_x, b.max_y] })
+}
+
+pub fn restyle(bytes: &[u8], strength: u8) -> Result<Option<Encoded>, InkError> {
+    let Some((data, shown)) = memokeep_ink::natural::restyle(bytes, strength)? else { return Ok(None) };
+    // 两代 v2 渲染都只向内平滑。存原迹范围，旧客户端同步后也能命中、重绘整笔。
+    if strength == 0 { return with_bounds(data, &shown).map(Some); }
+    let (raw, _) = memokeep_ink::natural::original(bytes)?;
+    with_bounds(data, &decode(raw)?).map(Some)
 }
 
 /// 抬笔：整理、切分、量化并编码，得到可直接写库的一笔或多笔。
@@ -117,20 +129,13 @@ pub fn render_bytes(bytes: &[u8]) -> Result<(u8, u32, Vec<f64>), InkError> {
 pub fn erase_path(bytes: &[u8], circles: &[f64], r: f64) -> Result<Option<Vec<Encoded>>, InkError> {
     let (centers, rest) = circles.as_chunks::<2>();
     if !rest.is_empty() { return Err(InkError::Truncated); }
-    let mut pieces = vec![decode(bytes)?];
-    let mut touched = false;
-    for &[cx, cy] in centers {
-        let mut next = Vec::with_capacity(pieces.len() + 1);
-        for piece in pieces {
-            match erase(&piece, cx, cy, r) {
-                Some(cut) => { touched = true; next.extend(cut); }
-                None => next.push(piece),
-            }
-        }
-        pieces = next;
-    }
-    if !touched { return Ok(None); }
-    pieces.iter().map(encoded).collect::<Result<Vec<_>, _>>().map(Some)
+    let Some(pieces) = memokeep_ink::natural::erase_path(bytes, centers, r)? else { return Ok(None) };
+    let (_, strength) = memokeep_ink::natural::original(bytes)?;
+    pieces.iter().map(|piece| {
+        let raw = encoded(piece)?;
+        if strength == 0 { return Ok(raw); }
+        Ok(restyle(&raw.bytes, strength)?.unwrap_or(raw))
+    }).collect::<Result<Vec<_>, _>>().map(Some)
 }
 
 pub fn hit_bytes(bytes: &[u8], x: f64, y: f64, tolerance: f64) -> Result<bool, InkError> {
@@ -139,8 +144,5 @@ pub fn hit_bytes(bytes: &[u8], x: f64, y: f64, tolerance: f64) -> Result<bool, I
 
 /// 橡皮擦：没擦到返回 `None`；擦到返回剩下的几段（可能为空）。
 pub fn erase_bytes(bytes: &[u8], cx: f64, cy: f64, r: f64) -> Result<Option<Vec<Encoded>>, InkError> {
-    match erase(&decode(bytes)?, cx, cy, r) {
-        None => Ok(None),
-        Some(pieces) => pieces.iter().map(encoded).collect::<Result<Vec<_>, _>>().map(Some),
-    }
+    erase_path(bytes, &[cx, cy], r)
 }

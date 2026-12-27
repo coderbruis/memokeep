@@ -142,6 +142,7 @@
     crayon: [['细', ['可爱'], { size: 3.5, sens: 0.3, stab: 0.2, ink: 1 }], ['标准', ['手账'], { size: 5, sens: 0.3, stab: 0.2, ink: 1 }], ['涂色', ['涂鸦'], { size: 9, sens: 0.3, stab: 0.15, ink: 0.85 }]],
   };
   const PRESET_KEYS = ['size', 'sens', 'stab', 'ink', 'speed'];
+  const WORD_LANGUAGES = { auto: '简体中文/English', en: 'English', zh: '简体中文' };
 
   /** 工具栏和工具栏弹窗的 HTML，由编辑器放进页面。 */
   const markup = () => `
@@ -171,6 +172,7 @@
         <h4>粗细</h4><div class="mkc-cur-sizes"></div>
       </div>`;
   const popsMarkup = () => `
+      <div class="mkc-pop mkc-writing-pop" role="group" aria-label="书写设置"></div>
       <div class="mkc-pop mkc-pen-pop">
         <div class="mkc-pop-head"><button data-act="pen-reset">重置</button><h3 class="mkc-pop-title">钢笔</h3><button data-act="pen-adv">高级</button></div>
         <canvas class="mkc-preview"></canvas>
@@ -226,6 +228,17 @@
     const toolbar = $('.mkc-toolbar');
     let tool = 'pen', prevTool = 'pen';
     const savedPens = ctx.readJson(PENS_KEY, {});
+    const canRecognize = typeof ctx.recognizeHandwriting === 'function';
+    const savedNatural = savedPens.natural || {};
+    const natural = {
+      auto: savedNatural.auto === true, strength: 50,
+      font: typeof savedNatural.font === 'string' && savedNatural.font || 'hand',
+      dynamicBold: savedNatural.dynamicBold === true, uniform: savedNatural.uniform === true,
+      language: Object.keys(WORD_LANGUAGES).includes(savedNatural.language) ? savedNatural.language : 'auto',
+      snap: Number.isInteger(savedNatural.snap) && savedNatural.snap >= 0 && savedNatural.snap <= 100 ? savedNatural.snap : 50,
+    };
+    const savedStrength = savedNatural.strength;
+    if (Number.isInteger(savedStrength) && savedStrength >= 1 && savedStrength <= 100) natural.strength = savedStrength;
     const pens = Object.fromEntries(PEN_TYPES.map(t => [t.key, { ...t.def, ...(savedPens[t.key] || {}) }]));
     const customPresets = (savedPens.customPresets && typeof savedPens.customPresets === 'object') ? savedPens.customPresets : {};
     let penKey = PEN_TYPES.some(t => t.key === savedPens.current) ? savedPens.current : 'fountain';
@@ -234,7 +247,11 @@
     let dock = ctx.readJson(DOCK_KEY, 'top');
     let advanced = false, recFold = savedPens.recFold === true, namingPreset = false, autoSavedFlag = false;
     const type = () => PEN_TYPES.find(t => t.key === penKey);
-    const savePens = () => ctx.writeJson(PENS_KEY, { ...pens, customPresets, current: penKey, color, recFold });
+    const savePens = () => ctx.writeJson(PENS_KEY, {
+      ...pens, customPresets, current: penKey, color, recFold,
+      // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
+      natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, strength: natural.strength },
+    });
     // 浓度乘在颜色的透明度上（颜色本身带透明度，存储格式不变）。
     const inked = () => { const c = color >>> 0, a = Math.round((c & 255) * Math.min(1, Math.max(0.2, pens[penKey].ink ?? 1))); return ((c & ~255) | a) >>> 0; };
 
@@ -262,6 +279,7 @@
     /** 收起所有弹窗；返回刚才有没有弹窗开着。 */
     function closePops() {
       const open = $$('.mkc-pop.on');
+      if (open.includes(writingPop)) ctx.writingBtn.setAttribute('aria-expanded', 'false');
       open.forEach(p => p.classList.remove('on'));
       $$('.mkc-note-selected').forEach(n => n.classList.remove('mkc-note-selected'));
       return open.length > 0;
@@ -299,6 +317,163 @@
     ];
     const matchPreset = () => presetsOf().findIndex(item => PRESET_KEYS.every(k => Math.abs((pens[penKey][k] ?? 1) - (item.p[k] ?? type().def[k] ?? 1)) < 0.005));
     const escHtml = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    // 书写设置始终跟随顶栏的加号，不随笔盒的停靠方向移动。
+    const writingPop = $('.mkc-writing-pop');
+    function positionWriting() {
+      const r = root.getBoundingClientRect(), b = ctx.writingBtn.getBoundingClientRect();
+      writingPop.style.right = Math.max(12, r.right - b.right - 6) + 'px';
+      writingPop.style.setProperty('--mkc-writing-top', Math.max(12, b.bottom - r.top + 12) + 'px');
+    }
+    const handwriting = mountHandwriting();
+    function mountHandwriting() {
+      const pop = writingPop;
+      const scale = '<div class="mkc-levels" aria-hidden="true"><span>弱</span><span>标准</span><span>强</span></div>';
+      const row = (key, title) => `<label class="mkc-switch-row"><span>${title}</span><input type="checkbox" class="mkc-switch" data-natural="${key}"></label>`;
+      const link = (act, title) => `<button type="button" class="mkc-setting-link" data-act="${act}">${title}<span></span></button>`;
+      const sparklePen = svg('<path d="M6 21l1-4 10-13a2.3 2.3 0 0 1 3.6 2.8l-10 13L6 21Zm8.5-13.5 3.6 2.8M7 2v6M4 5h6M3.5 10v3M2 11.5h3"/>');
+      pop.innerHTML = `
+        ${link('pen-natural', sparklePen + '实时字迹美化')}
+        <div class="mkc-natural-pages" hidden>
+          <div class="mkc-natural-head"><button type="button" data-act="natural-back" aria-label="返回上一级">${svg('<path d="M16 3l-9 9 9 9"/>')}</button><h3></h3></div>
+          <div data-pen-page="实时字迹美化">
+            <div class="mkc-setting-card">${row('auto', '实时字迹美化')}</div>
+            ${canRecognize ? `
+              <div class="mkc-setting-card">${link('word-fonts', '书写字体')}${row('dynamicBold', '动态加粗')}</div>
+              <div class="mkc-setting-card">${link('word-language', '书写语言')}</div>
+              <div class="mkc-setting-card">${row('uniform', '统一字号及行间距')}</div>
+              <div class="mkc-setting-card">
+                <label class="mkc-row"><span>吸附强度</span><input type="range" data-natural="snap" min="0" max="100" step="1"></label>
+                ${scale}
+              </div>
+              <p class="mkc-hint">写完一个词，停笔约 1 秒。不确定时保留手写。<br>轻点换过字体的词，可恢复原迹。</p>
+            ` : `
+              <div class="mkc-setting-card">
+                <label class="mkc-row"><span>美化强度<em data-v="natural"></em></span><input type="range" data-natural="strength" min="1" max="100" step="1"></label>
+                ${scale}
+              </div>
+            `}
+          </div>
+          ${canRecognize ? `
+          <div data-pen-page="书写字体" hidden>
+            <div class="mkc-setting-card">
+              <button type="button" data-act="import-word-font" class="mkc-setting-link">
+                ${svg('<rect x="3" y="4" width="17" height="17" rx="4"/><path d="M8 9h7m-3.5 0v7m-2 0h4M20 1v7m-3-3 3 3 3-3"/>')}
+                <span>导入字体<small>支持 .ttf 和 .otf 文件</small></span>
+              </button>
+              <input type="file" accept=".ttf,.otf" data-word-import hidden>
+            </div>
+            <div class="mkc-setting-card mkc-word-fonts"></div>
+          </div>
+          <div data-pen-page="书写语言" hidden>
+            <div class="mkc-setting-card">${Object.entries(WORD_LANGUAGES).map(([id, label]) =>
+              `<button type="button" class="mkc-setting-choice" data-word-language="${id}">${label}</button>`).join('')}</div>
+          </div>
+          ` : ''}
+        </div>`;
+      const entry = $('[data-act="pen-natural"]'), pages = $('.mkc-natural-pages');
+      const file = $('[data-word-import]'), importBtn = $('[data-act="import-word-font"]');
+      let page = '', watchingFonts = false;
+      function sync() {
+        $('[data-act="pen-natural"] span').textContent = natural.auto ? '已开启' : '已关闭';
+        $('[data-natural="auto"]').checked = natural.auto;
+        if (!canRecognize) {
+          $('[data-natural="strength"]').value = natural.strength;
+          $('[data-v="natural"]').textContent = natural.strength + '%';
+          return;
+        }
+        if (!watchingFonts) {
+          watchingFonts = true;
+          NS.wordFontsReady?.then(() => {
+            if (ctx.disposed) return;
+            if (page === '书写字体') fonts();
+            sync();
+          });
+        }
+        for (const key of ['dynamicBold', 'uniform']) $(`[data-natural="${key}"]`).checked = natural[key];
+        $('[data-natural="snap"]').value = natural.snap;
+        $('[data-act="word-language"] span').textContent = WORD_LANGUAGES[natural.language];
+        const font = NS.wordFonts().find(f => f.id === natural.font) || { id: 'hand', name: '手写体' };
+        $('[data-act="word-fonts"] span').textContent = font.name;
+        for (const b of pages.querySelectorAll('[data-word-font], [data-word-language]')) {
+          const on = b.dataset.wordFont === font.id || b.dataset.wordLanguage === natural.language;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-pressed', String(on));
+        }
+      }
+      function fonts() {
+        const list = $('.mkc-word-fonts');
+        list.innerHTML = NS.wordFonts().map(({ id, name }) =>
+          `<button type="button" class="mkc-setting-choice" data-word-font="${escHtml(id)}"><span>${escHtml(name)}</span><span aria-hidden="true">good</span></button>`).join('');
+        for (const b of list.children) b.style.fontFamily = NS.wordFont(b.dataset.wordFont);
+      }
+      function open(next) {
+        page = next;
+        entry.hidden = !!page;
+        pages.hidden = !page;
+        if (page) {
+          $('.mkc-natural-head h3').textContent = page;
+          for (const el of pages.querySelectorAll('[data-pen-page]')) el.hidden = el.dataset.penPage !== page;
+          if (page === '书写字体') fonts();
+        }
+        sync();
+        pop.scrollTop = 0;
+      }
+      function toggle() {
+        if (ctx.readOnly) return;
+        const wasOpen = pop.classList.contains('on');
+        closePops();
+        if (wasOpen) return;
+        positionWriting();
+        pop.classList.add('on');
+        ctx.writingBtn.setAttribute('aria-expanded', 'true');
+        open('');
+      }
+      entry.addEventListener('click', () => open('实时字迹美化'));
+      pages.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b || ctx.readOnly) return;
+        const { act, wordFont, wordLanguage } = b.dataset;
+        if (act === 'natural-back') return open(page === '实时字迹美化' ? '' : '实时字迹美化');
+        if (act === 'word-fonts') return open('书写字体');
+        if (act === 'word-language') return open('书写语言');
+        if (act === 'import-word-font') return file.click();
+        if (wordFont) natural.font = wordFont;
+        else if (wordLanguage) natural.language = wordLanguage;
+        else return;
+        savePens();
+        if (wordLanguage) open('实时字迹美化');
+        else sync();
+      });
+      pages.addEventListener('input', e => {
+        if (ctx.readOnly) return;
+        const key = e.target.dataset.natural;
+        if (key === 'strength') return setStrength(Number(e.target.value));
+        if (key === 'snap') natural.snap = Number(e.target.value);
+        else if (key === 'auto' || key === 'dynamicBold' || key === 'uniform') natural[key] = e.target.checked;
+        else return;
+        savePens();
+        if (key === 'auto') sync();
+      });
+      file?.addEventListener('change', async () => {
+        const item = file.files?.[0];
+        file.value = '';
+        if (!item || ctx.readOnly || importBtn.disabled) return;
+        importBtn.disabled = true;
+        try {
+          const font = await NS.importWordFont(item);
+          if (ctx.disposed) return;
+          natural.font = font.id;
+          savePens(); fonts(); sync();
+        } catch (error) { if (!ctx.disposed) ctx.toast(error.message || '字体导入失败'); }
+        finally { importBtn.disabled = false; }
+      });
+      return { toggle, sync };
+    }
+    function setStrength(value) {
+      natural.strength = value;
+      savePens();
+      handwriting.sync();
+    }
     function syncPenPop() {
       const t = type(), s = pens[penKey], pop = $('.mkc-pen-pop');
       if (s.ink == null) s.ink = 1;
@@ -569,7 +744,7 @@
       }
       toolbar.style.left = `${Math.max(12, x)}px`;
       toolbar.style.top = `${Math.max(12, y)}px`;
-      $$('.mkc-pop.on').forEach(clampPop);
+      $$('.mkc-pop.on').forEach(pop => pop === writingPop ? positionWriting() : clampPop(pop));
     }
     const grip = $('.mkc-grip');
     grip.addEventListener('pointerdown', e => {
@@ -610,10 +785,10 @@
 
     return {
       get tool() { return tool; },
-      eraser,
+      eraser, natural, setStrength,
       /** 当前笔写一笔用的样式；input 说明这支笔有没有倾角、方位角。 */
       strokeStyle: input => penStyle(type(), pens[penKey], inked(), input),
-      selectTool, closePops, layout: layoutToolbar,
+      selectTool, closePops, toggleWriting: handwriting.toggle, layout: layoutToolbar,
       restorePrevTool: () => selectTool(prevTool || 'pen'),
       render() { renderSwatches(); selectTool(tool); },
     };

@@ -20,8 +20,24 @@
   const noteColor = key => (NOTE_COLORS.find(c => c.key === key) || NOTE_COLORS[0]).value;
   function textFormat(n) {
     return { size: Math.max(10, Math.min(96, Number(n.size) || 20)),
-      foreground: /^#[0-9a-f]{6}$/i.test(n.foreground) ? n.foreground : '#252a36',
+      foreground: typeof n.foreground === 'string' && /^#[0-9a-f]{6}$/i.test(n.foreground) ? n.foreground : '#252a36',
       bold: !!n.bold, align: ['left', 'center', 'right'].includes(n.align) ? n.align : 'left' };
+  }
+  // 识别词复用文本框格式。原迹必须整批有效，避免损坏时只还原一部分笔画。
+  function wordSource(n) {
+    const source = n.handwriting;
+    if (!source || typeof source.font !== 'string' || !source.font || source.font.length > 80 ||
+        typeof n.text !== 'string' || n.text.length > 64 || [...n.text].length < 2 || [...n.text].length > 32 ||
+        !/^(?:[a-z]+(?:['’-][a-z]+)*|\p{Script=Han}+)$/iu.test(n.text) ||
+        ![n.w, n.h].every(v => Number.isFinite(v) && v > 0) ||
+        !Array.isArray(source.strokes) || !source.strokes.length || source.strokes.length > 64) return null;
+    for (const s of source.strokes) {
+      const b = s?.bounds;
+      if (!b || ![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) || b.minX > b.maxX || b.minY > b.maxY ||
+          typeof s.z !== 'string' || !s.z || typeof s.b !== 'string' || s.b.length < 28 || s.b.length % 4 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(s.b)) return null;
+    }
+    return source;
   }
   function readNote(element) {
     try {
@@ -30,8 +46,12 @@
       // ink：便利贴里的手写笔画，b 为笔迹二进制（base64，世界坐标），ox/oy 为写下时便利贴左上角；
       // 便利贴移动后按当前位置与 ox/oy 的差平移显示，不用改写笔画。mode：ink 用笔写 / text 用键盘打字。
       const ink = Array.isArray(n.ink) ? n.ink.filter(s => s && typeof s.b === 'string' && Number.isFinite(s.ox) && Number.isFinite(s.oy)) : [];
-      if (n.style === 'textbox') return { v: 1, text: String(n.text ?? ''), style: 'textbox', mode: 'text',
-        collapsed: false, w, h, ink: [], ...textFormat(n) };
+      if (n.style === 'textbox') {
+        const handwriting = wordSource(n);
+        return { v: 1, text: String(n.text ?? ''), style: 'textbox', mode: 'text',
+          collapsed: false, w, h, ink: [], ...textFormat(n),
+          ...(handwriting ? { handwriting, w: n.w, h: n.h, size: Number.isFinite(n.size) && n.size > 0 ? n.size : n.h } : {}) };
+      }
       return { v: 1, text: String(n.text ?? ''), color: String(n.color || 'yellow'), style: String(n.style || 'plain'), collapsed: !!n.collapsed, w, h, ink, mode: n.mode === 'text' ? 'text' : 'ink' };
     } catch { return null; }
   }
@@ -42,6 +62,31 @@
     return { ...note, ink: note.ink.concat(strokes.map(st => ({ b: toB64(st.bytes), ox, oy, strokeId }))) };
   }
   const fromB64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  // 放大后量字形（包括斜体越过起点的部分和下伸笔画），再等比放回原迹范围。
+  // 编辑器、缩略图和导出共用同一套基线和缩放，避免小字号被浏览器舍入。
+  let wordMeasure;
+  function wordStyle(n) {
+    const family = NS.wordFont?.(n.handwriting.font) || 'sans-serif', weight = n.bold ? 700 : 400;
+    return { family, weight, font: weight + ' 100px ' + family };
+  }
+  function wordLayout(n) {
+    const style = wordStyle(n);
+    wordMeasure ||= global.document.createElement('canvas').getContext('2d');
+    wordMeasure.font = style.font;
+    const m = wordMeasure.measureText(n.text);
+    const left = m.actualBoundingBoxLeft ?? 0, top = m.actualBoundingBoxAscent ?? 80;
+    const width = Math.max(1, left + (m.actualBoundingBoxRight ?? m.width)), height = Math.max(1, top + (m.actualBoundingBoxDescent ?? 20));
+    const scale = Math.min(n.w / width, n.h / height);
+    return { ...style, scale, x: (n.w - width * scale) / 2 + left * scale,
+      y: (n.h - height * scale) / 2 + top * scale };
+  }
+  async function loadWordFont(n) {
+    try {
+      await NS.wordFontsReady;
+      const fonts = global.document.fonts, { font } = wordStyle(n);
+      if (fonts && !fonts.check(font, n.text)) await fonts.load(font, n.text);
+    } catch { /* 缺少自定义字体时仍用本机后备字体显示。 */ }
+  }
   const TEXT_ICON = '<svg class="mkc-ico" viewBox="0 0 24 24"><path d="M5 6V5h14v1M12 5v14M9 19h6"/></svg>';
 
   /**
@@ -52,7 +97,8 @@
     const { root, cache, ink } = ctx;
     const enc = new TextEncoder();
     const layer = root.querySelector('.mkc-notes-world');
-    const inkCanvas = root.querySelector('.mkc-notes-ink'), nctx = inkCanvas.getContext('2d');
+    const inkCanvas = root.querySelector('.mkc-notes-ink');
+    inkCanvas.width = inkCanvas.height = 0;
     // 视口只负责显示。防抖期间持有独立快照，入队后由持久化队列负责重试。
     const noteEls = new Map(), pending = new Map();
 
@@ -134,7 +180,28 @@
         const id = entry.element.elementId, n = entry.note, b = entry.element.bounds;
         seen.add(id);
         let el = noteEls.get(id);
-        if (!el) { el = build(id); noteEls.set(id, el); layer.appendChild(el); }
+        if (el && !!n.handwriting !== (el.dataset.note === 'word')) { el.remove(); el = null; }
+        if (!el) { el = n.handwriting ? buildWord(id) : build(id); noteEls.set(id, el); layer.appendChild(el); }
+        if (n.handwriting) {
+          if (el.disabled !== ctx.readOnly) el.disabled = ctx.readOnly;
+          if (el.dataset.version !== String(entry.element.version)) {
+            el.dataset.version = String(entry.element.version);
+            el.style.cssText = `left:${b.minX}px;top:${b.minY}px;width:${n.w}px;height:${n.h}px`;
+            const draw = () => {
+              const t = wordLayout(n), svg = el.querySelector('svg'), text = el.querySelector('text');
+              svg.setAttribute('viewBox', `0 0 ${n.w / t.scale} ${n.h / t.scale}`);
+              text.setAttribute('x', t.x / t.scale);
+              text.setAttribute('y', t.y / t.scale);
+              text.setAttribute('fill', n.foreground);
+              text.setAttribute('font-weight', t.weight);
+              text.setAttribute('font-family', t.family);
+              text.textContent = n.text;
+            };
+            draw();
+            loadWordFont(n).then(() => { if (!disposed && cache.get(id)?.note === n) draw(); });
+          }
+          continue;
+        }
         el.className = `mkc-note mkc-note-${n.style === 'textbox' || NOTE_STYLES.some(s => s.key === n.style) ? n.style : 'plain'}${n.collapsed ? ' collapsed' : ''}`;
         el.style.cssText = `left:${b.minX}px;top:${b.minY}px;width:${n.w}px;height:${n.collapsed ? NOTE_HEAD : n.h}px;--mkc-note:${noteColor(n.color)}`;
         const ta = el.querySelector('textarea');
@@ -154,6 +221,15 @@
         ta.tabIndex = n.mode === 'ink' ? -1 : 0;
       }
       for (const [id, el] of noteEls) if (!seen.has(id)) { el.remove(); noteEls.delete(id); }
+    }
+    function buildWord(id) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.dataset.id = id;
+      el.dataset.note = 'word';
+      el.className = 'mkc-note mkc-note-word';
+      el.innerHTML = '<svg width="100%" height="100%"><text font-size="100"></text></svg>';
+      return el;
     }
     function build(id) {
       const el = document.createElement('div');
@@ -175,6 +251,7 @@
     layer.addEventListener('click', e => {
       const b = e.target.closest('[data-note]'), entry = b && entryOf(b);
       if (!entry || ctx.readOnly) return;
+      if (b.dataset.note === 'word') return select(entry.element.elementId);
       if (b.dataset.note === 'fold') writeNote(entry, { ...entry.note, collapsed: !entry.note.collapsed }, { immediate: true });
       else if (b.dataset.note === 'mode') {
         const mode = entry.note.mode === 'ink' ? 'text' : 'ink';
@@ -190,6 +267,7 @@
     layer.addEventListener('pointerdown', e => {
       const el = e.target.closest('.mkc-note');
       if (!el) return;
+      if (el.dataset.note === 'word') { ctx.closePops(); return; }
       e.stopPropagation();
       ctx.closePops();
       const resizing = e.target.closest('.mkc-note-resize'), head = e.target.closest('.mkc-note-head');
@@ -356,23 +434,73 @@
     // 便利贴手写画在便利贴层上面一张整屏 canvas 上，和画布笔迹同样按屏幕分辨率直接画，缩放后也清晰。
     // 每张便利贴的笔迹只画在自己范围内，并扣掉压在它上面的便利贴。
     const inkCache = new Map(); // 笔画 base64 → 渲染好的 { path, tool, color }，各便利贴共用
-    let inkPending = false;
+    const INK_CACHE_LIMIT = 4000;
+    let inkPending = false, refreshPending = false, disposed = false;
+    async function loadInk(missing) {
+      inkPending = true;
+      refreshPending = false;
+      try {
+        const rendered = await ink.render(missing.map(b => {
+          try { return fromB64(b); } catch { return new Uint8Array(); } // 单条坏数据交给 Worker 跳过
+        }));
+        if (disposed) return;
+        missing.forEach((key, i) => {
+          const r = rendered[i];
+          inkCache.set(key, r ? { path: NS.polygonPath(r.polygon), tool: r.tool, color: r.color } : null);
+        });
+      } catch {
+        // 只响应加载期间收到的外部刷新，避免失败自旋，也不能漏掉新视口。
+        if (!refreshPending) return;
+      } finally { inkPending = false; }
+      // 手势期间图层仍带有变换，松手时由编辑器按最终视口重画。
+      if (!root.classList?.contains('mkc-gesturing')) paintInk();
+    }
+    function prepareInk(open) {
+      const needed = new Set();
+      for (const e of open) for (const st of e.note.ink) needed.add(st.b);
+      // 在屏笔迹超过上限也须保留，避免每次画完又淘汰下一帧必需的轮廓。
+      if (inkCache.size > INK_CACHE_LIMIT) for (const key of inkCache.keys()) {
+        if (!needed.has(key)) inkCache.delete(key);
+        if (inkCache.size <= INK_CACHE_LIMIT) break;
+      }
+      const missing = [];
+      let drawable = false;
+      for (const key of needed) {
+        if (!inkCache.has(key)) missing.push(key);
+        else if (inkCache.get(key)) drawable = true;
+      }
+      if (missing.length) {
+        if (inkPending) refreshPending = true;
+        else loadInk(missing);
+      }
+      return drawable;
+    }
     function paintInk() {
-      const { view, dpr } = ctx;
-      nctx.setTransform(1, 0, 0, 1, 0, 0);
-      nctx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
-      const all = ctx.visible.filter(e => e.note), open = all.filter(e => !e.note.collapsed);
-      const missing = [...new Set(open.flatMap(e => e.note.ink.map(s => s.b)).filter(b => !inkCache.has(b)))];
-      if (missing.length && !inkPending) {
-        inkPending = true;
-        ink.render(missing.map(fromB64)).then(rendered => {
-          rendered.forEach((r, i) => inkCache.set(missing[i], r ? { path: NS.polygonPath(r.polygon), tool: r.tool, color: r.color } : null));
-          if (inkCache.size > 4000) [...inkCache.keys()].slice(0, 1000).forEach(k => inkCache.delete(k));
-        }, () => {}).finally(() => { inkPending = false; ctx.drawDry(); });
+      if (disposed) return;
+      const { view, dpr, width, height } = ctx;
+      const all = ctx.visible.filter(e => {
+        if (!e.note) return false;
+        const b = e.element.bounds;
+        return b.maxX * view.z + view.x > 0 && b.minX * view.z + view.x < width &&
+          b.maxY * view.z + view.y > 0 && b.minY * view.z + view.y < height;
+      });
+      const open = all.filter(e => !e.note.collapsed && e.note.ink.length);
+      const w = Math.round(width * dpr), h = Math.round(height * dpr);
+      if (!w || !h || !prepareInk(open)) {
+        if (inkCanvas.width || inkCanvas.height) inkCanvas.width = inkCanvas.height = 0;
+        return;
+      }
+      const resized = inkCanvas.width !== w || inkCanvas.height !== h;
+      if (inkCanvas.width !== w) inkCanvas.width = w;
+      if (inkCanvas.height !== h) inkCanvas.height = h;
+      const nctx = inkCanvas.getContext('2d');
+      if (!nctx) return;
+      if (!resized) {
+        nctx.setTransform(1, 0, 0, 1, 0, 0);
+        nctx.clearRect(0, 0, w, h);
       }
       const rectOf = e => { const b = e.element.bounds; return [b.minX, b.minY, e.note.w, e.note.collapsed ? NOTE_HEAD : e.note.h]; };
       for (const e of open) {
-        if (!e.note.ink.length) continue;
         nctx.save();
         nctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
         const [x, y, w, h] = rectOf(e);
@@ -404,14 +532,17 @@
       if (!el) return;
       ctx.onSelect();
       for (const other of noteEls.values()) other.classList.toggle('mkc-note-selected', other === el);
-      openMenu(id, el.querySelector('[data-note="menu"]'));
+      openMenu(id, el.dataset.note === 'word' ? el : el.querySelector('[data-note="menu"]'));
     }
     function openMenu(id, button) {
       const entry = cache.get(id);
       if (!entry) return;
       const n = entry.note;
       menu.dataset.id = id;
-      if (n.style === 'textbox') {
+      menu.classList.toggle('mkc-word-pop', !!n.handwriting);
+      if (n.handwriting) {
+        menu.innerHTML = '<div class="mkc-text-options"><button type="button" data-format="restore">恢复原迹</button><button type="button" data-note-delete>删除</button></div>';
+      } else if (n.style === 'textbox') {
         menu.innerHTML = `<h3 class="mkc-pop-title">文本框</h3>
           <div class="mkc-text-options">
           <button data-format="smaller">A−</button><span>${n.size}px</span><button data-format="larger">A＋</button>
@@ -443,6 +574,11 @@
       const b = e.target.closest('button'), entry = cache.get(menu.dataset.id);
       if (ctx.readOnly || !b || !entry) return;
       if (b.dataset.noteDelete != null) { menu.classList.remove('on'); remove(entry.element.elementId); return; }
+      if (entry.note.handwriting) {
+        ctx.closePops();
+        if (b.dataset.format === 'restore') ctx.restoreWord(entry);
+        return;
+      }
       const next = { ...entry.note };
       if (next.style === 'textbox') {
         const action = b.dataset.format;
@@ -472,9 +608,15 @@
       forget, pendingIds: () => pending.keys(),
       get pendingCount() { return pending.size; },
       flush() { for (const id of pending.keys()) save(id); },
-      destroy() { for (const edit of pending.values()) clearTimeout(edit.timer); pending.clear(); },
+      destroy() {
+        disposed = true;
+        inkCache.clear();
+        for (const edit of pending.values()) clearTimeout(edit.timer);
+        pending.clear();
+      },
     };
   }
 
-  Object.assign(NS, { NOTE_KIND, NOTE_HEAD, NOTE_COLORS, NOTE_STYLES, noteColor, readNote, appendNoteInk, noteInkBytes: fromB64, mountNotes });
+  Object.assign(NS, { NOTE_KIND, NOTE_HEAD, NOTE_COLORS, NOTE_STYLES, noteColor, readNote, wordLayout, loadWordFont,
+    appendNoteInk, noteInkBytes: fromB64, noteInkBase64: toB64, mountNotes });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -154,8 +154,13 @@ pub fn hit_test(stroke: &Stroke, x: f64, y: f64, tolerance: f64) -> bool {
 /// - 切点由相邻两点插值得到，没有量化；写库前照常经过 [`crate::encode`]。
 /// - `r` 是圆心到笔画中心线的距离；想让橡皮碰到笔迹边缘就擦，调用方可以加上半个笔宽。
 pub fn erase(stroke: &Stroke, cx: f64, cy: f64, r: f64) -> Option<Vec<Stroke>> {
+    erase_on(stroke, &stroke.points, cx, cy, r)
+}
+
+// 命中用显示轨迹，切割用相同参数插值原迹，保证恢复时不会复活擦掉的部分。
+pub(crate) fn erase_on(stroke: &Stroke, shown: &[InkPoint], cx: f64, cy: f64, r: f64) -> Option<Vec<Stroke>> {
     let pts = &stroke.points;
-    let first = pts.first()?;
+    let first = shown.first()?;
     if pts.len() == 1 {
         return (distance(cx, cy, first.x, first.y) <= r).then(Vec::new);
     }
@@ -163,10 +168,10 @@ pub fn erase(stroke: &Stroke, cx: f64, cy: f64, r: f64) -> Option<Vec<Stroke>> {
     let mut current: Vec<InkPoint> = Vec::new();
     let mut current_cut_start = stroke.cut_start;
     let mut touched = false;
-    if distance(cx, cy, first.x, first.y) > r { current.push(*first); } else { touched = true; }
-    for w in pts.windows(2) {
+    if distance(cx, cy, first.x, first.y) > r { current.push(pts[0]); } else { touched = true; }
+    for (w, visible) in pts.windows(2).zip(shown.windows(2)) {
         let (a, b) = (&w[0], &w[1]);
-        match inside_interval(a, b, cx, cy, r) {
+        match inside_interval(&visible[0], &visible[1], cx, cy, r) {
             None => {
                 if current.is_empty() { current_cut_start = true; }
                 current.push(*b);

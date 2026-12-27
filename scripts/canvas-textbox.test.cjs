@@ -12,6 +12,90 @@ function load(createElement) {
   return context.MemoKeepCanvas;
 }
 
+function wordElement(overrides = {}) {
+  const bounds = { minX: -10, minY: 35, maxX: 38, maxY: 47 };
+  const stroke = { b: 'AQAA/wAAAG4AAQAAAAAAAAAAgA==', z: 'stroke1', bounds };
+  const note = { v: 1, style: 'textbox', text: "don't", size: 8, w: 48, h: 12, bold: true,
+    foreground: '#254080', handwriting: { font: 'custom-1', strokes: [stroke] }, ...overrides };
+  return { kind: 'note', elementId: 'word', version: '1', bounds, payload: new TextEncoder().encode(JSON.stringify(note)) };
+}
+
+test('识别词重开保留小尺寸、异机字体编号和完整原迹，坏数据不得部分恢复', () => {
+  const api = load();
+  const note = api.readNote(wordElement());
+  assert.deepEqual([note.text, note.size, note.w, note.h, note.handwriting.font], ["don't", 8, 48, 12, 'custom-1']);
+  assert.equal(note.ink.length, 0);
+  const [stroke] = note.handwriting.strokes;
+  assert.equal(stroke.b, 'AQAA/wAAAG4AAQAAAAAAAAAAgA==');
+  for (const text of ['学习', 'co-op']) assert.ok(api.readNote(wordElement({ text })).handwriting);
+  for (const bad of [{ b: 'x' }, { z: null }, { bounds: { ...stroke.bounds, maxX: -22 } }]) {
+    const read = api.readNote(wordElement({ handwriting: { font: 'serif', strokes: [stroke, { ...stroke, ...bad }] } }));
+    assert.equal(read.handwriting, undefined);
+    assert.equal(read.text, note.text);
+  }
+  assert.equal(api.readNote(wordElement({ text: '<svg/>' })).handwriting, undefined);
+  assert.equal(api.readNote(wordElement({ foreground: 'red" onload="x' })).foreground, '#252a36');
+});
+
+test('识别词导出和缩略图按字形视觉边界居中，不折行、不绘制原始笔画', async () => {
+  const painted = [];
+  const ctx = {
+    measureText: () => ({ actualBoundingBoxLeft: 5, actualBoundingBoxRight: 195, actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20 }),
+    translate(x, y) { this.position = [x, y].map(v => +v.toFixed(3)); }, scale(x, y) { this.ratio = [x, y]; },
+    fillText(text) { painted.push([text, this.font, this.fillStyle, this.position, this.ratio]); },
+    save() {}, restore() {}, setTransform() {}, fillRect() {},
+  };
+  const canvas = { getContext: () => ctx, toBlob: cb => cb({}) };
+  const api = load(() => canvas);
+  api.wordFontsReady = Promise.resolve().then(() => { api.wordFont = id => id === 'custom-1' ? '"A B", serif' : 'sans-serif'; });
+  const data = await api.collectStrokes({ queryViewport: async () => [wordElement()] });
+  const png = await api.toPng(data, { margin: 0, scale: 1 });
+  assert.deepEqual([png.width, png.height], [48, 12]);
+  api.drawThumbnail(canvas, data);
+  assert.equal(painted.length, 2);
+  assert.deepEqual(painted[0], ["don't", '700 100px "A B", serif', '#254080', [2.6, 44.6], [.12, .12]]);
+  assert.deepEqual(painted[1], painted[0]);
+  const svg = api.toSvg(data, { margin: 0 });
+  assert.match(svg, /translate\(12.6 9.6\) scale\(0.12\).*font-family="&quot;A B&quot;, serif".*font-weight="700".*#254080.*>don't<\/text>/);
+  assert.doesNotMatch(svg, /stroke1|AQAA|<path/);
+});
+
+test('点击识别词只提供恢复和删除，继续书写不占用指针或弹键盘', () => {
+  function node() {
+    return {
+      dataset: {}, style: {}, events: {}, classList: { toggle() {}, add() {}, remove() {} },
+      addEventListener(k, fn) { this.events[k] = fn; }, appendChild(child) { this.child = child; },
+      getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 12 }), closest() { return this; },
+      querySelector: node, setAttribute() {}, getContext: () => ({ measureText: () => ({ width: 100 }) }),
+    };
+  }
+  const api = load(node), root = node(), layer = node(), element = wordElement();
+  root.querySelector = s => s.endsWith('world') ? layer : node();
+  const entry = { element, note: api.readNote(element) }, restored = [];
+  const ctx = {
+    root, cache: new Map([[element.elementId, entry]]), visible: [entry], view: { x: 0, y: 0, z: 1 },
+    width: 600, height: 400, readOnly: false, readJson: () => ({}), closePops() {}, onSelect() {},
+    restoreWord: source => restored.push(source),
+  };
+  const notes = api.mountNotes(ctx);
+  notes.render();
+  const target = layer.child, menu = root.child;
+  assert.equal(target.dataset.note, 'word');
+  assert.doesNotMatch(target.innerHTML, /textarea/);
+  layer.events.pointerdown({ target });
+  layer.events.click({ target });
+  assert.match(menu.innerHTML, /恢复原迹.*删除/);
+  assert.doesNotMatch(menu.innerHTML, /加粗|复制|对齐/);
+  const restore = { target: { closest: () => ({ dataset: { format: 'restore' } }) } };
+  menu.events.click(restore);
+  ctx.readOnly = true;
+  notes.render();
+  assert.equal(target.disabled, true);
+  menu.events.click(restore);
+  assert.deepEqual(restored, [entry]);
+  notes.destroy();
+});
+
 for (const [name, w, h, text, lines] of [
   ['iPad 22px 中文末行', 275, 638, '独立文本框换行测试\n'.repeat(20) + '结束标记', 21],
   ['窄框自动折行和空行', 140, 100, '甲乙丙丁戊己庚辛壬癸丑寅\n\n结束标记', 5],

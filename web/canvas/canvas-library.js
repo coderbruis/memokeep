@@ -22,6 +22,26 @@
     try { return normalizeOrganization(info.layout?.organization); }
     catch { return normalizeOrganization(); }
   }
+  // 显式传空目标表示移除该层目录，保留子目录。先校验所有路径再写，防止重名时合并两组画布。
+  function planFolderMove(folders, from, to) {
+    if (!from || normalizeOrganization({ folder: from }).folder !== from)
+      throw new Error('请选择有效目录');
+    if (typeof to !== 'string' || normalizeOrganization({ folder: to }).folder !== to)
+      throw new Error('请输入有效的目录名称');
+    if (to.startsWith(from + '/')) throw new Error('不能把目录移入自身的子目录');
+    const paths = new Set(folders);
+    const moves = new Map();
+    for (const path of paths) {
+      if (path !== from && !path.startsWith(from + '/')) continue;
+      const suffix = path.slice(from.length + 1);
+      const next = [to, suffix].filter(Boolean).join('/');
+      normalizeOrganization({ folder: next });
+      if (next && paths.has(next) && next !== from && !next.startsWith(from + '/'))
+        throw new Error(`目录「${next}」已存在，请先换个名称`);
+      moves.set(path, next);
+    }
+    return moves;
+  }
   function matchesScope(org, { folder, tag, favorite }) {
     return (!favorite || org.favorite) && (!tag || org.tags.some(t => t.toLowerCase() === tag))
       && (!folder || (folder === '/' ? !org.folder : org.folder === folder || org.folder.startsWith(folder + '/')));
@@ -91,13 +111,10 @@
     input.setAttribute('aria-label', input.placeholder);
     input.value = state.query || '';
     const folders = new Set(), tags = new Map();
-    const byId = new Map(canvases.map(c => [c.canvasId, c]));
-    const rows = [];
-    for (const card of root.querySelectorAll('[data-library-card]')) {
-      const info = byId.get(card.dataset.libraryCard);
-      if (!info) continue;
+    const rows = new Map();
+    function addRow(card, info) {
       const row = { info, card, org: organizationOf(info) };
-      rows.push(row);
+      rows.set(info.canvasId, row);
       const actions = node('div', '', 'mk-library-actions');
       actions.onclick = e => e.stopPropagation();
       card.append(actions);
@@ -105,14 +122,15 @@
         try { await save({ ...row.org, favorite: !row.org.favorite }); }
         catch (error) { toast(error.message, true); }
       });
-      const organize = button('整理', () => edit(root, info, row.org, folders, tags, save));
+      const organize = button('整理', () => edit(root, row.info, row.org, folders, tags, save));
       actions.append(star, organize);
       async function save(next) {
         if (star.disabled) return;
         star.disabled = organize.disabled = true;
         try {
-          info.layout = await store.organize(info.canvasId, next);
-          row.org = organizationOf(info);
+          const layout = await store.organize(row.info.canvasId, next);
+          row.info.layout = layout;
+          row.org = organizationOf(row.info);
           if (bar.isConnected) refresh();
         } finally { star.disabled = organize.disabled = false; }
       }
@@ -146,7 +164,8 @@
       btn.setAttribute('aria-label', label);
       btn.setAttribute('aria-haspopup', 'listbox');
       btn.setAttribute('aria-expanded', 'false');
-      btn.innerHTML = `<span>${currentLabel}</span><svg class="mk-lib-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>`;
+      btn.innerHTML = `<span></span><svg class="mk-lib-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>`;
+      btn.firstElementChild.textContent = currentLabel;
       btn.onclick = (e) => {
         e.stopPropagation();
         if (activePop && activePop.btn === btn) { closePop(); return; }
@@ -161,7 +180,8 @@
           const on = (state[key] || '') === value;
           opt.setAttribute('aria-selected', String(on));
           if (on) opt.classList.add('on');
-          opt.innerHTML = `<span class="mk-lib-tick">${on ? '✓' : ''}</span><span>${name}</span>`;
+          opt.innerHTML = `<span class="mk-lib-tick">${on ? '✓' : ''}</span><span></span>`;
+          opt.lastElementChild.textContent = name;
           opt.onclick = (ev) => {
             ev.stopPropagation();
             state[key] = value;
@@ -211,8 +231,9 @@
       for (const f of extraFolders) if (f) folders.add(f);
       rows.forEach(row => row.decorate());
       const paths = [...folders].sort().map(path => [path, path]);
-      bar.replaceChildren(input, filter('folder', '全部目录', [['/', '未归类'], ...paths]),
-        filter('tag', '全部标签', tags), favorites, clear);
+      if (!bar.childElementCount) bar.append(input, favorites, clear);
+      bar.querySelectorAll('.mk-lib-select').forEach(btn => btn.remove());
+      favorites.before(filter('folder', '全部目录', [['/', '未归类'], ...paths]), filter('tag', '全部标签', tags));
       search();
     }
     let timer, generation = 0;
@@ -233,7 +254,7 @@
         result.append(node('b', info.title + ' · ' + type), node('span', text));
         results.append(result);
       }
-      for (const { info, org, card } of rows) {
+      for (const { info, org, card } of rows.values()) {
         card.hidden = true;
         if (!matchesScope(org, state)) continue;
         ids.add(info.canvasId);
@@ -246,7 +267,7 @@
       const status = node('small');
       status.setAttribute('role', 'status');
       results.append(status);
-      const done = () => { status.textContent = count || !rows.length ? '' : '没有符合条件的画布或内容'; };
+      const done = () => { status.textContent = count || !rows.size ? '' : '没有符合条件的画布或内容'; };
       if (!query || !ids.size) return done();
       async function page(after) {
         if (!valid()) return;
@@ -256,7 +277,7 @@
           if (!valid()) return;
           status.remove();
           for (const item of hits.slice(0, 50)) {
-            if (ids.has(item.canvasId)) hit(byId.get(item.canvasId), item, item.kind === 'textbox' ? '文本框' : '便利贴', item.snippet);
+            if (ids.has(item.canvasId)) hit(rows.get(item.canvasId).info, item, item.kind === 'textbox' ? '文本框' : '便利贴', item.snippet);
           }
           results.append(status);
           done();
@@ -268,7 +289,32 @@
       timer = setTimeout(() => page(0), 180);
     }
     input.oninput = search;
-    refresh();
+    // 笔迹变化时复用搜索框和操作按钮，只有目录、标签或成员改变才重建筛选项。
+    function update(list) {
+      const byId = new Map(list.map(c => [c.canvasId, c]));
+      let changed = !bar.childElementCount;
+      for (const id of rows.keys()) {
+        if (!byId.has(id)) { rows.delete(id); changed = true; }
+      }
+      for (const card of root.querySelectorAll('[data-library-card]')) {
+        const info = byId.get(card.dataset.libraryCard);
+        if (!info) continue;
+        const row = rows.get(info.canvasId);
+        if (!row || row.card !== card) {
+          addRow(card, info);
+          changed = true;
+          continue;
+        }
+        row.info = info;
+        const org = organizationOf(info);
+        if (JSON.stringify(row.org) !== JSON.stringify(org)) changed = true;
+        row.org = org;
+      }
+      if (changed) refresh();
+      else if (input.value) search();
+    }
+    update(canvases);
+    return { update };
   }
-  Object.assign(NS, { normalizeOrganization, organizationOf, matchesScope, mountCanvasLibrary });
+  Object.assign(NS, { normalizeOrganization, organizationOf, planFolderMove, matchesScope, mountCanvasLibrary });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -8,6 +8,7 @@ pub mod codec;
 pub mod geometry;
 mod input;
 pub mod model;
+pub mod natural;
 pub mod outline;
 
 pub use codec::{decode, encode, quantize, InkError, FORMAT_VERSION};

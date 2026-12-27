@@ -19,6 +19,8 @@
       const note = NS.readNote(e);
       if (note) notes.push({ x: e.bounds.minX, y: e.bounds.minY, w: note.w, h: note.collapsed ? NS.NOTE_HEAD : note.h, note });
     }
+    const fonts = notes.filter(n => n.note.handwriting).map(n => NS.loadWordFont(n.note));
+    if (fonts.length) await Promise.all(fonts);
     // 图片：和笔画按层级交错绘制；先解码好，导出时同步画。
     const images = [];
     if (NS.readImage) for (const e of all) if (e.kind === NS.IMAGE_KIND) {
@@ -49,6 +51,12 @@
       rendered.forEach((r, i) => { if (r && r.polygon && r.polygon.length >= 6) n.ink.push({ ...r, dx: n.x - n.note.ink[i].ox, dy: n.y - n.note.ink[i].oy }); });
     }
     for (const n of notes) {
+      if (n.note.handwriting) {
+        n.layout = NS.wordLayout(n.note);
+        minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
+        minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
+        continue;
+      }
       // WebKit 文本框高度会取整。用实际折行布局扩展导出范围，不改写原始框高。
       if (n.note.style === 'textbox') n.layout = textLayout(n);
       const height = Math.max(n.h, n.layout?.height ?? 0);
@@ -105,6 +113,15 @@
       lines: lines.map((text, i) => ({ text, x: n.x + x, y: n.y + 2 + (i + .5) * lineHeight })) };
   }
   function paintNote(ctx, n) {
+    if (n.note.handwriting) {
+      const t = n.layout || NS.wordLayout(n.note);
+      ctx.save();
+      ctx.translate(n.x + t.x, n.y + t.y); ctx.scale(t.scale, t.scale);
+      ctx.font = t.font; ctx.fillStyle = n.note.foreground; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(n.note.text, 0, 0);
+      ctx.restore();
+      return;
+    }
     if (n.note.style === 'textbox') {
       const t = textLayout(n);
       ctx.save();
@@ -156,6 +173,10 @@
   let clipSeq = 0;
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function noteSvg(n, f) {
+    if (n.note.handwriting) {
+      const t = n.layout || NS.wordLayout(n.note);
+      return `<text transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
+    }
     if (n.note.style === 'textbox') {
       const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];
       return t.lines.map(line => `<text x="${num(line.x - f.x)}" y="${num(line.y - f.y)}" text-anchor="${anchor}" dominant-baseline="middle" font-weight="${n.note.bold ? 700 : 400}" font-size="${n.note.size}" fill="${t.foreground}" xml:space="preserve">${esc(line.text)}</text>`).join('');

@@ -29,9 +29,9 @@
       : CANVAS_FREE_WRITABLE;
     const toast = (text, error) => options.toast?.(text, error);
     let canvases = [], notice = '', sortBy = 'updated';
-    // 缩略图按画布缓存，更新时间变了才重画；thumbRun 用来丢弃过时的一轮。
-    const thumbs = new Map();
-    let thumbRun = 0;
+    // 直接复用卡片里的缩略图，updatedAt 只记录已成功展示的版本。
+    const cards = new Map();
+    let listRun = 0, library;
 
     view.classList.add('mk-canvas-page');
     view.innerHTML = `
@@ -46,7 +46,12 @@
         <p class="mk-canvas-sub"></p>
         <p class="mk-canvas-notice" hidden></p>
         <div data-canvas-library></div>
-        <div class="mk-canvas-grid" role="list"></div>
+        <div class="mk-canvas-grid" role="list">
+          <button type="button" class="mk-canvas-card mk-canvas-new" role="listitem" data-act="new">
+            <div class="mk-canvas-thumb"><span>＋</span></div>
+            <div class="mk-canvas-meta"><div class="mk-canvas-name"><strong>新建画布</strong></div><span></span></div>
+          </button>
+        </div>
         <div class="mk-canvas-menu" role="menu" hidden></div>
       </div>
       <div></div>`;
@@ -69,10 +74,21 @@
       $('.mk-canvas-notice').hidden = !notice;
     }
 
-    async function refresh() {
+    async function refresh({ reset = false } = {}) {
+      const run = ++listRun;
+      if (reset) {
+        for (const card of cards.values()) card.node.remove();
+        cards.clear();
+      }
       if (NS.CANVAS_NO_WASM && !notice) showNotice('');
-      try { canvases = await store.listCanvases(); } catch (error) { showNotice(`画布列表读取失败：${error.message}`); return; }
+      let next;
+      try { next = await store.listCanvases(); } catch (error) {
+        if (run === listRun) showNotice(`画布列表读取失败：${error.message}`);
+        return;
+      }
       const maximum = await limit;
+      if (run !== listRun) return;
+      canvases = next;
       const quota = $('.mk-canvas-quota');
       quota.hidden = !persistent || maximum == null;
       if (!quota.hidden) {
@@ -85,7 +101,7 @@
       $('.mk-canvas-sub').hidden = persistent;
       renderGrid();
       renderSidebar();
-      loadThumbnails();
+      loadThumbnails(run);
     }
 
     /** 封面背景：画布纸张按缩略图比例缩小。 */
@@ -95,25 +111,54 @@
     }
     /** 文稿库网格：第一格是「新建」，其余按排序和搜索显示，封面是画布缩略图。 */
     const state = {};
+    const grid = $('.mk-canvas-grid');
+    function createCard(id) {
+      const node = doc.createElement('article');
+      node.dataset.libraryCard = node.dataset.id = id;
+      node.className = 'mk-canvas-card';
+      node.setAttribute('role', 'listitem');
+      node.tabIndex = 0;
+      node.innerHTML = `
+        <div class="mk-canvas-thumb">${BOARD_ICON}</div>
+        <div class="mk-canvas-meta">
+          <div class="mk-canvas-name"><strong></strong>
+            <button type="button" class="mk-canvas-more" data-act="more" aria-haspopup="menu" aria-label="更多操作">⋯</button></div>
+          <span></span>
+        </div>`;
+      const card = { node, slot: node.querySelector('.mk-canvas-thumb') };
+      cards.set(id, card);
+      return card;
+    }
     function renderGrid() {
       const list = [...canvases];
       if (sortBy === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
       else list.sort((a, b) => b.updatedAt - a.updatedAt);
-      const tiles = list.map(c => `
-        <article data-library-card="${escapeHtml(c.canvasId)}" class="mk-canvas-card${c.writable ? '' : ' is-readonly'}" role="listitem" data-id="${escapeHtml(c.canvasId)}" tabindex="0" title="${escapeHtml(c.title)}">
-          <div class="mk-canvas-thumb" style="${paperStyle(c)}">${BOARD_ICON}</div>
-          <div class="mk-canvas-meta">
-            <div class="mk-canvas-name"><strong>${escapeHtml(c.title)}</strong>
-              <button type="button" class="mk-canvas-more" data-act="more" aria-haspopup="menu" aria-label="更多操作">⋯</button></div>
-            <span>${formatTime(c.updatedAt)}${c.writable ? '' : '<em>只读</em>'}</span>
-          </div>
-        </article>`).join('');
-      $('.mk-canvas-grid').innerHTML = `
-        <button type="button" class="mk-canvas-card mk-canvas-new" role="listitem" data-act="new">
-          <div class="mk-canvas-thumb"><span>＋</span></div>
-          <div class="mk-canvas-meta"><div class="mk-canvas-name"><strong>新建画布</strong></div><span>${canvases.length ? '' : '开始自由书写'}</span></div>
-        </button>` + tiles;
-      NS.mountCanvasLibrary(home, { store, canvases, state, toast, onOpen: board.openById });
+      const ids = new Set(list.map(c => c.canvasId));
+      for (const [id, card] of cards) {
+        if (ids.has(id)) continue;
+        card.node.remove();
+        cards.delete(id);
+      }
+      const first = grid.firstElementChild;
+      first.querySelector('.mk-canvas-meta > span').textContent = list.length ? '' : '开始自由书写';
+      let before = first.nextElementSibling;
+      for (const info of list) {
+        const { node, slot } = cards.get(info.canvasId) || createCard(info.canvasId);
+        if (node.title !== info.title) {
+          node.title = info.title;
+          node.querySelector('strong').textContent = info.title;
+        }
+        node.classList.toggle('is-readonly', !info.writable);
+        const meta = node.querySelector('.mk-canvas-meta > span');
+        const time = formatTime(info.updatedAt) + (info.writable ? '' : '<em>只读</em>');
+        if (meta.innerHTML !== time) meta.innerHTML = time;
+        const paper = paperStyle(info);
+        if (slot.getAttribute('style') !== paper) slot.setAttribute('style', paper);
+        if (node !== before) grid.insertBefore(node, before);
+        before = node.nextElementSibling;
+      }
+      if (library) library.update(canvases);
+      else library = NS.mountCanvasLibrary(home, { store, canvases, state, toast, onOpen: board.openById });
     }
 
     function setMenu(card, anchor) {
@@ -157,27 +202,27 @@
       });
     }
 
-    /** 依次给卡片画缩略图（不并发，免得一次读出所有画布）；失败时保留占位图标。 */
-    async function loadThumbnails() {
-      const run = ++thumbRun;
+    /** 串行读取有变化的画布，新图准备好后再替换旧图；空画布同样记住版本。 */
+    async function loadThumbnails(run) {
       for (const info of canvases) {
-        if (run !== thumbRun) return;
-        const slot = view.querySelector(`.mk-canvas-card[data-id="${CSS.escape(info.canvasId)}"] .mk-canvas-thumb`);
-        if (!slot) continue;
-        let cached = thumbs.get(info.canvasId);
-        if (!cached || cached.updatedAt !== info.updatedAt) {
-          try {
-            const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId);
-            if (!data.bounds) { thumbs.delete(info.canvasId); continue; }
-            cached = { updatedAt: info.updatedAt, canvas: NS.drawThumbnail(doc.createElement('canvas'), data, { width: 300, height: 400, background: null }) };
-            thumbs.set(info.canvasId, cached);
-          } catch { continue; }
-          if (run !== thumbRun) return;
-        }
-        const image = cached.canvas;
-        image.className = 'mk-canvas-thumb-image';
-        slot.replaceChildren(image);
-        slot.classList.add('has-image');
+        if (run !== listRun) return;
+        const card = cards.get(info.canvasId);
+        if (!card || card.updatedAt === info.updatedAt) continue;
+        const { slot } = card;
+        try {
+          const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId);
+          if (run !== listRun) return;
+          if (data.bounds) {
+            const image = NS.drawThumbnail(doc.createElement('canvas'), data, { width: 300, height: 400, background: null });
+            image.className = 'mk-canvas-thumb-image';
+            slot.replaceChildren(image);
+            slot.classList.add('has-image');
+          } else if (slot.classList.contains('has-image')) {
+            slot.innerHTML = BOARD_ICON;
+            slot.classList.remove('has-image');
+          }
+          card.updatedAt = info.updatedAt;
+        } catch { /* 保留旧图，下次刷新重试。 */ }
       }
     }
 
@@ -197,12 +242,18 @@
     async function changePaper(info) {
       if (!await NS.changeCanvasPaper(store, info, toast)) return;
       board.update(info);
-      const thumb = view.querySelector(`.mk-canvas-card[data-id="${CSS.escape(info.canvasId)}"] .mk-canvas-thumb`);
-      if (thumb) thumb.setAttribute('style', paperStyle(info));
+      cards.get(info.canvasId)?.slot.setAttribute('style', paperStyle(info));
     }
     function rename(info) {
-      const label = view.querySelector(`.mk-canvas-card[data-id="${CSS.escape(info.canvasId)}"] .mk-canvas-name strong`);
-      if (label) NS.renameCanvasInPlace(label, info, { store, toast, onDone: () => { board.update(info); renderSidebar(); renderGrid(); loadThumbnails(); } });
+      const label = cards.get(info.canvasId)?.node.querySelector('.mk-canvas-name strong');
+      if (label) NS.renameCanvasInPlace(label, info, { store, toast, onDone: () => {
+        const current = canvases.find(c => c.canvasId === info.canvasId);
+        if (!current) return;
+        current.title = info.title;
+        board.update(current);
+        renderSidebar();
+        renderGrid();
+      } });
     }
     function open(id) {
       if (NS.CANVAS_NO_WASM) { showNotice(''); return; }
@@ -213,7 +264,7 @@
     async function remove(id) {
       const info = canvases.find(c => c.canvasId === id);
       if (!info || !global.confirm(`删除画布「${info.title}」？`)) return;
-      try { await store.deleteCanvas(id); thumbs.delete(id); showNotice(''); } catch (error) { showNotice(`删除失败：${error.message}`); }
+      try { await store.deleteCanvas(id); showNotice(''); } catch (error) { showNotice(`删除失败：${error.message}`); }
       await refresh();
     }
 
@@ -253,7 +304,7 @@
       if (!btn) return;
       sortBy = btn.dataset.sort;
       $('.mk-canvas-sort').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
-      renderGrid(); loadThumbnails();
+      renderGrid();
     });
     $('.mk-canvas-grid').addEventListener('keydown', event => {
       const card = event.target.closest('.mk-canvas-card');
@@ -300,7 +351,7 @@
     };
     new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ['class'] });
     // 恢复备份（或撤销恢复）会整体替换画布库：重新读取画布列表。恢复在设置页进行，此时编辑器已关闭。
-    global.addEventListener?.('memokeep:workspace-restored', () => { void page.refresh(); });
+    global.addEventListener?.('memokeep:workspace-restored', () => { void page.refresh({ reset: true }); });
     global.addEventListener?.('memokeep:canvas-changed', () => { void page.refresh(); });
     NS.notify = options.toast;
     const sidebar = options.sidebar || {};

@@ -1918,11 +1918,34 @@ button, a, input, select, textarea, dialog {
   transition: opacity .1s ease;
 }
 #noteRichEditor .ql-editor.ql-blank:focus::before {
-  opacity: 0;
+  opacity: .65;
+  padding-inline-start: 4px;
 }
 #noteRichEditor .ql-editor.ql-blank > p {
   min-height: 1.8em;
 }
+/* Keep the empty line visible even when WebKit suppresses the native caret. */
+#noteRichEditor .ql-editor.ql-blank[contenteditable="true"]:focus > p:only-child:has(> br:only-child) {
+  position: relative;
+  caret-color: transparent;
+}
+#noteRichEditor .ql-editor.ql-blank[contenteditable="true"]:focus > p:only-child:has(> br:only-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 1.2em;
+  width: 1.5px;
+  background: currentColor;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #noteRichEditor .ql-editor.ql-blank:focus > p:only-child::before {
+    animation: note-blank-caret 1.1s steps(1, end) infinite;
+  }
+}
+@keyframes note-blank-caret { 50% { opacity: .55; } }
 #noteRichEditor .ql-editor ol,
 #noteRichEditor .ql-editor ul {
   padding-left: 0.35em;

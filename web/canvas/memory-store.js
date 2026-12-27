@@ -36,6 +36,18 @@
         c.layout = NS.normalizeLayout({ pages: [[0, 0]], anchors: [], ...c.layout, organization: NS.normalizeOrganization(organization) });
         return JSON.parse(JSON.stringify(c.layout));
       },
+      async moveFolder(from, to) {
+        const orgs = [...canvases.values()].filter(c => !c.deletedAt && c.layout?.organization?.folder)
+          .map(c => c.layout.organization);
+        const moves = NS.planFolderMove(orgs.map(org => org.folder), from, to);
+        let count = 0;
+        for (const org of orgs) {
+          if (!moves.has(org.folder) || from === to) continue;
+          org.folder = moves.get(org.folder);
+          count++;
+        }
+        return count;
+      },
       async searchNotes(query, after = 0, canvasIds = null) {
         const needle = query.trim().toLowerCase(), hits = [];
         if (!needle) return hits;

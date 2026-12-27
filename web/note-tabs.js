@@ -139,7 +139,19 @@ async function createNoteTab(destination = null) {
   if (created && await applicationShell.actions.openMarkdownNoteEditor(applicationShell.actions.documentById(created.id), '', null, notebook?.id || null)) {
     await captureActiveNoteDraft?.();
     if (applicationShell.state.editor.editingMarkdownDocumentId === created.id) {
-      applicationShell.config.$('#inlineMarkdownNoteTitle')?.focus(); applicationShell.config.$('#inlineMarkdownNoteTitle')?.select();
+      const { $ } = applicationShell.config;
+      if (created.metadata.editorMode === 'note') {
+        const body = $('#noteRichEditor .ql-editor[contenteditable="true"]');
+        // The editor is inert until captureActiveNoteDraft has awaited its initialization.
+        const active = body?.ownerDocument.activeElement;
+        if (body && !active?.matches('input, textarea, select, [contenteditable="true"], [role="textbox"]')) {
+          body.focus({ preventScroll: true });
+        }
+      } else {
+        const title = $('#inlineMarkdownNoteTitle');
+        title?.focus();
+        title?.select();
+      }
     }
   }
   return created;

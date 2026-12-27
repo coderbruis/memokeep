@@ -52,19 +52,22 @@
    */
   function createPages(layout) {
     const tiles = new Map();
-    const expand = normalizeExpand(layout?.expand);
-    const allowedDirs = expand === 'vertical'
-      ? DIRS.filter(([dc]) => dc === 0)
-      : expand === 'horizontal'
-        ? DIRS.filter(([, dr]) => dr === 0)
-        : DIRS;
     const key = (c, r) => `${c},${r}`;
     const put = (c, r) => tiles.set(key(c, r), { c, r });
-    for (const [c, r] of layout?.pages?.length ? layout.pages : [[0, 0]]) put(c, r);
+    let expand, allowedDirs;
+    function replace(next) {
+      expand = normalizeExpand(next?.expand);
+      allowedDirs = expand === 'vertical' ? DIRS.filter(([dc]) => dc === 0)
+        : expand === 'horizontal' ? DIRS.filter(([, dr]) => dr === 0) : DIRS;
+      tiles.clear();
+      for (const [c, r] of next?.pages?.length ? next.pages : [[0, 0]]) put(c, r);
+    }
+    replace(layout);
     const rect = p => ({ x: p.c * PAGE_W, y: p.r * PAGE_H, w: PAGE_W, h: PAGE_H });
     return {
       get size() { return tiles.size; },
       get expand() { return expand; },
+      replace,
       values: () => tiles.values(),
       has: (c, r) => tiles.has(key(c, r)),
       key,
