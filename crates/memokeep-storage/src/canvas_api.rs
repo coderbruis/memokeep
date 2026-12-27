@@ -88,6 +88,7 @@ pub enum CanvasRequest {
     Create { canvas_id: String, title: String, paper: Option<CanvasPaper>, organization: Option<crate::canvas::Organization> },
     #[serde(rename_all = "camelCase")]
     Organize { canvas_id: String, organization: crate::canvas::Organization },
+    MoveFolder { from: String, to: String },
     #[serde(rename_all = "camelCase")]
     SearchNotes { query: String, #[serde(default)] after: i64, canvas_ids: Option<Vec<String>> },
     #[serde(rename_all = "camelCase")]
@@ -130,6 +131,7 @@ pub fn handle(store: &mut CanvasStore, request: CanvasRequest, quota: &dyn Canva
     Ok(match request {
         CanvasRequest::List => to_value(store.list_canvases(quota)?)?,
         CanvasRequest::Organize { canvas_id, organization } => to_value(store.organize(&canvas_id, &organization, now)?)?,
+        CanvasRequest::MoveFolder { from, to } => to_value(store.move_folder(&from, &to, now)?)?,
         CanvasRequest::SearchNotes { query, after, canvas_ids } => to_value(store.search_notes(&query, after, canvas_ids.as_deref())?)?,
         CanvasRequest::Create { canvas_id, title, paper, organization } => {
             store.create_organized(&canvas_id, &title, paper.as_ref(), organization.as_ref(), now, quota)?;

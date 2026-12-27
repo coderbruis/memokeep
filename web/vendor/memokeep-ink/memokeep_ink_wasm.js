@@ -29,6 +29,13 @@ export class DecodedStroke {
         return v1;
     }
     /**
+     * @returns {number}
+     */
+    get strength() {
+        const ret = wasm.decodedstroke_strength(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * @returns {StrokeStyle}
      */
     get style() {
@@ -69,7 +76,7 @@ export class EncodedStroke {
         return v1;
     }
     /**
-     * v1 二进制，写进元素的 `payload`。
+     * 笔迹二进制，写进元素的 `payload`。
      * @returns {Uint8Array}
      */
     get bytes() {
@@ -255,6 +262,21 @@ export function commitWriting(style, points, gain, amount, zoom, speed, toleranc
     var v7 = getArrayJsValueFromWasm0(ret[0], ret[1]);
     wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
     return v7;
+}
+
+/**
+ * 平移、缩放和换色均变换原迹，再复用同一美化强度。
+ * @param {Uint8Array | number[]} bytes
+ * @returns {DecodedStroke}
+ */
+export function decodeOriginal(bytes) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.decodeOriginal(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return DecodedStroke.__wrap(ret[0]);
 }
 
 /**
@@ -456,6 +478,22 @@ export function renderStroke(bytes) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return RenderedStroke.__wrap(ret[0]);
+}
+
+/**
+ * @param {Uint8Array | number[]} bytes
+ * @param {number} strength
+ * @returns {EncodedStroke | undefined}
+ */
+export function restyleStroke(bytes, strength) {
+    const val2 = +strength;
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.restyleStroke(ptr0, len0, val2);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] === 0 ? undefined : EncodedStroke.__wrap(ret[0]);
 }
 function __wbg_get_imports() {
     const import0 = {

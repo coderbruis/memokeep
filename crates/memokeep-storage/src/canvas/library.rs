@@ -12,14 +12,25 @@ pub struct Organization {
     favorite: bool,
 }
 
+fn folder_path(raw: &str) -> Result<String, CanvasError> {
+    let parts: Vec<_> = raw
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() > 8
+        || parts.iter().any(|s| {
+            s.chars().count() > 40 || matches!(*s, "." | "..") || s.chars().any(char::is_control)
+        })
+    {
+        return Err(CanvasError::InvalidLayout("目录路径无效".into()));
+    }
+    Ok(parts.join("/"))
+}
+
 impl Organization {
     fn apply(&self, layout: &mut CanvasLayout) -> Result<(), CanvasError> {
-        let parts: Vec<_> = self
-            .folder
-            .split('/')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
+        let folder = folder_path(&self.folder)?;
         let mut seen = HashSet::new();
         let tags: Vec<_> = self
             .tags
@@ -27,13 +38,7 @@ impl Organization {
             .map(|s| s.trim())
             .filter(|s| !s.is_empty() && seen.insert(s.to_lowercase()))
             .collect();
-        if parts.len() > 8
-            || parts.iter().any(|s| {
-                s.chars().count() > 40
-                    || matches!(*s, "." | "..")
-                    || s.chars().any(char::is_control)
-            })
-            || tags.len() > 20
+        if tags.len() > 20
             || tags
                 .iter()
                 .any(|s| s.chars().count() > 32 || s.chars().any(char::is_control))
@@ -43,7 +48,7 @@ impl Organization {
         layout.extra.insert(
             "organization".into(),
             serde_json::json!({
-                "folder": parts.join("/"), "tags": tags, "favorite": self.favorite
+                "folder": folder, "tags": tags, "favorite": self.favorite
             }),
         );
         Ok(())
@@ -110,6 +115,23 @@ pub struct TextHit {
     bounds: Bounds,
 }
 
+fn save_organization(
+    db: &Connection,
+    id: &str,
+    layout: &CanvasLayout,
+    now: i64,
+) -> Result<(), CanvasError> {
+    let text = layout.encode()?;
+    if db.execute(
+        "UPDATE canvas SET layout=?2 WHERE canvas_id=?1 AND layout IS NOT ?2",
+        params![id, text],
+    )? != 0
+    {
+        journal(db, id, "", "canvas.layout", now)?;
+    }
+    Ok(())
+}
+
 impl CanvasStore {
     // 和画布重命名一样，只读也可整理，不改变最近书写排序和可写名单。
     pub fn organize(
@@ -123,16 +145,66 @@ impl CanvasStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut layout = current(&tx, id)?.unwrap_or_else(blank);
         organization.apply(&mut layout)?;
-        let text = layout.encode()?;
-        if tx.execute(
-            "UPDATE canvas SET layout=?2 WHERE canvas_id=?1 AND layout IS NOT ?2",
-            params![id, text],
-        )? != 0
-        {
-            journal(&tx, id, "", "canvas.layout", now)?;
-        }
+        save_organization(&tx, id, &layout, now)?;
         tx.commit()?;
         Ok(layout)
+    }
+
+    /// 目录由画布路径派生。移除目录时直属画布回到根目录，子目录保留相对路径。
+    pub fn move_folder(&mut self, from: &str, to: &str, now: i64) -> Result<usize, CanvasError> {
+        let from = folder_path(from)?;
+        let target = folder_path(to)?;
+        let prefix = format!("{from}/");
+        if from.is_empty() || (!to.is_empty() && target.is_empty()) || target.starts_with(&prefix) {
+            return Err(CanvasError::InvalidLayout("无法移到此目录".into()));
+        }
+        if from == target {
+            return Ok(0);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut occupied = HashSet::new();
+        let mut moves = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT canvas_id, json_extract(layout,'$.organization.folder') FROM canvas
+                 WHERE deleted_at IS NULL AND layout IS NOT NULL ORDER BY canvas_id",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let Some(path) = row.get::<_, Option<String>>(1)? else {
+                    continue;
+                };
+                let next = if path == from {
+                    target.clone()
+                } else if let Some(suffix) = path.strip_prefix(&prefix) {
+                    folder_path(&format!("{target}/{suffix}"))?
+                } else {
+                    if !path.is_empty() {
+                        occupied.insert(path);
+                    }
+                    continue;
+                };
+                moves.push((row.get::<_, String>(0)?, next));
+            }
+        }
+        if occupied.contains(&target) || moves.iter().any(|(_, next)| occupied.contains(next)) {
+            return Err(CanvasError::InvalidLayout("已存在同名目录".into()));
+        }
+        let count = moves.len();
+        for (id, next) in moves {
+            let mut layout = current(&tx, &id)?.ok_or(CanvasError::CanvasNotFound)?;
+            let folder = layout
+                .extra
+                .get_mut("organization")
+                .and_then(|org| org.get_mut("folder"))
+                .ok_or_else(|| CanvasError::InvalidLayout("目录路径无效".into()))?;
+            *folder = serde_json::Value::String(next);
+            save_organization(&tx, &id, &layout, now)?;
+        }
+        tx.commit()?;
+        Ok(count)
     }
 
     /// 只扫描未删除的文本，不解码笔画、图片或便利贴手写数组。每页 50 条，多取一条判断下一页。

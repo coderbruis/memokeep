@@ -656,6 +656,71 @@ fn library_survives_stale_layout_rename_and_reopen() -> Result<(), Box<dyn std::
 }
 
 #[test]
+fn folder_rename_and_removal_preserve_boards_and_relative_paths() -> Result<(), Box<dyn std::error::Error>> {
+    use memokeep_storage::canvas_api::{handle, CanvasRequest};
+    use serde_json::json;
+    let (dir, mut db) = store();
+    for (id, folder) in [("a", "学习"), ("b", "学习/Kafka"), ("c", "学习笔记"), ("d", "学习"), ("e", "学习"), ("f", "")] {
+        let create = CanvasRequest::parse(json!({
+            "op":"create", "canvasId":id, "title":id,
+            "organization":{"folder":folder,"tags":["笔记"],"favorite":true}
+        }))?;
+        handle(&mut db, create, &Unlimited, 1)?;
+    }
+    db.delete_canvas("e", 2)?;
+    db.apply_ops("a", &[ElementOp::Add { element: stroke("s", 1., 2.) }], 3, &Unlimited)?;
+    db.choose_writable(&["a".into(), "c".into(), "f".into()], &FreeQuota)?;
+    let list = |db: &mut CanvasStore| handle(db, CanvasRequest::List, &FreeQuota, 4);
+    let before = list(&mut db)?;
+    let change = |from: &str, to: &str| CanvasRequest::parse(json!({"op":"moveFolder", "from":from, "to":to}));
+    let baseline = db.pending_journal("a")?;
+    assert_eq!(handle(&mut db, change("学习", "工作")?, &FreeQuota, 5)?, 3);
+    let mut expected = before.clone();
+    for (index, name) in [(0, "工作"), (1, "工作/Kafka"), (3, "工作")] {
+        expected[index]["layout"]["organization"]["folder"] = json!(name);
+    }
+    assert_eq!(list(&mut db)?, expected);
+    assert_eq!(db.pending_journal("a")?, baseline + 1);
+    assert_eq!(handle(&mut db, change("工作", "")?, &FreeQuota, 6)?, 3);
+    drop(db);
+    let mut db = CanvasStore::open(&dir.path().join("canvas.sqlite"))?;
+    for (index, name) in [(0, ""), (1, "Kafka"), (3, "")] {
+        expected[index]["layout"]["organization"]["folder"] = json!(name);
+    }
+    assert_eq!(list(&mut db)?, expected);
+    assert_eq!(db.pending_journal("a")?, baseline + 2);
+    assert_eq!(ids(&db.query_viewport("a", ALL)?), ["s"]);
+    Ok(())
+}
+
+#[test]
+fn folder_conflicts_and_failed_writes_leave_layouts_and_journals_intact() -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let (dir, mut db) = store();
+    for (id, folder) in [("a", "旧"), ("b", "旧/子"), ("c", "子"), ("d", "已有/子")] {
+        let org = serde_json::from_value(json!({"folder":folder}))?;
+        db.create_organized(id, id, None, Some(&org), 1, &Unlimited)?;
+    }
+    let before = serde_json::to_value(db.list_canvases(&Unlimited)?)?;
+    let journal = db.pending_journal("a")?;
+    assert_eq!(db.move_folder("空目录", "新", 2)?, 0);
+    assert_eq!(db.move_folder("旧", "旧", 2)?, 0);
+    for (from, to) in [("", "新"), ("旧", "/"), ("旧", ".."), ("旧", "旧/新"), ("旧", "子"),
+                       ("旧", "已有"), ("旧", ""), ("旧", "1/2/3/4/5/6/7/8")] {
+        assert!(db.move_folder(from, to, 2).is_err(), "{from} -> {to}");
+    }
+    let sql = rusqlite::Connection::open(dir.path().join("canvas.sqlite"))?;
+    sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF layout ON canvas
+                       WHEN OLD.canvas_id='b' BEGIN SELECT RAISE(ABORT, 'failure'); END;")?;
+    assert!(db.move_folder("旧", "新", 3).is_err());
+    assert_eq!(serde_json::to_value(db.list_canvases(&Unlimited)?)?, before);
+    assert_eq!(db.pending_journal("a")?, journal);
+    sql.execute_batch("DROP TRIGGER fail_second")?;
+    assert_eq!(db.move_folder("旧", "新", 4)?, 2);
+    Ok(())
+}
+
+#[test]
 fn library_search_pages_filters_and_tracks_edits() -> Result<(), Box<dyn std::error::Error>> {
     use memokeep_storage::canvas_api::{handle, CanvasRequest};
     use serde_json::json;

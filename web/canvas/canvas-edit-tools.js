@@ -100,6 +100,61 @@
     }
     return hits;
   }
+  // 快速平移会淘汰视口缓存。整板仍跟踪屏外笔迹，删除、撤销和换版也会同步更新。
+  function currentStroke(ctx, e) {
+    const entry = ctx.cache.get(e.elementId);
+    return entry ? entry.element.version === e.version : !!ctx.overview?.get(e.elementId, e.version);
+  }
+  // 停笔后才进写队列。只持有刚写的历史项，保留逐笔撤销；手动美化则整批撤销。
+  function naturalQueue(ctx, tools, apply) {
+    const waiting = [];
+    const pauseMs = 600;
+    let timer, disposed = false;
+    function schedule(delay) {
+      clearTimeout(timer);
+      // 上个计时器可能已进入写队列。若后续笔画重置了计时，旧任务不能提前处理新笔画。
+      const scheduled = setTimeout(() => ctx.enqueue(() => {
+        if (timer === scheduled) return run(false);
+      }), delay);
+      timer = scheduled;
+    }
+    async function run(flush) {
+      clearTimeout(timer);
+      while (waiting.length && !disposed) {
+        if (!tools.natural.auto || ctx.readOnly) { waiting.length = 0; return; }
+        const strength = tools.natural.strength;
+        const idle = () => !disposed && !ctx.readOnly && tools.natural.auto && !ctx.inkBusy
+          && tools.natural.strength === strength;
+        if (!idle()) { schedule(pauseMs); return; }
+        const batch = waiting.slice(0, 32);
+        const source = batch.flatMap(job => job.elements).filter(e => currentStroke(ctx, e));
+        // 预览期间再次落笔，丢弃计算结果，等下一个空隙再应用。
+        const done = !source.length || await apply(source, strength, idle, replacements => {
+          for (const { step } of batch) step.added = step.added.map(e => replacements.get(e.elementId) || e);
+        });
+        if (!done) { if (!disposed) schedule(pauseMs); return; }
+        waiting.splice(0, batch.length);
+        if (!flush && waiting.length) { schedule(0); return; }
+      }
+    }
+    return {
+      add(step) {
+        if (disposed || !tools.natural?.auto || !step.added.length) return;
+        // 历史项在撤销时可能指向新 ID。已撤销或重新编辑的笔画不能再次被自动处理。
+        waiting.push({ step, elements: step.added });
+        schedule(pauseMs);
+      },
+      exclude(source) {
+        if (!waiting.length) return;
+        const ids = new Set(source.map(e => e.elementId));
+        for (const job of waiting) job.elements = job.elements.filter(e => !ids.has(e.elementId));
+      },
+      flush() { return ctx.enqueue(() => run(true)); },
+      get pending() { return waiting.length > 0; },
+      dispose() { disposed = true; clearTimeout(timer); waiting.length = 0; },
+    };
+  }
+
   function mountEditTools(ctx, tools, notes, toEntries) {
     const { root, ink } = ctx;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -156,7 +211,11 @@
       box = bounds(selected.flatMap(e => corners(e.bounds)));
       const pts = corners(box);
       preview([[...pts, pts[0]]]);
-      show({ copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大', color: '应用笔色', png: '图片', remove: '删除', close: '完成' });
+      show({ ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
+        copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
+        color: '应用笔色', png: '图片', remove: '删除', close: '完成' });
+      if (!words) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
+        '<input type="range" aria-label="美化强度" min="1" max="100" value="' + tools.natural.strength + '">');
       bar.querySelector('[data-edit="paste"]').disabled = !clip.length;
     }
     function reset() {
@@ -173,8 +232,16 @@
         if (ticket !== epoch) return;
         selected = hits;
         render();
-        if (!hits.length) ctx.toast('未选中笔迹');
       });
+    }
+    async function commitEdit(removed, added, entries, onApply) {
+      if (entries.length !== added.length) throw new Error('无法读取编辑后的笔迹');
+      ctx.removeIds(removed.map(e => e.elementId));
+      ctx.addEntries(entries);
+      ctx.drawDry();
+      onApply();
+      await ctx.write([...removed.map(e => ({ op: 'delete', elementId: e.elementId, version: ctx.nextVersion() })),
+        ...added.map(element => ({ op: 'add', element }))]);
     }
     function replace(removed, prepare) {
       const ticket = ++epoch;
@@ -183,25 +250,86 @@
       ctx.enqueue(async () => {
         if (removed.some(e => !ctx.cache.has(e.elementId))) return;
         const added = await prepare();
-        const entries = await toEntries(added);
-        if (entries.length !== added.length) throw new Error('无法读取编辑后的笔迹');
-        ctx.removeIds(removed.map(e => e.elementId));
-        ctx.addEntries(entries);
-        ctx.drawDry();
-        ctx.record({ added, removed });
-        if (ticket === epoch && tools.tool === 'lasso') { selected = added; render(); }
-        await ctx.write([...removed.map(e => ({ op: 'delete', elementId: e.elementId, version: ctx.nextVersion() })),
-          ...added.map(element => ({ op: 'add', element }))]);
+        await commitEdit(removed, added, await toEntries(added), () => {
+          ctx.record({ added, removed });
+          if (ticket === epoch && tools.tool === 'lasso') { selected = added.slice(); render(); }
+        });
       });
+    }
+    function strokeElement({ bytes, bounds: [minX, minY, maxX, maxY] }, z) {
+      return { elementId: ctx.newId(), z, version: ctx.nextVersion(),
+        kind: 'stroke', payload: bytes, bounds: { minX, minY, maxX, maxY } };
+    }
+    async function restyle(source, strength, valid, onApply) {
+      const replacements = new Map(), removed = [], added = [], entries = [];
+      for (let start = 0; start < source.length; start += 64) {
+        if (!valid()) return false;
+        const batch = source.slice(start, start + 64);
+        const result = await ink.restyle(batch.map(e => e.payload), strength);
+        if (!valid()) return false;
+        if (result.length !== batch.length) throw new Error('美化结果不完整，已保留原迹');
+        const fresh = [];
+        result.forEach((item, i) => {
+          if (!item) return;
+          const before = batch[i], after = strokeElement(item, before.z);
+          replacements.set(before.elementId, after);
+          removed.push(before);
+          fresh.push(after);
+        });
+        added.push(...fresh);
+        if (fresh.length) entries.push(...await toEntries(fresh));
+      }
+      if (!valid() || !source.every(e => currentStroke(ctx, e))) return false;
+      if (added.length) await commitEdit(removed, added, entries, () => onApply(replacements, added, removed));
+      return true;
+    }
+    // 同一批笔迹只进入一个队列。宿主支持识别时，拿不准的词保留原迹。
+    const words = ctx.recognizeHandwriting && NS.handwritingQueue(ctx, tools.natural,
+      (source, word, valid) => replaceWord(source, () => [word], valid));
+    const natural = words || naturalQueue(ctx, tools, (source, strength, valid, updateHistory) => {
+      const ticket = epoch;
+      return restyle(source, strength, () => ticket === epoch && valid(), replacements => {
+        updateHistory(replacements);
+        if (selected.some(e => replacements.has(e.elementId))) {
+          selected = selected.map(e => replacements.get(e.elementId) || e);
+          render();
+        }
+      });
+    });
+    // 整词替换和恢复各是一笔编辑。提交前再次检查所有原始 ID 和版本，防止识别覆盖撤销或擦除。
+    function replaceWord(source, makeElements, valid) {
+      const current = () => !ctx.disposed && !ctx.readOnly && valid() && source.every(e => currentStroke(ctx, e));
+      return ctx.enqueue(async () => {
+        if (!current()) return;
+        const added = makeElements().map(e => ({ ...e, elementId: ctx.newId(), version: ctx.nextVersion() }));
+        const entries = await toEntries(added);
+        if (!current()) return;
+        await commitEdit(source, added, entries, () => {
+          ctx.record({ added, removed: source });
+          if (selected.some(e => source.includes(e))) reset();
+        });
+      });
+    }
+    function restoreWord({ element, note }) {
+      if (note.handwriting) return replaceWord([element], () => note.handwriting.strokes.map(({ b, bounds, z }) =>
+        ({ kind: 'stroke', z, bounds, payload: NS.noteInkBytes(b) })), () => true);
+    }
+    function restyleSelection(strength) {
+      const ticket = ++epoch, source = selected;
+      natural.exclude(source);
+      // 已确认的美化独立于选框生命周期。完成、换笔或旋转屏幕只关闭选框。
+      ctx.enqueue(() => restyle(source, strength, () => !ctx.disposed && !ctx.readOnly, (replacements, added, removed) => {
+        ctx.record({ added, removed });
+        // 同一选区连续点美化、恢复时，排队中的下一条命令也要拿到新 ID。
+        source.forEach((e, i) => { source[i] = replacements.get(e.elementId) || e; });
+        if (ticket === epoch && active()) render();
+      }));
     }
     function transform(source, change, copy = false) {
       replace(copy ? [] : source, async () => {
         const result = await ink.transform(source.map(e => e.payload), change);
         if (result.length !== source.length) throw new Error('变换失败，请缩小选区');
-        return result.map(({ bytes, bounds: [minX, minY, maxX, maxY] }, i) => ({
-          elementId: ctx.newId(), z: copy ? ctx.nextZ() : source[i].z, version: ctx.nextVersion(),
-          kind: 'stroke', payload: bytes, bounds: { minX, minY, maxX, maxY },
-        }));
+        return result.map((item, i) => strokeElement(item, copy ? ctx.nextZ() : source[i].z));
       });
     }
     function draw(paths) {
@@ -217,6 +345,11 @@
         return result;
       });
     }
+    bar.addEventListener('input', e => {
+      if (e.target.type !== 'range' || !selected.length) return;
+      tools.setStrength(Number(e.target.value));
+      bar.querySelector('[data-edit="natural"]').textContent = '实时字迹美化 ' + tools.natural.strength + '%';
+    });
     bar.addEventListener('click', e => {
       const id = e.target.closest('button')?.dataset.edit;
       if (!active() || !id) return;
@@ -229,6 +362,12 @@
         return transform(clip, { dx: p.x - (b.minX + b.maxX) / 2, dy: p.y - (b.minY + b.maxY) / 2 }, true);
       }
       if (!selected.length) return;
+      if (id === 'word' && words) {
+        natural.exclude(selected);
+        return words.convert(selected.slice());
+      }
+      if (id === 'natural') return restyleSelection(tools.natural.strength);
+      if (id === 'original') return restyleSelection(0);
       if (id === 'png') {
         const list = selected.slice();
         NS.exportCanvas({ queryViewport: async () => list, saveExport: ctx.store.saveExport?.bind(ctx.store) }, ink,
@@ -296,7 +435,8 @@
       }
       return true;
     }
-    return { reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; } };
+    return { natural, restoreWord, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
+      get selecting() { return selected.length > 0; } };
   }
   Object.assign(NS, { mountEditTools, shapePaths: geometry, insideSelection: inside, intersectsSelection, strokesInSelection });
 })(typeof window !== 'undefined' ? window : globalThis);

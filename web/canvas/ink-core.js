@@ -29,6 +29,10 @@ export function createInkCore(ink) {
   const take = list => list.map(item => {
     try { return { bytes: item.bytes, bounds: item.bounds }; } finally { item.free(); }
   });
+  const restyle = (bytes, strength) => {
+    const item = ink.restyleStroke(bytes, strength);
+    return item ? take([item])[0] : null;
+  };
   const buffers = strokes => strokes.map(s => s.bytes.buffer);
   const writing = (fn, { style, points, gain = 1, stabilization = 0, minDistance = 0.25 }) =>
     withStyle(style, s => fn(s, points, gain, stabilization, style.zoom ?? 1, style.speed ?? 0, minDistance));
@@ -50,12 +54,18 @@ export function createInkCore(ink) {
       });
       return { result: { strokes }, transfer: strokes.filter(Boolean).map(s => s.polygon.buffer) };
     },
+    // null 表示无需替换。原迹随笔迹存储，不依赖当前编辑器的撤销栈。
+    restyle: ({ payloads, strength }) => {
+      if (!Number.isInteger(strength) || strength < 0 || strength > 100) throw new Error('无效的美化强度');
+      const strokes = payloads.map(bytes => restyle(bytes, strength));
+      return { result: { strokes }, transfer: buffers(strokes.filter(Boolean)) };
+    },
     // 编辑已定型的坐标，不能重跑书写防抖、速度和压感。
     transform: ({ payloads, change }) => {
       const { x = 0, y = 0, dx = 0, dy = 0, scale = 1, color } = change;
       if (![x, y, dx, dy, scale].every(Number.isFinite) || scale <= 0) throw new Error('无效变换');
       const strokes = payloads.flatMap(bytes => {
-        const decoded = ink.decodeStroke(bytes);
+        const decoded = ink.decodeOriginal(bytes);
         try {
           const style = decoded.style;
           try {
@@ -65,9 +75,11 @@ export function createInkCore(ink) {
               points[i + 1] = y + (points[i + 1] - y) * scale + dy;
             }
             const rgba = color == null ? style.color : (color & 0xffffff00) | (style.color & 255);
-            return withStyle({ tool: style.tool, width: style.width * scale, color: rgba,
+            const moved = withStyle({ tool: style.tool, width: style.width * scale, color: rgba,
               flags: style.flags, nibAngle: style.nibAngle, nibFlatness: style.nibFlatness },
             s => take(ink.commitStroke(s, points, 0)));
+            const strength = decoded.strength;
+            return strength ? moved.map(item => restyle(item.bytes, strength) || item) : moved;
           } finally { style.free(); }
         } finally { decoded.free(); }
       });

@@ -119,6 +119,7 @@
         <button class="mkc-round mkc-glass mkc-finger" data-act="finger">${NS.svg(NS.ICON.finger)}</button>
         <button class="mkc-round mkc-glass" data-act="undo" title="撤销">${NS.svg(NS.ICON.undo)}</button>
         <button class="mkc-round mkc-glass" data-act="redo" title="重做">${NS.svg(NS.ICON.redo)}</button>
+        <button type="button" class="mkc-round mkc-glass" data-act="writing" title="书写设置" aria-label="书写设置" aria-expanded="false">${NS.svg('<circle cx="12" cy="12" r="9.5"/><path d="M7.5 12h9M12 7.5v9"/>')}</button>
       </div>
       <div class="mkc-toast mkc-glass"></div>
       <div class="mkc-readonly mkc-glass">${NS.svg(NS.ICON.lock, 'style="width:16px;height:16px"')}<span>只读：免费版可写 3 张画布，这张不在其中</span></div>
@@ -140,11 +141,13 @@
 
     const $ = sel => root.querySelector(sel);
     const $$ = sel => Array.from(root.querySelectorAll(sel));
-    // 宿主页面有自己的顶栏时（options.slots），撤销 / 重做和手指书写按钮放进顶栏，编辑器里不再有右上角按钮。
+    // 宿主页面有自己的顶栏时，将右上角按钮放进对应插槽。
     const fingerBtn = $('[data-act="finger"]'), undoBtn = $('[data-act="undo"]'), redoBtn = $('[data-act="redo"]');
+    const writingBtn = $('[data-act="writing"]');
     const slotted = [];
     if (options.slots?.history && options.slots?.finger) {
-      for (const [b, slot] of [[undoBtn, options.slots.history], [redoBtn, options.slots.history], [fingerBtn, options.slots.finger]]) {
+      const { history, finger, writing = finger } = options.slots;
+      for (const [b, slot] of [[undoBtn, history], [redoBtn, history], [fingerBtn, finger], [writingBtn, writing]]) {
         b.className = 'mk-canvas-icon' + (b === fingerBtn ? ' mkc-finger' : '');
         slot.appendChild(b);
         slotted.push(b);
@@ -177,9 +180,12 @@
     // 一个指针上正在进行的操作（拖便利贴、拖图片、等长按）登记在 sessions 里，双指缩放开始时一起放弃。
     const sessions = NS.createSessions();
     const shared = {
-      root, store, ink, cache, readJson, writeJson, sessions, newId: uuidv7, PAN_SLOP,
+      root, store, ink, cache, readJson, writeJson, sessions, writingBtn, newId: uuidv7, PAN_SLOP,
+      recognizeHandwriting: store.recognizeHandwriting, restoreWord: entry => edits.restoreWord(entry),
+      get overview() { return overview; }, get disposed() { return disposed; },
       get view() { return view; }, get width() { return width; }, get height() { return height; }, get dpr() { return dpr; },
       get readOnly() { return readOnly; }, get visible() { return visible; }, get active() { return active; },
+      get inkBusy() { return !!active || gesture.active || committing.length > 0 || erasing.size > 0 || edits.dragging; },
       get tool() { return tools.tool; }, get eraser() { return tools.eraser; },
       get slotted() { return slotted.length > 0; }, topLeftInset: options.topLeftInset,
       local: e => local(e), toWorld: p => toWorld(p), viewRect: () => viewRect(),
@@ -207,7 +213,7 @@
     const persistence = NS.createCanvasPersistence({
       store, canvasId, stats, onError, report: () => report(),
       active: () => active, readOnly: () => readOnly, flushNotes: () => notes.flush(),
-      onBlocked() { stopInertia(false); cancelTempErase(); },
+      onBlocked() { if (inertiaAnim) { stopInertia(); endGesture(); } cancelTempErase(); },
       layout: () => ({ ...layoutExtra, pages: pages.toPages(), anchors: anchors.map(a => ({ ...a })) }),
       onLayout(saved) {
         options.onLayout?.(saved);
@@ -225,13 +231,23 @@
     function resize() {
       edits.reset();
       const r = root.getBoundingClientRect();
-      dpr = global.devicePixelRatio || 1;
+      if (pan) pan.rect = r;
+      const ratio = global.devicePixelRatio || 1;
+      if (width && dpr !== ratio) overview.relayout();
+      dpr = ratio;
       width = r.width; height = r.height;
-      for (const c of [dry, wet, notes.canvas]) { c.width = Math.round(width * dpr); c.height = Math.round(height * dpr); }
+      const w = Math.round(width * dpr), h = Math.round(height * dpr);
+      for (const c of [dry, wet]) {
+        if (c.width !== w) c.width = w;
+        if (c.height !== h) c.height = h;
+      }
       tools.layout();
       drawDry(); drawWet(); scheduleQuery();
     }
-    const local = e => { const r = root.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const local = e => {
+      const r = pan && pan.id === e.pointerId ? pan.rect : root.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
     const toWorld = p => ({ x: (p.x - view.x) / view.z, y: (p.y - view.y) / view.z });
     const viewRect = () => ({ minX: -view.x / view.z, minY: -view.y / view.z, maxX: (width - view.x) / view.z, maxY: (height - view.y) / view.z });
     const contains = (a, b) => a && a.minX <= b.minX && a.minY <= b.minY && a.maxX >= b.maxX && a.maxY >= b.maxY;
@@ -259,7 +275,7 @@
       }
     }
     const pages = NS.createPages(initialLayout);
-    const { pages: _p, anchors: _a, ...layoutExtra } = initialLayout || {};
+    let { pages: _p, anchors: _a, ...layoutExtra } = initialLayout || {};
 
     const pageRect = pages.rect, pageAt = pages.at;
     function coverEntries(entries) {
@@ -330,23 +346,34 @@
     // ---------- 干墨层 ----------
     // 纸张（options.paper，见 paper.js）；没有时用默认米白点状纸。
     let paper = NS.paperOf?.({ paper: options.paper }) || { kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 24 };
-    async function toEntries(elements) {
+    async function toEntries(elements, lookup) {
       // 便利贴是 DOM，不经笔迹 Worker；不认识的元素类型先跳过（原样留在存储里）。
-      const strokes = elements.filter(e => e.kind === 'stroke');
+      const reused = lookup && elements.map(lookup);
+      const strokes = elements.filter((e, i) => e.kind === 'stroke' && !reused?.[i]);
       const rendered = strokes.length ? await ink.render(strokes.map(e => e.payload)) : [];
       const byId = new Map(strokes.map((e, i) => [e.elementId, rendered[i]]));
-      return elements.map(element => {
+      return elements.map((element, i) => {
+        // 整板和视口可能同时解码，另一侧先完成时共享轮廓。编辑操作始终创建新条目。
+        const existing = reused?.[i] || lookup?.(element);
+        if (existing) return existing;
         if (element.kind === NS.NOTE_KIND) { const note = NS.readNote(element); return note ? { element, note } : null; }
         if (element.kind === NS.IMAGE_KIND && NS.readImage) { const image = NS.readImage(element); return image ? { element, image } : null; }
         const r = byId.get(element.elementId);
         return r ? { element, path: polygonPath(r.polygon), tool: r.tool, color: r.color } : null;
       }).filter(Boolean);
     }
+    function cacheEntries(entries) {
+      for (const entry of entries) cache.set(entry.element.elementId, entry);
+      // 普通新笔已经在最上层，追加时复用图片命中缓存。图片变化或乱序写入仍重建列表。
+      if (entries.length === 1 && entries[0].path &&
+          (!visible.length || byLayer(visible.at(-1).element, entries[0].element) <= 0)) {
+        visible.push(entries[0]);
+      } else visible = visible.concat(entries).sort((a, b) => byLayer(a.element, b.element));
+    }
     function addEntries(entries) {
       mutationRevision++;
       coverEntries(entries);
-      for (const entry of entries) cache.set(entry.element.elementId, entry);
-      visible = visible.concat(entries).sort((a, b) => byLayer(a.element, b.element));
+      cacheEntries(entries);
       overview.put(entries);
     }
     function removeIds(ids) {
@@ -381,6 +408,12 @@
       // 读取或解码期间，整次写入可能已经结束，不能只检查 busy。
       const stale = () => {
         if (seq !== querySeq) return true;
+        // 拖出已加载区域又折返时，折返可直接命中缓存，旧请求并不会被新的 seq 淘汰。
+        const current = viewRect();
+        if (!contains(want, current)) {
+          if (!contains(loaded, current)) scheduleQuery();
+          return true;
+        }
         if (revision === mutationRevision && !persistence.busy && !active) return false;
         scheduleQuery();
         return true;
@@ -388,9 +421,7 @@
       const elements = await store.queryViewport(canvasId, want);
       if (stale()) return;
       // 整板缩略图里已经渲染过的直接复用，不重复渲染。
-      const reuse = new Map();
-      for (const e of elements) { const r = !cache.has(e.elementId) && overview.get(e.elementId, e.version); if (r) reuse.set(e.elementId, r); }
-      const fresh = (await toEntries(elements.filter(e => !cache.has(e.elementId) && !reuse.has(e.elementId)))).concat([...reuse.values()]);
+      const fresh = await toEntries(elements.filter(e => !cache.has(e.elementId)), e => overview.get(e.elementId, e.version));
       if (stale()) return;
       const byId = new Map(fresh.map(e => [e.element.elementId, e]));
       // 还没写进存储的改动（等待重试）以本地为准：新增的继续显示，删除的不要从查询结果里拿回来。
@@ -408,11 +439,22 @@
       }
       for (const id of pendingAdd) { const entry = cache.get(id); if (entry) next.push(entry); }
       next.sort((a, b) => byLayer(a.element, b.element));
-      cache.clear();
-      for (const entry of next) cache.set(entry.element.elementId, entry);
-      visible = next;
       loaded = want;
-      drawDry();
+      if (next.length !== visible.length || next.some((entry, i) => entry !== visible[i])) {
+        // 松手时已经从整板补过视口。预取只增减屏外笔迹时，避免异步查询再清屏一次。
+        const margin = 2 / view.z, rect = viewRect();
+        const affectsFrame = entry => {
+          const b = entry.element.bounds;
+          return !entry.path || !b || (b.maxX >= rect.minX - margin && b.minX <= rect.maxX + margin &&
+            b.maxY >= rect.minY - margin && b.minY <= rect.maxY + margin);
+        };
+        const before = visible.filter(affectsFrame), after = next.filter(affectsFrame);
+        const repaint = before.length !== after.length || before.some((e, i) => e !== after[i]);
+        cache.clear();
+        for (const entry of next) cache.set(entry.element.elementId, entry);
+        visible = next;
+        if (repaint) drawDry(); else report();
+      }
       if (locateId) {
         const note = [...root.querySelectorAll('.mkc-note')].find(el => el.dataset.id === locateId);
         note?.animate?.([{ outline: '3px solid #2875ff' }, { outline: '3px solid transparent' }], 2200);
@@ -427,8 +469,8 @@
     const erasing = new Set(); // 擦除中、还有轨迹没落到干墨层的手势
     const { hitAnchor, drawWet, drawDry, flushDry, drawDryIncremental, paintDry, moveTip, previewReady, disposeWet } = NS.createCanvasRenderer(shared, {
       dctx, wctx, dry, wet, pages, images, notes, tools, committing, erasing, report, placePageAdds, requestPreview, ink,
-      get moving() { return pinch || pan?.moving || inertiaAnim; },
       get paper() { return paper; }, get hover() { return hover; }, get gesture() { return gesture; },
+      get overview() { return overview; },
       get zoomText() { return zoomText; }, get anchors() { return anchorDrag.display(anchors); },
       get anchorStyle() { return anchorStyle; }, get activeAnchorId() { return activeAnchorId; },
     });
@@ -472,7 +514,7 @@
       tempEraseOrigin = origin;
       tempEraseTimer = setTimeout(() => {
         tempEraseTimer = 0;
-        if (!active || active.eraser || active.id !== pid || images.holding) return;
+        if (!active || active.eraser || active.id !== pid || images.holding || applyingExternal) return;
         const targetNoteId = active.noteId || null;
         active = null;
         beginErase(evSnapshot, targetNoteId, true);
@@ -513,7 +555,9 @@
         else {
           addEntries(addedEntries);
           await write(elements.map(element => ({ op: 'add', element })));
-          record({ added: elements, removed: [] });
+          const step = { added: elements, removed: [] };
+          record(step);
+          if (s.style.tool !== TOOL.HIGHLIGHTER) edits.natural.add(step);
           stats.commitMs = performance.now() - t0;
         }
         committing.splice(committing.indexOf(s), 1);
@@ -730,34 +774,64 @@
     // ---------- 整板缩略图与手势画面（canvas-overview.js、canvas-viewport.js） ----------
     const zoomText = $('.mkc-zoom-text');
     const overview = NS.createOverview({
-      canvas: $('.mkc-ovl'), store, canvasId, pages, paper: () => paper, render: toEntries,
+      canvas: $('.mkc-ovl'), store, canvasId, pages, paper: () => paper, dpr: () => dpr,
+      render: elements => toEntries(elements, e => {
+        const entry = cache.get(e.elementId);
+        return entry?.element.version === e.version ? entry : null;
+      }),
       busy: () => gesture.active || !!active,
     });
     const gesture = NS.createGestureView({
       dry, view, overview,
       layers: () => [$('.mkc-notes'), $('.mkc-imgedit')].filter(Boolean),
       size: () => ({ width, height, dpr }),
-      renderDry: k => paintDry(k),
+      renderDry(k) { fillGestureViewport(); paintDry(k); },
       onRebase: () => scheduleQuery(),
     });
     overview.load();
+    // 大幅平移或缩小时，预览换回干墨层不能等下一次异步查询，否则新区域会闪空。
+    function fillGestureViewport() {
+      const rect = viewRect();
+      if (contains(loaded, rect)) return;
+      const missing = overview.missingIn(rect, cache);
+      if (missing.length) {
+        cacheEntries(missing);
+        loaded = null; // 临时补齐的条目在下次读视口时重新核对，折返也不永久留在缓存中。
+      }
+    }
     // 手势（拖动、双指、惯性）开始与结束只走这两处。
+    let gestureRaf = null, wheelEnd = 0;
     function beginGesture() {
+      if (gesture.active) return;
       edits.reset();
       gesture.begin();
       pageAddsEl?.classList.add('writing');
       root.classList.add('mkc-gesturing'); // 跟着元素的浮层（图片操作栏）手势中先藏起来，松手后按新位置摆
     }
     function gestureFrame() {
-      gesture.frame(!!pinch);
+      // 同一帧只向合成层提交最后一组坐标。
+      if (gestureRaf === null) gestureRaf = requestAnimationFrame(paintGesture);
+    }
+    function cancelGestureFrame() {
+      if (gestureRaf !== null) cancelAnimationFrame(gestureRaf);
+      gestureRaf = null;
+    }
+    function paintGesture() {
+      gestureRaf = null;
+      if (pinch) updatePinch(false);
+      gesture.frame();
       const label = `${Math.round(view.z * 100)}%`;
       if (zoomText.textContent !== label) zoomText.textContent = label;
     }
     function endGesture() {
+      clearTimeout(wheelEnd);
+      wheelEnd = 0;
+      cancelGestureFrame();
       if (!gesture.active) return;
       gesture.end();
       pageAddsEl?.classList.remove('writing');
       root.classList.remove('mkc-gesturing');
+      fillGestureViewport();
       // CSS 变换已移除，同步更新干墨和 DOM，避免下一帧前露出旧视口。
       changedView(flushDry);
     }
@@ -765,7 +839,15 @@
     // ---------- 平移与缩放 ----------
     const touches = new Map();
     let pan = null, pinch = null;
-    const newPan = (e, p) => ({ id: e.pointerId, x: p.x, y: p.y, slop: e.pointerType === 'touch', moving: false, vx: 0, vy: 0, lastAt: performance.now() });
+    const newPan = (e, p) => ({
+      id: e.pointerId, x: p.x, y: p.y, rect: { left: e.clientX - p.x, top: e.clientY - p.y },
+      slop: e.pointerType === 'touch', moving: false, vx: 0, vy: 0, lastAt: performance.now(),
+    });
+    function cancelPan() {
+      const moving = pan?.moving;
+      pan = null;
+      if (moving) endGesture();
+    }
     // 松手后的惯性滑动，和拖动在同一个手势会话里继续。
     let inertiaAnim = 0;
     function stopInertia() {
@@ -776,6 +858,7 @@
     function startInertia(vx, vy) {
       stopInertia();
       if (Math.hypot(vx, vy) < 1.2) { endGesture(); return; }
+      cancelGestureFrame(); // 松手与最后一次移动同帧时，由惯性首帧一起呈现。
       let last = performance.now();
       const tick = now => {
         const dt = Math.min(32, Math.max(4, now - last)) / 16.667;
@@ -783,30 +866,34 @@
         const decay = Math.pow(0.92, dt);
         vx *= decay; vy *= decay;
         view.x += vx * dt; view.y += vy * dt;
-        gestureFrame();
+        paintGesture();
         if (Math.hypot(vx, vy) < 0.35) { inertiaAnim = 0; endGesture(); return; }
         inertiaAnim = requestAnimationFrame(tick);
       };
       inertiaAnim = requestAnimationFrame(tick);
     }
-    function zoomAt(px, py, z) {
+    function zoomAt(px, py, z, update = changedView) {
       z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
       view.x = px - (px - view.x) * z / view.z;
       view.y = py - (py - view.y) * z / view.z;
       view.z = z;
-      changedView();
+      update();
     }
     function changedView(render = drawDry) { edits.reset(); render(); drawWet(); scheduleQuery(); }
-    function pinchState() {
-      const [a, b] = [...touches.values()];
-      return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
-    }
-    // ---------- 双指缩放（外层捕获阶段统一处理） ----------
-    // 不管手指落在纸上、便利贴、图片操作层还是空白桌面，第二根手指一落下就进入双指缩放：
-    // 缩放和平移同时生效，没有起步阈值、不做平滑，手指在哪儿内容就在哪儿。
+    // ---------- 双指平移与缩放（外层捕获阶段统一处理） ----------
     function anchorPinch() {
-      const ps = pinchState();
-      Object.assign(pinch, { rect: root.getBoundingClientRect(), startCx: ps.cx, startCy: ps.cy, startD: ps.d, startX: view.x, startY: view.y, startZ: view.z });
+      const [a, b] = touches.values();
+      pinch = { rect: root.getBoundingClientRect(), scale: NS.createPinchScale(a, b), startZ: view.z,
+        offsetX: (a.x + b.x) / 2 - view.x, offsetY: (a.y + b.y) / 2 - view.y };
+    }
+    function updatePinch(ending) {
+      const [a, b] = touches.values();
+      const scale = pinch.scale(a, b, performance.now(), ending);
+      if (scale === null) gestureFrame();
+      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, pinch.startZ * (scale ?? 1)));
+      view.x = (a.x + b.x) / 2 - pinch.offsetX * (z / pinch.startZ);
+      view.y = (a.y + b.y) / 2 - pinch.offsetY * (z / pinch.startZ);
+      view.z = z;
     }
     // 第一根手指写着字（没抬起）时第二根手指落下：那一笔清除，改成双指缩放（不论隔了多久）。
     // 拇指接触面大，单看大小会被当成手掌：它后落下时同上；它先落下时，另一根手指要在 300ms 内跟上才配对，
@@ -815,11 +902,16 @@
     const downAt = new Map(), bigTouches = new Map();
     function pinchDown(e) {
       if (e.pointerType !== 'touch' || ignored.has(e.pointerId) && !bigTouches.has(e.pointerId)) return;
-      if (!e.target.closest?.('.mkc-wet, .mkc-notes, .mkc-imgedit') || penBusy()) return;
+      if (!e.target.closest?.('.mkc-wet, .mkc-notes, .mkc-imgedit') || pensDown.size) return;
+      // 抬笔后的防误触窗口仍拦截单指操作和大面积接触，但允许两根新落下的手指直接缩放。
+      const big = Math.max(e.width || 0, e.height || 0) > PALM_SIZE;
+      if (big && penBusy()) return;
       const now = performance.now(), p = local(e);
       downAt.set(e.pointerId, now);
-      const big = Math.max(e.width || 0, e.height || 0) > PALM_SIZE;
       const recent = id => now - (downAt.get(id) || 0) < PINCH_PAIR_MS;
+      if (!pinch) {
+        for (const id of touches.keys()) if (ignored.has(id) && !recent(id)) touches.delete(id);
+      }
       if (big) {
         bigTouches.set(e.pointerId, p);
         // 拇指后落下：只要第一根手指还按在屏幕上（哪怕已经写了一段），就配对成双指缩放，那一笔作废。
@@ -830,7 +922,7 @@
       }
       ignored.delete(e.pointerId);
       touches.set(e.pointerId, p);
-      if (pinch) { anchorPinch(); e.stopPropagation(); e.preventDefault(); return; }
+      if (pinch) { e.stopPropagation(); e.preventDefault(); return; }
       if (touches.size < 2) return;
       // 第二根手指：放弃第一根手指开始的书写、拖动、长按、图片或便利贴操作；拖动中的手势会话继续用。
       stopInertia();
@@ -839,7 +931,6 @@
       if (active && touches.has(active.id)) cancelLassoErase();
       if (active && !active.eraser && touches.has(active.id)) { active = null; drawWet(); }
       pan = null;
-      pinch = {};
       anchorPinch();
       beginGesture();
       tools.closePops();
@@ -847,6 +938,7 @@
     }
     function pinchMove(e) {
       if (!bigTouches.has(e.pointerId) && !touches.has(e.pointerId)) return;
+      if (!pinch && ignored.has(e.pointerId) && Math.max(e.width || 0, e.height || 0) > PALM_SIZE) touches.delete(e.pointerId);
       // 同一轮双指手势使用同一个坐标原点，避免写入图层变换后立即强制布局。
       const p = pinch ? { x: e.clientX - pinch.rect.left, y: e.clientY - pinch.rect.top } : local(e);
       if (bigTouches.has(e.pointerId)) bigTouches.set(e.pointerId, p);
@@ -856,16 +948,14 @@
       e.stopPropagation(); e.preventDefault();
       if (touches.size < 2) return;
       lastTouchAt = performance.now();
-      const { cx, cy, d } = pinchState();
-      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, pinch.startZ * d / pinch.startD)), k = z / pinch.startZ;
-      view.x = cx - (pinch.startCx - pinch.startX) * k;
-      view.y = cy - (pinch.startCy - pinch.startY) * k;
-      view.z = z;
+      // 同一帧内的两指坐标到齐后再判定，避免先到的事件误开缩放。
       gestureFrame();
     }
     function pinchUp(e) {
       bigTouches.delete(e.pointerId); downAt.delete(e.pointerId);
       if (!touches.has(e.pointerId)) return;
+      // 快速松手可能早于下一帧，仍要应用最后一次移动，取消时不采纳未确认的缩放。
+      if (pinch && e.type === 'pointerup' && gestureRaf !== null) updatePinch(true);
       touches.delete(e.pointerId);
       lastTouchAt = performance.now();
       if (!pinch) return;
@@ -882,7 +972,7 @@
     root.addEventListener('pointercancel', pinchUp, true);
 
     // ---------- 指针事件 ----------
-    // 防误触：笔在写（以及刚抬笔的一小会儿）时，手掌、手指的触摸全部忽略；接触面积很大的触摸当作手掌；
+    // 防误触：笔在写时忽略所有触摸，刚抬笔时仍忽略单指和手掌；
     // 手掌先落下、笔随后落下时，撤销手掌已经开始的笔画或拖动。被忽略的触摸一直忽略到它抬起。
     // iPad Safari 报告的手指接触宽度常在 20–50px，电容笔的粗笔头也接近，手掌判定要明显大于这个范围。
     const PALM_AFTER_PEN = 600, PALM_SIZE = 80;
@@ -898,7 +988,7 @@
       touches.clear();
       bigTouches.clear(); downAt.clear();
       if (pinch) { pinch = null; endGesture(); }
-      if (pan && ignored.has(pan.id)) pan = null;
+      if (pan && ignored.has(pan.id)) cancelPan();
       if (active && ignored.has(active.id)) cancelLassoErase();
       if (active && ignored.has(active.id)) { if (active.eraser) endErase(); else { active = null; drawWet(); } }
     }
@@ -931,11 +1021,11 @@
     function abandonPointer(id) {
       if (active && !active.eraser && active.id === id) { active = null; drawWet(); }
       cancelTempErase();
-      if (pan && pan.id === id) pan = null;
+      if (pan && pan.id === id) cancelPan();
       pageAddsEl?.classList.remove('writing');
     }
     function onDown(e) {
-      if (inertiaAnim) { stopInertia(); endGesture(); }
+      if (inertiaAnim || wheelEnd) { stopInertia(); endGesture(); }
       if (e.pointerType === 'pen') { pensDown.add(e.pointerId); rejectTouches(); }
       else if (isPalm(e)) { ignored.add(e.pointerId); return; }
       if (e.pointerType !== 'touch') settleStale(e);
@@ -1013,7 +1103,7 @@
         if (anchorDrag.owns(e.pointerId)) anchorDrag.cancel();
         ignored.add(e.pointerId);
         touches.delete(e.pointerId);
-        if (pan?.id === e.pointerId) pan = null;
+        if (pan?.id === e.pointerId) cancelPan();
         if (active?.id === e.pointerId && !active.eraser) { active = null; drawWet(); }
         return;
       }
@@ -1057,6 +1147,7 @@
       if (wasDismiss) { ignored.delete(e.pointerId); return; }
       if (ignored.delete(e.pointerId)) return;
       if (pan && e.pointerId === pan.id) {
+        if (e.type !== 'pointerup') return cancelPan();
         const curPan = pan;
         pan = null;
         if (curPan.moving) {
@@ -1097,29 +1188,53 @@
     wet.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
     root.addEventListener('selectstart', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
     wet.addEventListener('dblclick', e => e.preventDefault());
-    let wheelEnd = 0;
-    wet.addEventListener('wheel', e => {
-      e.preventDefault();
-      const p = local(e);
-      // 触控板、滚轮也走手势画面：连续滚动时只做整体变换，停下约 150ms 后重画。
-      beginGesture();
-      if (e.ctrlKey || e.metaKey) {
-        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.z * Math.exp(-e.deltaY * 0.01)));
-        view.x = p.x - (p.x - view.x) * z / view.z; view.y = p.y - (p.y - view.y) * z / view.z; view.z = z;
-      } else { view.x -= e.deltaX; view.y -= e.deltaY; }
+    // 触控板、滚轮也走手势画面，缺少结束事件时用 150ms 停顿收尾。
+    function wheelFrame() {
       gestureFrame();
       clearTimeout(wheelEnd);
       wheelEnd = setTimeout(endGesture, 150);
+    }
+    wet.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (pinch || active || pan) return;
+      stopInertia();
+      beginGesture();
+      if (e.ctrlKey || e.metaKey) {
+        const p = local(e);
+        zoomAt(p.x, p.y, view.z * Math.exp(-e.deltaY * 0.01), wheelFrame);
+      } else {
+        view.x -= e.deltaX; view.y -= e.deltaY;
+        wheelFrame();
+      }
     }, { passive: false });
     // Safari 的触控板捏合手势（触屏设备由 pointer 独占，最近 1 秒内有过触屏一律跳过，彻底避免双重缩放）。
-    let gestureZoom = 1, lastTouchAt = 0;
-    wet.addEventListener('gesturestart', e => { e.preventDefault(); if (touches.size > 0 || performance.now() - lastTouchAt < 1000) return; gestureZoom = view.z; });
-    wet.addEventListener('gesturechange', e => { e.preventDefault(); if (touches.size > 0 || performance.now() - lastTouchAt < 1000) return; const p = local(e); zoomAt(p.x, p.y, gestureZoom * e.scale); });
+    let gestureZoom = 0, lastTouchAt = -Infinity;
+    const canPinchTrackpad = () => !active && !pan && !touches.size && performance.now() - lastTouchAt >= 1000;
+    wet.addEventListener('gesturestart', e => { e.preventDefault(); gestureZoom = canPinchTrackpad() ? view.z : 0; });
+    wet.addEventListener('gesturechange', e => {
+      e.preventDefault();
+      if (!gestureZoom || !canPinchTrackpad()) return;
+      const p = local(e);
+      stopInertia();
+      beginGesture();
+      zoomAt(p.x, p.y, gestureZoom * e.scale, wheelFrame);
+    });
+    wet.addEventListener('gestureend', e => {
+      e.preventDefault();
+      if (gestureZoom && wheelEnd) endGesture();
+      gestureZoom = 0;
+    });
 
     let spaceDown = false;
     // 快捷键只在画布上生效：焦点在画布里，或没有落在任何可编辑元素上（点画布后焦点在 body）。
     function onKey(e) {
       const target = e.target;
+      if (e.key === 'Escape' && e.type === 'keydown' && writingBtn.getAttribute('aria-expanded') === 'true' &&
+          (target === writingBtn || root.contains(target) || target === global.document?.body)) {
+        tools.closePops();
+        writingBtn.focus({ preventScroll: true });
+        return;
+      }
       const onCanvas = root.contains(target) || target === global.document?.body || target === global.document?.documentElement;
       if (!onCanvas || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
       if (e.key === 'Escape') anchorDrag.cancel();
@@ -1135,11 +1250,11 @@
     global.addEventListener('keyup', onKey);
 
     // ---------- 按钮 ----------
-    for (const b of slotted) b.addEventListener('click', () => {
-      if (b === fingerBtn) setFingerDraws(!fingerDraws, true); else if (b === undoBtn) undo(); else redo();
-    });
-    root.addEventListener('click', e => {
+    for (const b of slotted) b.addEventListener('click', onRootClick);
+    function onRootClick(e) {
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'writing') return tools.toggleWriting();
+      if (writingBtn.getAttribute('aria-expanded') === 'true' && !e.target.closest('.mkc-writing-pop')) tools.closePops();
       if (act === 'finger') setFingerDraws(!fingerDraws, true);
       else if (act === 'note') { if (!readOnly) notes.create(); }
       // 直接导入；点画布上的图片即可选中调整。
@@ -1148,7 +1263,8 @@
       else if (act === 'redo') redo();
       else if (act === 'zoom-in') zoomAt(width / 2, height / 2, view.z * 1.25);
       else if (act === 'zoom-out') zoomAt(width / 2, height / 2, view.z / 1.25);
-    });
+    }
+    root.addEventListener('click', onRootClick);
 
     let toastTimer = 0;
     function toast(text) {
@@ -1181,7 +1297,7 @@
       syncAnchorPermissions();
       edits.reset();
       root.classList.toggle('mkc-is-readonly', readOnly);
-      [...$$('.mkc-toolbar button'), undoBtn, redoBtn, fingerBtn].forEach(b => { b.disabled = readOnly || b.hasAttribute('data-soon'); });
+      [...$$('.mkc-toolbar button'), undoBtn, redoBtn, fingerBtn, writingBtn].forEach(b => { b.disabled = readOnly || b.hasAttribute('data-soon'); });
       if (readOnly) { active = null; tools.closePops(); drawWet(); images.exit(); }
     }
 
@@ -1310,6 +1426,71 @@
       drawDry();
     });
 
+    // 外部变更只替换涉及的元素，不重建编辑器，不触发布局回写或本地撤销记录。
+    let disposed = false, applyingExternal = false, refreshTimer = 0;
+    function idle(forChange = true) {
+      return !disposed && !shared.inkBusy && !pan && !pinch && !sessions.active && !images.importing &&
+        !edits.natural.pending && !persistence.unsavedCount && !notes.pendingCount &&
+        (!forChange || (!edits.selecting && !root.querySelector('textarea:focus, input:focus, [contenteditable]:focus')));
+    }
+    function repaintExternal() {
+      clearTimeout(refreshTimer);
+      if (disposed) return;
+      if (shared.inkBusy) { refreshTimer = setTimeout(repaintExternal, 100); return; }
+      drawDry();
+    }
+    async function prepareExternal({ items, header }) {
+      if (!idle()) return null;
+      const revision = mutationRevision;
+      const layout = header?.layout && NS.normalizeLayout(header.layout);
+      const ids = new Set(items.map(item => item.elementId));
+      const rows = items.filter(item => !item.deleted);
+      const entries = [];
+      // 大批量笔画分段交给 Worker，输入恢复时不再占用后续队列。
+      for (let i = 0; i < rows.length; i += 32) {
+        entries.push(...await toEntries(rows.slice(i, i + 32)));
+        if (!idle() || revision !== mutationRevision) return null;
+      }
+      if (entries.length !== rows.length) return false;
+      return () => {
+        if (disposed) return;
+        querySeq++;
+        if (ids.size) {
+          // 撤销旧版本的图片移动、笔迹变换等会覆盖其他端的后续修改。
+          const touched = e => ids.has(e.elementId);
+          for (const stack of [history, redoStack]) {
+            for (let i = stack.length - 1; i >= 0; i--) {
+              const step = stack[i];
+              if (ids.has(step.imageEdit) || ids.has(step.note) || step.added?.some(touched) ||
+                  step.removed?.some(touched)) stack.splice(i, 1);
+            }
+          }
+          removeIds(ids);
+          overview.put(entries);
+          const rect = loaded || viewRect();
+          const nearby = entries.filter(({ element: { bounds: b, version } }) => {
+            const counter = Number(version.split('@')[0]);
+            if (Number.isSafeInteger(counter)) clock = Math.max(clock, counter);
+            return b.maxX >= rect.minX && b.minX <= rect.maxX && b.maxY >= rect.minY && b.minY <= rect.maxY;
+          });
+          if (nearby.length) cacheEntries(nearby);
+          if (ids.has(images.selected) && !cache.get(images.selected)?.image) images.exit();
+        }
+        if (header) {
+          pages.replace(layout);
+          ({ pages: _p, anchors: _a, ...layoutExtra } = layout || {});
+          anchors = (layout?.anchors || []).map(a => ({ ...a }));
+          if (!anchors.some(a => a.id === activeAnchorId)) activeAnchorId = '';
+          renderAnchors();
+          paper = NS.paperOf(header);
+          root.classList.toggle('mkc-dark-paper', NS.isDarkPaper(paper.background));
+          overview.relayout();
+        }
+        if (!contains(loaded, viewRect())) scheduleQuery();
+        repaintExternal();
+      };
+    }
+
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
     observer?.observe(root);
     global.addEventListener('resize', resize);
@@ -1322,6 +1503,22 @@
 
     return {
       setReadOnly,
+      closePops: tools.closePops,
+      idle, prepareExternal,
+      // 新笔仍可采集和暂存，抬笔后的补页和保存排在本地事务之后。
+      orderWritesAfter(transaction) {
+        applyingExternal = true;
+        return enqueue(async () => {
+          try { await transaction; } catch { /* 由调用方处理失败 */ }
+          finally { applyingExternal = false; }
+        });
+      },
+      canStartInk(e) {
+        if (e.target !== wet || (tools.tool !== 'pen' && tools.tool !== 'highlighter') ||
+            performance.now() < tempEraseStickyUntil) return false;
+        const p = local(e);
+        return !hitAnchor(p) && !images.entryAt(p);
+      },
       locate(target) {
         resize();
         const next = NS.searchView(target, anchors, width, height, MIN_ZOOM, MAX_ZOOM);
@@ -1339,12 +1536,30 @@
       /** 宿主页面左上角的按钮宽度变了（例如改名）时调用，重新摆放顶部工具栏。 */
       relayout: () => tools.layout(),
       /** 等待所有排队中的写入完成（切换画布、关闭前调用）；有暂未写入的操作时再试一次。 */
-      flush: persistence.flush,
+      async flush() {
+        if (images.importing) await images.importing;
+        const saved = await persistence.flush();
+        if (!saved.success || !edits.natural.pending) return saved;
+        // 松手后惯性和滚轮收尾仍占用手势。退出时先结束它们，让屏外的待美化笔迹写完。
+        if (inertiaAnim || wheelEnd) { stopInertia(); endGesture(); }
+        await edits.natural.flush();
+        const result = await persistence.flush();
+        return edits.natural.pending ? { ...result, success: false, pendingOperations: result.pendingOperations + 1 } : result;
+      },
       canLeaveDraft: persistence.canLeaveDraft,
-      get unsavedCount() { return persistence.unsavedCount + notes.pendingCount + Number(!!active); },
+      get unsavedCount() { return persistence.unsavedCount + notes.pendingCount + Number(!!active) + Number(!!images.importing) + Number(edits.natural.pending); },
       destroy() {
+        disposed = true;
+        clearTimeout(refreshTimer);
         querySeq++;
-        edits.reset(); overview.dispose(); gesture.end();
+        root.removeEventListener('click', onRootClick);
+        root.removeEventListener('pointerdown', pinchDown, true);
+        root.removeEventListener('pointermove', pinchMove, true);
+        root.removeEventListener('pointerup', pinchUp, true);
+        root.removeEventListener('pointercancel', pinchUp, true);
+        edits.natural.dispose(); edits.reset(); overview.dispose(); gesture.end();
+        clearTimeout(wheelEnd);
+        cancelGestureFrame();
         disposeWet();
         persistence.dispose();
         notes.destroy(); images.destroy(); sessions.cancelAll();
@@ -1357,10 +1572,11 @@
         clearTimeout(queryTimer);
         clearTimeout(toastTimer);
 
-        stopInertia(false);
+        stopInertia();
         cancelTempErase();
         cancelAnimationFrame(anchorAnim);
         for (const b of slotted) b.remove();
+        for (const c of [dry, wet, notes.canvas]) c.width = c.height = 0;
         root.innerHTML = '';
         root.classList.remove('mkc', 'mkc-is-readonly', 'mkc-dark-paper');
       },

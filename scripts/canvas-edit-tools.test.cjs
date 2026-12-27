@@ -146,9 +146,136 @@ test('编辑工具不接管普通笔和只读输入，双指打断、指针取�
   await pending;
   assert.equal(bar.hidden, true);
   tools.tool = 'lasso';
+  ctx.toast = message => assert.fail('圈选空白处不应弹出提示：' + message);
   edit.down(e, a);
+  edit.move({ ...e, x: 40, y: 30 });
+  edit.move({ ...e, x: 40, y: 60 }, true);
+  await pending;
+  assert.equal(preview.children.length, 0);
   assert.match(bar.innerHTML, /自由圈选/);
+  assert.match(bar.innerHTML, /矩形框选/);
   assert.doesNotMatch(bar.innerHTML, /剪切/);
+});
+
+test('前一笔的美化任务已排队时，后一笔仍须等新的停笔计时结束', async () => {
+  const timers = new Set(), queued = [], batches = [];
+  const context = vm.createContext({
+    document: { createElement: () => ({ addEventListener() {} }), createElementNS: () => ({ setAttribute() {} }) },
+    setTimeout(fn, ms) { assert.equal(ms, 600); timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  vm.runInContext(fs.readFileSync(path.join(dir, 'canvas-edit-tools.js'), 'utf8'), context);
+  const cache = new Map();
+  const { natural } = context.MemoKeepCanvas.mountEditTools({
+    root: { append() {} }, cache, enqueue: fn => queued.push(fn),
+    ink: { restyle(items) { batches.push([...items]); return items.map(() => null); } },
+  }, { natural: { auto: true, strength: 50 } });
+  function write(id) {
+    const element = { elementId: id, version: 1, payload: id };
+    cache.set(id, { element });
+    natural.add({ added: [element] });
+  }
+  function expire() {
+    assert.equal(timers.size, 1);
+    const [fn] = timers;
+    timers.delete(fn);
+    fn();
+  }
+  write('a');
+  expire();
+  write('b');
+  await queued.shift()();
+  assert.deepEqual(batches, []);
+  expire();
+  await queued.shift()();
+  assert.deepEqual(batches, [['a', 'b']]);
+  assert.equal(natural.pending, false);
+});
+
+function penEdits() {
+  const node = () => ({
+    addEventListener(name, handle) { this[name] = handle; }, querySelector() { return this; },
+    append() {}, setAttribute() {}, replaceChildren() {}, insertAdjacentHTML() {},
+  });
+  const context = vm.createContext({ clearTimeout, setTimeout, document: { createElement: node, createElementNS: node } });
+  for (const file of ['tools', 'canvas-viewport', 'canvas-edit-tools']) {
+    vm.runInContext(fs.readFileSync(path.join(dir, file + '.js'), 'utf8'), context);
+  }
+  const api = context.MemoKeepCanvas;
+  const element = { elementId: 'raw', version: 1, kind: 'stroke', payload: 0, bounds: { minX: 60, minY: 40, maxX: 80, maxY: 60 } };
+  const full = new Map([['raw', { element }]]), cache = new Map(full), writes = [], history = [];
+  const tools = { tool: 'lasso', natural: { auto: true, strength: 50 } };
+  let bar, pending = Promise.resolve(), id = 1;
+  const ctx = {
+    root: { append(svg, el) { bar = el; } }, sessions: api.createSessions(),
+    view: { x: 0, y: 0, z: 1 }, local: e => e, toWorld: p => p,
+    visible: [...cache.values()], cache, overview: { get: (key, version) => full.get(key)?.element.version === version && full.get(key) },
+    enqueue: fn => (pending = pending.then(fn)), newId: () => String(++id), nextVersion: () => id,
+    removeIds(ids) { for (const key of ids) { cache.delete(key); full.delete(key); } },
+    addEntries(entries) { for (const en of entries) { cache.set(en.element.elementId, en); full.set(en.element.elementId, en); } },
+    drawDry() {}, write: ops => writes.push(ops), record: step => history.push(step),
+    ink: {
+      render: () => [{ polygon: [60, 40, 80, 40, 80, 60] }],
+      restyle: ([value], strength) => [value === strength ? null : { bytes: strength, bounds: [60, 40, 80, 60] }],
+    },
+  };
+  const edit = api.mountEditTools(ctx, tools, null, list => list.map(element => ({ element })));
+  const click = id => bar.click({ target: { closest: () => ({ dataset: { edit: id } }) } });
+  return {
+    ctx, tools, element, full, writes, history, edit, click, wait: () => pending,
+    select() {
+      click('rect');
+      edit.down({ pointerId: 1 }, a);
+      edit.move({ pointerId: 1, ...b }, true);
+      return pending;
+    },
+  };
+}
+
+test('停笔前快速平移，整板中仍存在的笔迹可自动美化，撤销和换版的笔迹不复活', async () => {
+  for (const state of ['offscreen', 'undone', 'replaced']) {
+    const { ctx, element, full, writes, edit } = penEdits();
+    const step = { added: [element], removed: [] };
+    edit.natural.add(step);
+    ctx.cache.clear();
+    if (state === 'undone') full.clear();
+    if (state === 'replaced') full.set('raw', { element: { ...element, version: 2 } });
+    await edit.natural.flush();
+    assert.equal(edit.natural.pending, false);
+    assert.equal(writes.length, state === 'offscreen' ? 1 : 0, state);
+    assert.equal(step.added[0].payload, state === 'offscreen' ? 50 : 0);
+  }
+});
+
+test('套索点美化后立即完成、换工具或重排，保留已确认的写入且不重开选框', async () => {
+  for (const action of ['close', 'pen', 'resize', 'readonly', 'destroy', 'remove']) {
+    const { ctx, tools, edit, select, click, wait, writes, history } = penEdits();
+    await select();
+    assert.equal(edit.selecting, true);
+    click('natural');
+    await Promise.resolve(); // Worker 已开始，结果未返回。
+    if (action === 'pen') tools.tool = 'pen';
+    if (action === 'readonly') ctx.readOnly = true;
+    if (action === 'destroy') ctx.disposed = true;
+    if (action === 'remove') ctx.removeIds(['raw']);
+    if (action === 'close') click('close'); else edit.reset();
+    await wait();
+    assert.equal(writes.length, ['close', 'pen', 'resize'].includes(action) ? 1 : 0, action);
+    assert.equal(history.length, writes.length);
+    assert.equal(edit.selecting, false);
+  }
+});
+
+test('套索连续点击美化和恢复时，后一个操作使用前一个的新 ID', async () => {
+  const { select, click, wait, writes, history } = penEdits();
+  await select();
+  click('natural');
+  click('original');
+  await wait();
+  assert.equal(writes.length, 2);
+  assert.equal(history[0].added[0].payload, 50);
+  assert.equal(history[1].removed[0], history[0].added[0]);
+  assert.equal(history[1].added[0].payload, 0);
 });
 
 test('圈擦和套索精确命中轮廓，空角、损坏笔迹和非笔迹不删除，支持便利贴偏移', async () => {

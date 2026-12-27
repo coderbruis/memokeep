@@ -258,7 +258,14 @@
         const created = await env.createNoteTab({ kind: 'knowledge', libraryId: library.id, tagId: env.newNoteFileDestination?.tagId, title: requestedTitle, fileType });
         if (created) {
           config.$('#newNoteNameDialog').close();
-          env.requestAnimationFrame(() => { config.$('#inlineMarkdownNoteTitle')?.focus(); config.$('#inlineMarkdownNoteTitle')?.select(); });
+          if (state.editor.editingMarkdownDocumentId !== created.id) return;
+          if (created.metadata.editorMode === 'note') {
+            config.$('#noteRichEditor .ql-editor[contenteditable="true"]')?.focus({ preventScroll: true });
+          } else {
+            const title = config.$('#inlineMarkdownNoteTitle');
+            title?.focus();
+            title?.select();
+          }
         }
       } finally { submit.disabled = false; submit.textContent = '创建'; }
     }

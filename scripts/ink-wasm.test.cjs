@@ -157,3 +157,66 @@ test('快速两点划线补足笔腹，预览和落盘同形，旧格式回放�
   const dot = handle({ ...request, op: 'preview', points: points.slice(0, 6) }).result.polygon;
   assert.ok(height(dot) >= 2);
 });
+
+test('美化只影响显示轨迹，重调、移动、换色与部分擦除后保留原迹', async () => {
+  const handle = await core();
+  const run = request => {
+    const { result } = handle(request);
+    assert.ifError(result.error);
+    return result;
+  };
+  const points = line(65);
+  for (let i = 0; i < 65; i++) points[i * 6 + 1] = i % 2 ? .1875 : -.1875;
+  const raw = run({ op: 'commit', style: PEN, points, minDistance: 0 }).strokes[0].bytes;
+  const style = (bytes, strength) => run({ op: 'restyle', payloads: [bytes], strength }).strokes[0];
+  const { bytes, bounds } = style(raw, 80);
+  const render = input => run({ op: 'render', payloads: [input] }).strokes[0];
+  assert.notDeepEqual(render(bytes).polygon, render(raw).polygon);
+  assert.equal(render(bytes).color, PEN.color);
+  const styled = (await load()).decodeStroke(bytes);
+  try { assert.equal(styled.strength, 80); } finally { styled.free(); }
+  assert.ok(bounds.every(Number.isFinite));
+  assert.equal(style(bytes, 80), null);
+  assert.equal(style(raw, 0), null);
+  assert.deepEqual(style(bytes, 20), style(raw, 20));
+  assert.deepEqual(style(bytes, 0).bytes, raw);
+  const transform = input => run({ op: 'transform', payloads: [input],
+    change: { dx: 10, dy: 17, scale: 1.5, color: 0xaabcdeff } }).strokes[0];
+  assert.deepEqual(style(transform(bytes).bytes, 0), transform(raw));
+  const items = [{ id: 'styled', bytes }], circles = new Float64Array([32, 0]);
+  assert.deepEqual(run({ op: 'hit', items, circles, tolerance: 0 }).ids, ['styled']);
+  const [cut] = run({ op: 'erase', items, circles, r: 4 }).changes;
+  assert.equal(cut.pieces.length, 2);
+  const kept = cut.pieces.map(piece => style(piece.bytes, 0));
+  assert.ok(kept[0].bounds[2] < 32 && kept[1].bounds[0] > 32);
+  assert.equal(style(kept[0].bytes, 80).bytes[1], 80);
+  for (const strength of [-1, .5, NaN, 101, 256]) {
+    assert.match(handle({ op: 'restyle', payloads: [raw], strength }).result.error, /强度/);
+  }
+});
+
+test('细圆珠笔开启书写防抖后，美化仍能减弱连续波浪，保留 v2 原迹和跨版本可见范围', async () => {
+  const handle = await core(), wasm = await load();
+  const points = flat(Array.from({ length: 121 }, (_, i) => ({
+    x: i * .8, y: .58 * Math.sin(i * .55), pressure: .5, t: i * 8,
+  })));
+  const request = { style: { ...PEN, tool: 3, width: 1.1, flags: 4 }, points, gain: 0, stabilization: .5, minDistance: .5 };
+  const preview = () => handle({ ...request, op: 'preview' }).result.polygon;
+  const live = preview();
+  const raw = handle({ ...request, op: 'commit' }).result.strokes[0];
+  const style = (bytes, strength) => handle({ op: 'restyle', payloads: [bytes], strength }).result.strokes[0];
+  function deviation(bytes) {
+    const s = wasm.decodeStroke(bytes);
+    try {
+      const ys = s.points.filter((_, i) => i % 6 === 1);
+      return Math.sqrt(ys.reduce((sum, y) => sum + y * y, 0) / ys.length);
+    } finally { s.free(); }
+  }
+  const medium = style(raw.bytes, 50), strong = style(medium.bytes, 100);
+  assert.deepEqual(medium.bytes, Uint8Array.of(2, 50, ...raw.bytes));
+  assert.deepEqual(medium.bounds, raw.bounds);
+  assert.ok(deviation(medium.bytes) < deviation(raw.bytes) * .6);
+  assert.ok(deviation(strong.bytes) < deviation(medium.bytes) * .8);
+  assert.deepEqual(style(strong.bytes, 0), raw);
+  assert.deepEqual(preview(), live);
+});

@@ -132,6 +132,7 @@
               <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
             </div>
           </div>
+          <span class="mk-canvas-slot" data-slot="writing"></span>
         </div>
         <div class="mk-canvas-stage"></div>`;
     const $ = sel => container.querySelector(sel);
@@ -174,11 +175,67 @@
 
     // 每次打开或关闭都领一个序号；等上一张画布保存期间用户又点了别的，过时的那次不再挂载或收起。
     let nav = 0;
-    async function open(info) {
+    let publishing;
+    function session(target, info) {
+      const idle = forChange => editor === target && !publishing && !exporting && !dialogOpen &&
+        !$('.mk-canvas-rename') && target.idle(forChange);
+      return {
+        canvasId: info.canvasId, idle,
+        async prepare(change) {
+          if (!idle()) return null;
+          const publish = await target.prepareExternal(change);
+          if (!publish || !idle()) return publish === false ? false : null;
+          return async commit => {
+            if (!idle()) return false;
+            // 仅在本地事务期间保护旧选区。网络、解码和读取均在这之前完成。
+            // 新笔画仍直接进入湿墨层，已有元素不能从旧位置开始变换。
+            const protect = e => {
+              if (e.type === 'keydown') {
+                if (!['Delete', 'Backspace'].includes(e.key) && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')) return;
+                if (!container.contains(e.target) && e.target !== doc.body && e.target !== doc.documentElement) return;
+              } else if (e.target.closest('.mk-canvas-back') || (e.type === 'pointerdown' && target.canStartInk(e))) return;
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            };
+            const events = ['pointerdown', 'click', 'beforeinput'];
+            for (const type of events) container.addEventListener(type, protect, true);
+            global.addEventListener('keydown', protect, true);
+            try {
+              publishing = commit().then(saved => {
+                if (!saved) return false;
+                publish();
+                if (change.header) {
+                  Object.assign(current, change.header);
+                  $('.mk-canvas-title').textContent = current.title;
+                }
+                return true;
+              });
+              await target.orderWritesAfter(publishing);
+              return await publishing;
+            } finally {
+              publishing = null;
+              for (const type of events) container.removeEventListener(type, protect, true);
+              global.removeEventListener('keydown', protect, true);
+            }
+          };
+        },
+      };
+    }
+    async function open(info, byId = false) {
       const observer = NS.sessionObserver;
-      if (!observer) return mount(info);
-      await observer.enter();
-      try { return await mount(info); } finally { observer.ready(); }
+      if (!observer && !byId) return mount(info);
+      const request = ++nav;
+      if (observer) await observer.enter();
+      try {
+        // 等待期间可能刚应用了改名、布局变更或删除，不能使用列表中的旧快照。
+        let fresh;
+        try { fresh = (await store.listCanvases()).find(c => c.canvasId === info.canvasId); }
+        catch (error) { toast(`画布列表读取失败：${error.message}`, true); return false; }
+        if (request !== nav) return false;
+        if (!fresh) { toast('这张画布已被删除', true); return false; }
+        Object.assign(info, fresh);
+        return await mount(info);
+      } finally { observer?.ready(); }
     }
     async function mount(info) {
       if (noWasm) { toast(NO_WASM_NOTICE, true); return false; }
@@ -201,19 +258,21 @@
         store: protectedStore, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
         // 布局保存后同步到画布信息（和列表共用同一个对象），再次打开时用最新的页面和定位点。
         onLayout: layout => { info.layout = layout; },
-        // 撤销 / 重做和手指书写放进顶栏。
-        slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]') },
+        slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]'), writing: $('[data-slot="writing"]') },
         onError: error => {
           if (error.code === 'CANVAS_READ_ONLY') { editor?.setReadOnly(true); toast('这张画布已变为只读：免费版可写 3 张画布'); }
           else toast(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `画布保存失败，请重试：${error.message}`, true);
         },
       });
+      NS.sessionObserver?.opened?.(session(editor, info));
       options.onOpen?.(info);
       return true;
     }
     async function close(my = ++nav) {
       setExportMenu(false);
       const leaving = editor;
+      if (publishing) await publishing.catch(() => {});
+      if (my !== nav || editor !== leaving) return false;
       if (leaving && (!await saved(leaving) || leaving.unsavedCount)) {
         if (my !== nav || !await leaving.canLeaveDraft?.() || my !== nav) return false;
         if (!global.confirm('画布未写入资料库。保留本机草稿并离开？下次打开这张画布时可恢复，取消则留在这里重试。')) return false;
@@ -236,14 +295,9 @@
     }
     /** 按编号打开：画布信息从存储的列表里取。 */
     async function openById(id, target) {
-      const request = ++nav;
-      if (current?.canvasId === id) { if (target) editor.locate(target); return true; }
-      let list;
-      try { list = await store.listCanvases(); } catch (error) { toast(`画布列表读取失败：${error.message}`, true); return false; }
-      if (request !== nav) return false;
-      const info = list.find(c => c.canvasId === id);
-      if (!info) { toast('这张画布已被删除', true); return false; }
-      if (!await open(info)) return false;
+      if (current?.canvasId === id) { ++nav; if (target) editor.locate(target); return true; }
+      const info = { canvasId: id };
+      if (!await open(info, true)) return false;
       if (target && current === info) editor.locate(target);
       return true;
     }
@@ -270,6 +324,10 @@
       const format = event.target.closest('[data-format]')?.dataset.format;
       if (format) exportCurrent(format);
     });
+    $('.mk-canvas-bar').addEventListener('click', event => {
+      if (event.target.closest('[data-act="writing"]')) setExportMenu(false);
+      else if ($('.mkc-writing-pop.on')) editor?.closePops();
+    }, true);
     container.addEventListener('pointerdown', event => { if (!event.target.closest('.mk-canvas-export')) setExportMenu(false); });
     // Safari 的捏合手势：编辑页里一律不让它缩放网页（画布缩放由编辑器自己处理）。
     for (const type of ['gesturestart', 'gesturechange']) container.addEventListener(type, event => event.preventDefault(), { passive: false });

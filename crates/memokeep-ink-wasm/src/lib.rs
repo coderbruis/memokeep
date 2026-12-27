@@ -61,7 +61,7 @@ pub struct EncodedStroke(Encoded);
 
 #[wasm_bindgen]
 impl EncodedStroke {
-    /// v1 二进制，写进元素的 `payload`。
+    /// 笔迹二进制，写进元素的 `payload`。
     #[wasm_bindgen(getter)]
     pub fn bytes(&self) -> Vec<u8> {
         self.0.bytes.clone()
@@ -77,11 +77,15 @@ impl EncodedStroke {
 #[wasm_bindgen]
 pub struct DecodedStroke {
     style: StrokeStyle,
+    strength: u8,
     points: Vec<f64>,
 }
 
 #[wasm_bindgen]
 impl DecodedStroke {
+    #[wasm_bindgen(getter)]
+    pub fn strength(&self) -> u8 { self.strength }
+
     #[wasm_bindgen(getter)]
     pub fn style(&self) -> StrokeStyle {
         self.style
@@ -131,7 +135,22 @@ pub fn commit_stroke(style: &StrokeStyle, points: &[f64], min_distance: f64) -> 
 #[wasm_bindgen(js_name = decodeStroke)]
 pub fn decode_stroke(bytes: &[u8]) -> Result<DecodedStroke, JsError> {
     let s = memokeep_ink::decode(bytes).map_err(js_err)?;
-    Ok(DecodedStroke { style: StrokeStyle(flat::header_of(&s)), points: flat::points_of(&s) })
+    let (_, strength) = memokeep_ink::natural::original(bytes).map_err(js_err)?;
+    Ok(DecodedStroke { style: StrokeStyle(flat::header_of(&s)), strength, points: flat::points_of(&s) })
+}
+
+/// 平移、缩放和换色均变换原迹，再复用同一美化强度。
+#[wasm_bindgen(js_name = decodeOriginal)]
+pub fn decode_original(bytes: &[u8]) -> Result<DecodedStroke, JsError> {
+    let (raw, strength) = memokeep_ink::natural::original(bytes).map_err(js_err)?;
+    let mut decoded = decode_stroke(raw)?;
+    decoded.strength = strength;
+    Ok(decoded)
+}
+
+#[wasm_bindgen(js_name = restyleStroke)]
+pub fn restyle_stroke(bytes: &[u8], strength: u8) -> Result<Option<EncodedStroke>, JsError> {
+    flat::restyle(bytes, strength).map(|value| value.map(EncodedStroke)).map_err(js_err)
 }
 
 /// 书写中的笔画轮廓（未提交），扁平 `x0, y0, x1, y1, …`。

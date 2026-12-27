@@ -40,6 +40,7 @@
       erase: (items, circles, r) => call({ op: 'erase', items, circles, r }).then(res => res.changes),
       /** 整笔擦除：返回碰到任一圆的笔画 id。 */
       hit: (items, circles, tolerance) => call({ op: 'hit', items, circles, tolerance }).then(r => r.ids),
+      restyle: (payloads, strength) => call({ op: 'restyle', payloads, strength }).then(r => r.strokes),
       transform: (payloads, change) => call({ op: 'transform', payloads, change }).then(r => r.strokes),
       terminate() { failAll('笔迹核心已关闭'); worker.terminate(); },
     };

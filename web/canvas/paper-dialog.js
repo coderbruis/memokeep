@@ -225,13 +225,21 @@
         }
         else if (button.hasAttribute('data-folder-confirm')) {
           const inp = $('.mk-folder-inline-inp');
-          const clean = String(inp?.value || '').trim().replace(/^\/+|\/+$/g, '');
-          if (!clean) { inp?.focus(); return; }
+          let clean;
+          try {
+            clean = NS.normalizeOrganization({ folder: inp.value }).folder;
+            if (!clean) throw new Error('请输入目录名称');
+            onCreateFolder?.(clean);
+          } catch (error) {
+            inp.setCustomValidity(error.message);
+            inp.reportValidity();
+            inp.setCustomValidity('');
+            return;
+          }
           if (!folderList.includes(clean)) folderList.push(clean);
           selectedFolder = clean;
           addingFolder = false;
           if (inp) inp.value = '';
-          onCreateFolder?.(clean);
         }
         else if (button.dataset.expand) expandMode = button.dataset.expand;
         else if (button.dataset.color) state[button.closest('[data-key]').dataset.key] = button.dataset.color;

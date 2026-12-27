@@ -338,10 +338,13 @@ test('增量落笔复用待绘制帧，平移后按最新视口作画', () => {
   assert.equal(frames.length, 1);
   assert.deepEqual(drawn, []);
   frames.shift()();
+  renderer.drawDryIncremental([{ path: 'committed-during-zoom' }]);
+  assert.deepEqual(drawn, ['frame'], '手势中的异步落笔不能画到带旧变换的图层');
+  frames.shift()();
   scene.gesture.active = false;
   shared.view = { x: 3, y: 5, z: 4 };
   renderer.drawDryIncremental([{ path: 'new' }]);
-  assert.deepEqual(drawn, ['frame', 'new']);
+  assert.deepEqual(drawn, ['frame', 'frame', 'new']);
   assert.deepEqual(transforms, [[8, 0, 0, 8, 6, 10]]);
 });
 
@@ -718,6 +721,58 @@ test('缩放、画布尺寸和待提交图层变化后回退全层绘制', () =>
     assert.equal(f.clips.length, 0);
     assert.equal(f.depth(), 0);
   }
+});
+
+test('落库或取消清空湿墨后，平移与下一次落笔不重复清屏，悬停仍会清除', () => {
+  const f = wetInkFixture({ livePreview: () => [29, 49, 31, 49, 30, 51] });
+  f.shared.active = null;
+  f.scene.committing.push(f.stroke);
+  f.drawWet(true);
+  f.scene.committing.pop();
+  f.drawWet(true);
+  assert.equal(f.cleared.length, 1, '落库时清除上一笔');
+  f.shared.view.x++;
+  f.drawWet(); f.frame();
+  const before = f.paints();
+  f.shared.active = { ...f.stroke };
+  f.drawWet(true);
+  assert.equal(f.paints(), before + 1, '下一笔立即显墨');
+  assert.equal(f.cleared.length, 1);
+  f.shared.active = null;
+  f.drawWet(); f.frame();
+  f.drawWet(true);
+  assert.equal(f.cleared.length, 2, '取消只清一次');
+  Object.assign(f.scene.tools, { tool: 'eraser', eraser: { size: 16 } });
+  f.scene.hover = { x: 25, y: 30 };
+  f.drawWet(true);
+  f.scene.hover = null;
+  f.drawWet(true);
+  assert.deepEqual(f.cleared.at(-1), [0, 0, f.shared.width, f.shared.height]);
+});
+
+test('上一笔保存期间仍局部更新，裁剪内按原顺序补回相交的半透明笔迹', () => {
+  const triangle = x => [x - 1, 49, x, 51, x + 1, 49];
+  const f = wetInkFixture({ livePreview: ({ points }) => triangle(points.at(-6)) });
+  const pending = x => ({ ...f.stroke, raw: [x, 50, 0.5, 0, 0, 0], polygon: triangle(x), path: { x } });
+  const a = pending(31), b = pending(40), distant = pending(120);
+  f.scene.committing.push(a, distant, b);
+  f.drawWet(true);
+  f.cleared.length = 0;
+  const fills = [];
+  f.scene.wctx.fill = path => fills.push(path);
+  f.move(42);
+  assert.deepEqual(fills, [a.path, b.path, f.stroke.path], '首动立即画，跳过不相交的待提交笔迹');
+  f.tasks(); f.frame();
+  fills.length = 0;
+  f.move(45); f.tasks(); f.frame();
+  assert.deepEqual(fills, [b.path, f.stroke.path]);
+  assert.deepEqual(f.cleared, f.clips, '只能在清除区域内重画，避免重复叠色');
+  assert.equal(f.cleared.length, 2);
+  assert.ok(f.cleared.every(([, , w, h]) => w < 100 && h < 50));
+  assert.equal(f.depth(), 0);
+  f.scene.committing.length = 0;
+  f.drawWet(true);
+  assert.deepEqual(f.cleared.at(-1), [0, 0, f.shared.width, f.shared.height], '落库后移除旧湿墨');
 });
 
 test('实时笔尖直接复用 WASM 的笔压、方向、速度、收尖和提交轮廓', async () => {

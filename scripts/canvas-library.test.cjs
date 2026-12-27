@@ -27,6 +27,24 @@ test('画布创建、整理和重新保存布局互不覆盖，重命名保留�
   assert.deepEqual((await store.listCanvases())[0].layout, next);
 });
 
+test('改名与删除目录只改归属，子目录保留，同名前缀与已有目录不被覆盖', async () => {
+  const store = C.createMemoryCanvasStore();
+  for (const folder of ['工作', '工作/记录', '工作台', '记录']) {
+    await store.createCanvas(folder, folder, null, { folder, tags: ['笔记'], favorite: true });
+  }
+  const before = await store.listCanvases();
+  for (const to of ['工作台', '工作/子目录', '..', '', '/']) {
+    await assert.rejects(store.moveFolder('工作', to));
+  }
+  assert.deepEqual(await store.listCanvases(), before);
+  assert.equal(await store.moveFolder('工作', '归档'), 2);
+  assert.equal(await store.moveFolder('记录', '旧记录'), 1);
+  assert.equal(await store.moveFolder('归档', ''), 2);
+  const renamed = { '工作': '', '工作/记录': '记录', '记录': '旧记录', '工作台': '工作台' };
+  for (const c of before) c.layout.organization.folder = renamed[c.canvasId];
+  assert.deepEqual(await store.listCanvases(), before);
+});
+
 test('正文命中返回元素和位置，修改、删除、限定范围后无过期结果', async () => {
   const store = C.createMemoryCanvasStore();
   await store.createCanvas('c', '图');

@@ -11,7 +11,9 @@
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
 
   const IMAGE_KIND = 'image';
-  const MAX_SIDE = 2048;
+  // 入库分辨率独立于画布缩略图和手势预览。允许高清长截图，单张 RGBA 工作区约 48 MiB。
+  const MAX_SIDE = 8192;
+  const MAX_PIXELS = 4096 * 3072;
   /** 压缩后的上限：笔画和图片一起存在画布库里，单张太大拖慢读取和备份。 */
   const MAX_BYTES = 6 * 1024 * 1024;
   /** 单个资源的上限，与 Rust 版 ASSET_MAX_BYTES 一致。 */
@@ -134,15 +136,30 @@
     return `<image href="${meta.href || meta.src || ''}" x="${-dw / 2}" y="${-dh / 2}" width="${dw}" height="${dh}" preserveAspectRatio="none" transform="${t}"/>`;
   }
 
-  const bytesOfDataUrl = url => Math.floor((url.length - url.indexOf(',') - 1) * 3 / 4);
+  function encode(canvas, type, quality) {
+    return new Promise((resolve, reject) => canvas.toBlob(blob => {
+      if (blob?.size) resolve(blob);
+      else reject(new Error('图片编码失败，请换一张较小的图片'));
+    }, type, quality));
+  }
+
+  // 只在无损编码超限时检查透明度，分条读取，避免再分配一张全尺寸位图。
+  function hasAlpha(ctx, width, height) {
+    for (let y = 0; y < height; y += 128) {
+      const { data } = ctx.getImageData(0, y, width, Math.min(128, height - y));
+      for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return true;
+    }
+    return false;
+  }
 
   /**
-   * 读入用户选的图片文件：缩到长边不超过 MAX_SIDE，透明图保留 PNG、照片用 JPEG。
-   * 返回 { src, nw, nh }；不是图片或太大时抛出带中文说明的错误。
+   * 从已解码的原图绘制，保留截图细节，不将照片定位等原始文件元数据写入画布。
+   * 返回 { src, data, nw, nh }，尺寸与实际存储的图片一致。
    */
   async function prepareFile(file) {
     if (!file || !/^image\//.test(file.type || '')) throw new Error('只能导入图片文件');
     const url = URL.createObjectURL(file);
+    const canvas = global.document.createElement('canvas');
     try {
       const img = await new Promise((resolve, reject) => {
         const i = new Image();
@@ -152,21 +169,37 @@
       });
       const nw0 = img.naturalWidth, nh0 = img.naturalHeight;
       if (!nw0 || !nh0) throw new Error('这张图片无法读取');
-      const s = Math.min(1, MAX_SIDE / Math.max(nw0, nh0));
-      const nw = Math.max(1, Math.round(nw0 * s)), nh = Math.max(1, Math.round(nh0 * s));
-      const canvas = global.document.createElement('canvas');
-      canvas.width = nw; canvas.height = nh;
-      const ctx = canvas.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, nw, nh);
-      const mayBeTransparent = /png|gif|webp|svg/.test(file.type);
-      let src = mayBeTransparent ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88);
-      if (bytesOfDataUrl(src) > MAX_BYTES / 2 && mayBeTransparent) src = canvas.toDataURL('image/webp', 0.9);
-      if (!src.startsWith('data:image/') || bytesOfDataUrl(src) > MAX_BYTES / 2) src = canvas.toDataURL('image/jpeg', 0.85);
-      if (bytesOfDataUrl(src) > MAX_BYTES) throw new Error('图片太大，请换一张较小的图片');
-      // data：给 store.putAsset 的 base64。
-      return { src, data: src.slice(src.indexOf(',') + 1), nw, nh };
-    } finally { URL.revokeObjectURL(url); }
+      let scale = Math.min(1, MAX_SIDE / Math.max(nw0, nh0), Math.sqrt(MAX_PIXELS / (nw0 * nh0)));
+      let type = /^image\/(jpeg|jpg|heic|heif)$/i.test(file.type) ? 'image/jpeg' : 'image/png';
+      for (;;) {
+        const nw = canvas.width = Math.max(1, Math.round(nw0 * scale));
+        const nh = canvas.height = Math.max(1, Math.round(nh0 * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('图片太大，请换一张较小的图片');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, nw, nh);
+        let blob = await encode(canvas, type, 0.94);
+        if (blob.size > MAX_BYTES && type === 'image/png') {
+          // 照片从剪贴板粘贴时也可能是 PNG。优先保留尺寸，透明图不能转成 JPEG。
+          type = hasAlpha(ctx, nw, nh) ? 'image/webp' : 'image/jpeg';
+          blob = await encode(canvas, type, 0.92);
+        }
+        if (blob.size <= MAX_BYTES) {
+          const src = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('这张图片无法读取'));
+            reader.readAsDataURL(blob);
+          });
+          return { src, data: src.slice(src.indexOf(',') + 1), nw, nh };
+        }
+        // WebKit 不支持 WebP 编码时会返回 PNG。始终从原图重采样，避免反复有损压缩。
+        scale *= Math.min(0.85, Math.sqrt(MAX_BYTES / blob.size));
+      }
+    } finally {
+      canvas.width = canvas.height = 0;
+      URL.revokeObjectURL(url);
+    }
   }
 
   Object.assign(NS, { IMAGE_KIND, readImage, imageMeta, drawCanvasImage: drawImage, imageSvg, decodeImage: decoded, loadImage: load, primeImage: prime, imageDataUrl: dataUrl, imageAssetOf: assetOf, prepareImageFile: prepareFile });

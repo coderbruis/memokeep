@@ -15,7 +15,7 @@
     const enc = new TextEncoder();
     const $ = sel => root.querySelector(sel);
     const layer = $('.mkc-imgedit'), sel = $('.mkc-imgsel'), bar = $('.mkc-imgbar'), input = $('.mkc-image-input');
-    let mode = false, selected = null;
+    let mode = false, selected = null, importing = null;
     // 一次拖动（操作层上的移动、缩放、平移，或长按拿起后的移动），同一时间只有一个。
     let drag = null;
     // 长按等待中：{ pointerId, id, at, x, y, timer }。
@@ -94,6 +94,12 @@
     }
     async function importFile(file) {
       if (ctx.readOnly) return;
+      // 连续粘贴时一次只解码一张大图。离开画布前也要等资源入库、元素写入。
+      const task = Promise.resolve(importing).then(() => insertFile(file));
+      importing = task;
+      try { await task; } finally { if (importing === task) importing = null; }
+    }
+    async function insertFile(file) {
       let prepared;
       try { prepared = await NS.prepareImageFile(file); } catch (error) { ctx.toast(error?.message || '这张图片无法导入'); return; }
       const { src, data, nw, nh } = prepared;
@@ -328,6 +334,9 @@
 
     return {
       get mode() { return mode; },
+      get selected() { return selected; },
+      get importing() { return importing; },
+      entryAt,
       /** 正在等长按（这时不切临时橡皮擦）。 */
       get holding() { return !!hold; },
       setMode, exit: () => setMode(false), renderSel, getAsset, invertEdit,
@@ -335,6 +344,7 @@
       pointerDown, pointerMove, pointerUp, visibleImages,
       destroy() {
         cancelHold();
+        root.classList.remove('mkc-image-mode');
         root.removeEventListener('lostpointercapture', lostCapture);
         global.removeEventListener('keydown', onKey);
         global.removeEventListener('paste', onPaste);
