@@ -79,8 +79,10 @@ export function createInkCore(ink) {
     },
     // 编辑已定型的坐标，不能重跑书写防抖、速度和压感。
     transform: ({ payloads, change }) => {
-      const { x = 0, y = 0, dx = 0, dy = 0, scale = 1, color } = change;
-      if (![x, y, dx, dy, scale].every(Number.isFinite) || scale <= 0) throw new Error('无效变换');
+      const { x = 0, y = 0, dx = 0, dy = 0, scale = 1, sx = scale, sy = scale, angle = 0, color, keepWidth = false } = change;
+      if (![x, y, dx, dy, scale, sx, sy, angle].every(Number.isFinite) || sx === 0 || sy === 0) throw new Error('无效变换');
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const widthScale = keepWidth ? 1 : Math.sqrt(Math.abs(sx * sy));
       const strokes = payloads.flatMap(bytes => {
         const decoded = ink.decodeOriginal(bytes);
         try {
@@ -88,11 +90,13 @@ export function createInkCore(ink) {
           try {
             const points = decoded.points;
             for (let i = 0; i < points.length; i += 6) {
-              points[i] = x + (points[i] - x) * scale + dx;
-              points[i + 1] = y + (points[i + 1] - y) * scale + dy;
+              const px = (points[i] - x) * sx;
+              const py = (points[i + 1] - y) * sy;
+              points[i] = x + px * cos - py * sin + dx;
+              points[i + 1] = y + px * sin + py * cos + dy;
             }
             const rgba = color == null ? style.color : (color & 0xffffff00) | (style.color & 255);
-            const moved = withStyle({ tool: style.tool, width: style.width * scale, color: rgba,
+            const moved = withStyle({ tool: style.tool, width: Math.max(0.5, style.width * widthScale), color: rgba,
               flags: style.flags, nibAngle: style.nibAngle, nibFlatness: style.nibFlatness },
             s => take(ink.commitStroke(s, points, 0)));
             const strength = decoded.strength;

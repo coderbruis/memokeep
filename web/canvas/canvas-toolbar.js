@@ -231,7 +231,7 @@
     const canRecognize = typeof ctx.recognizeHandwriting === 'function';
     const savedNatural = savedPens.natural || {};
     const natural = {
-      auto: savedNatural.auto === true, strength: 50,
+      auto: savedNatural.auto === true, autoShape: savedNatural.autoShape === true, strength: 50,
       font: typeof savedNatural.font === 'string' && savedNatural.font || 'hand',
       dynamicBold: savedNatural.dynamicBold === true, uniform: savedNatural.uniform === true,
       language: Object.keys(WORD_LANGUAGES).includes(savedNatural.language) ? savedNatural.language : 'auto',
@@ -250,7 +250,7 @@
     const savePens = () => ctx.writeJson(PENS_KEY, {
       ...pens, customPresets, current: penKey, color, recFold,
       // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
-      natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, strength: natural.strength },
+      natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, autoShape: natural.autoShape, strength: natural.strength },
     });
     // 浓度乘在颜色的透明度上（颜色本身带透明度，存储格式不变）。
     const inked = () => { const c = color >>> 0, a = Math.round((c & 255) * Math.min(1, Math.max(0.2, pens[penKey].ink ?? 1))); return ((c & ~255) | a) >>> 0; };
@@ -346,8 +346,15 @@
       const row = (key, title) => `<label class="mkc-switch-row"><span>${title}</span><input type="checkbox" class="mkc-switch" data-natural="${key}"></label>`;
       const link = (act, title) => `<button type="button" class="mkc-setting-link" data-act="${act}">${title}<span></span></button>`;
       const sparklePen = svg('<path d="M6 21l1-4 10-13a2.3 2.3 0 0 1 3.6 2.8l-10 13L6 21Zm8.5-13.5 3.6 2.8M7 2v6M4 5h6M3.5 10v3M2 11.5h3"/>');
+      const sparkleShape = svg('<rect x="3.5" y="11.5" width="8.5" height="8.5" rx="1.8"/><circle cx="16.5" cy="7.5" r="4"/><path d="M18.5 15v5M16 17.5h5"/>');
       pop.innerHTML = `
-        ${link('pen-natural', sparklePen + '实时字迹美化')}
+        <div class="mkc-writing-menu">
+          ${link('pen-natural', sparklePen + '实时字迹美化')}
+          <label class="mkc-switch-row mkc-writing-shape-row">
+            <span class="mkc-writing-row-label">${sparkleShape}实时图形美化</span>
+            <input type="checkbox" class="mkc-switch" data-writing-shape>
+          </label>
+        </div>
         <div class="mkc-natural-pages" hidden>
           <div class="mkc-natural-head"><button type="button" data-act="natural-back" aria-label="返回上一级">${svg('<path d="M16 3l-9 9 9 9"/>')}</button><h3></h3></div>
           <div data-pen-page="实时字迹美化">
@@ -387,7 +394,7 @@
           </div>
           ` : ''}
         </div>`;
-      const entry = $('[data-act="pen-natural"]'), pages = $('.mkc-natural-pages');
+      const menu = $('.mkc-writing-menu'), entry = $('[data-act="pen-natural"]'), shapeToggle = $('[data-writing-shape]'), pages = $('.mkc-natural-pages');
       const file = $('[data-word-import]'), importBtn = $('[data-act="import-word-font"]');
       for (const m of models) m.button = $(`[data-act="${m.act}"]`);
       const visibleModel = m => natural.language === 'auto' || natural.language === m.language;
@@ -415,6 +422,7 @@
       function sync() {
         $('[data-act="pen-natural"] span').textContent = natural.auto ? '已开启' : '已关闭';
         $('[data-natural="auto"]').checked = natural.auto;
+        if (shapeToggle) shapeToggle.checked = natural.autoShape;
         if (!canRecognize) {
           $('[data-natural="strength"]').value = natural.strength;
           $('[data-v="natural"]').textContent = natural.strength + '%';
@@ -466,7 +474,7 @@
       }
       function open(next) {
         page = next;
-        entry.hidden = !!page;
+        menu.hidden = !!page;
         pages.hidden = !page;
         if (page) {
           $('.mkc-natural-head h3').textContent = page;
@@ -488,6 +496,11 @@
         open('');
       }
       entry.addEventListener('click', () => open('实时字迹美化'));
+      shapeToggle?.addEventListener('change', () => {
+        if (ctx.readOnly) return;
+        natural.autoShape = shapeToggle.checked;
+        savePens();
+      });
       pages.addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b || ctx.readOnly) return;

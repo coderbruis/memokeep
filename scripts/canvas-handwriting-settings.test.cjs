@@ -81,7 +81,7 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   const v = toolbar({ ...preset, natural: { auto: false, strength: 77, mode: 'natural' } });
   assert.equal(v.tools.natural.auto, false);
   v.input('auto', true);
-  assert.deepEqual(v.saved().natural, { auto: true, strength: 77, font: 'hand', dynamicBold: false, uniform: false, language: 'auto', snap: 50 });
+  assert.deepEqual(v.saved().natural, { auto: true, autoShape: false, strength: 77, font: 'hand', dynamicBold: false, uniform: false, language: 'auto', snap: 50 });
   v.click({ wordFont: 'serif' });
   assert.equal(v.$('[data-font-sample]').firstElementChild.style.fontFamily, 'Georgia');
   v.click({ wordLanguage: 'zh' });
@@ -94,14 +94,30 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   assert.equal(prefs.ballpoint.size, 1.1);
   assert.equal(prefs.current, 'ballpoint');
   const reopened = toolbar(prefs);
-  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, strength: 77, font: 'serif', dynamicBold: true, uniform: true, language: 'zh', snap: 0 });
+  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, autoShape: false, strength: 77, font: 'serif', dynamicBold: true, uniform: true, language: 'zh', snap: 0 });
+});
+
+test('实时图形美化独立于字迹美化，切换后重开保留设置', () => {
+  for (const supported of [true, false]) {
+    const v = toolbar({}, supported);
+    const toggle = v.$('[data-writing-shape]');
+    assert.equal(v.tools.natural.autoShape, false);
+    toggle.checked = true;
+    toggle.change();
+    const reopened = toolbar(v.saved(), supported);
+    assert.equal(reopened.tools.natural.auto, false);
+    assert.equal(reopened.tools.natural.autoShape, true);
+    reopened.open();
+    reopened.click({ act: 'natural-back' });
+    assert.equal(reopened.$('[data-writing-shape]').checked, true);
+  }
 });
 
 test('没有识别能力时仍可调强度，不覆盖识别偏好', () => {
   const natural = { mode: 'word', font: 'custom', auto: true, strength: 75, language: 'en', snap: 100 };
   const v = toolbar({ natural }, false);
   v.input('strength', '66');
-  assert.deepEqual(v.saved().natural, { ...natural, strength: 66 });
+  assert.deepEqual(v.saved().natural, { ...natural, autoShape: false, strength: 66 });
   const { tools } = toolbar({ natural: { mode: 'invalid', language: 'invalid', snap: 120, strength: 0 } });
   assert.equal(tools.natural.auto, false);
   assert.equal(tools.natural.language, 'auto');

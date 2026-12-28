@@ -549,16 +549,22 @@
       NS.appendInkSamples(active, e, point, toWorld);
       moveTip();
     }
-    function endStroke(e) {
-      const liftedAt = performance.now();
-      const s = active;
-      if (e) NS.appendInkSamples(s, e, local(e), toWorld);
-      active = null;
-      pageAddsEl?.classList.remove('writing');
-      s.predicted = [];
-      committing.push(s);
-      drawWet(true);
+    function tapPointOf(s) {
+      if (s.noteId || s.style.tool === TOOL.HIGHLIGHTER || !s.raw.length) return null;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i + 1 < s.raw.length; i += 6) {
+        const x = s.raw[i], y = s.raw[i + 1];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      if (Math.hypot(maxX - minX, maxY - minY) * view.z > 10) return null;
+      return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+    }
+    function commitFinishedStroke(s, liftedAt) {
       const t0 = performance.now();
+      const autoShapePath = tools.natural?.autoShape && !s.noteId && s.style.tool !== TOOL.HIGHLIGHTER
+        ? NS.recognizeAutoShape?.(s.raw, 1 / view.z)
+        : null;
       const input = {
         elementId: uuidv7(), z: nextZ(), version: nextVersion(), style: s.style,
         raw: s.raw, gain: s.gain, stabilization: s.stabilization, tolerance: s.tolerance,
@@ -579,13 +585,37 @@
           await write(elements.map(element => ({ op: 'add', element })));
           const step = { added: elements, removed: [] };
           record(step);
-          if (s.style.tool !== TOOL.HIGHLIGHTER) edits.natural.add(step, s.raw, s.start, liftedAt);
+          if (autoShapePath && elements.length) edits.scheduleShapeSnap(elements, [autoShapePath], s.style, 1000);
+          else if (s.style.tool !== TOOL.HIGHLIGHTER) edits.natural.add(step, s.raw, s.start, liftedAt);
           stats.commitMs = performance.now() - t0;
         }
         committing.splice(committing.indexOf(s), 1);
         if (addedEntries) drawDryIncremental(addedEntries); else drawDry();
         drawWet(true);
       });
+    }
+    function endStroke(e) {
+      const liftedAt = performance.now();
+      const s = active;
+      if (e) NS.appendInkSamples(s, e, local(e), toWorld);
+      active = null;
+      pageAddsEl?.classList.remove('writing');
+      s.predicted = [];
+      committing.push(s);
+      drawWet(true);
+      const tapPt = (liftedAt - s.start) < 320 ? tapPointOf(s) : null;
+      if (tapPt && edits.hasShapeCandidateNear(tapPt)) {
+        edits.tryTapSelectShape(tapPt).then(hit => {
+          if (disposed) return;
+          if (hit) {
+            const idx = committing.indexOf(s);
+            if (idx >= 0) committing.splice(idx, 1);
+            drawWet(true);
+          } else commitFinishedStroke(s, liftedAt);
+        }).catch(() => { if (!disposed) commitFinishedStroke(s, liftedAt); });
+        return;
+      }
+      commitFinishedStroke(s, liftedAt);
     }
 
     // ---------- 橡皮擦 ----------
@@ -1286,7 +1316,12 @@
       if (wasDismiss) { ignored.delete(e.pointerId); return; }
       if (ignored.delete(e.pointerId)) return;
       if (pan && e.pointerId === pan.id) {
-        if (e.type !== 'pointerup' || !pan.moving) return cancelPan();
+        if (e.type !== 'pointerup' || !pan.moving) {
+          const tap = e.type === 'pointerup' && !pan.moving && !readOnly ? toWorld(local(e)) : null;
+          cancelPan();
+          if (tap) edits.tryTapSelectShape(tap);
+          return;
+        }
         const curPan = pan;
         pan = null;
         // 低门槛只用于起步。轻触滑开几像素后抬手，不额外放大成惯性滑动。
