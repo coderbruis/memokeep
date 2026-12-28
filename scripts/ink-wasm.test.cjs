@@ -115,6 +115,11 @@ test('页面客户端按 id 对应回复，出错时拒绝而不是挂起', asyn
   assert.ok(polygon.length > 0);
   assert.equal(strokes.length, 1);
   assert.equal(posted[1][0], points.buffer, '点数组的缓冲区转移给 Worker');
+  const [xy] = await client.recognitionStrokes([strokes[0].bytes], 20);
+  assert.deepEqual(xy, Array.from(points).filter((_, i) => i % 6 < 2));
+  assert.equal(posted.at(-1).length, 0, '识别不能转移仍在画布中的原笔数据');
+  assert.equal(await client.recognitionStrokes([strokes[0].bytes, strokes[0].bytes], 39), null, '总点数超限不返回部分轨迹');
+  await assert.rejects(client.recognitionStrokes([strokes[0].bytes, new Uint8Array([0])], 40));
   await assert.rejects(client.commit(PEN, new Float64Array([1]), 1, 0, 0), /截断|数据/);
 
   const silent = { postMessage() {}, terminate() {} };
@@ -170,6 +175,8 @@ test('美化只影响显示轨迹，重调、移动、换色与部分擦除后�
   const raw = run({ op: 'commit', style: PEN, points, minDistance: 0 }).strokes[0].bytes;
   const style = (bytes, strength) => run({ op: 'restyle', payloads: [bytes], strength }).strokes[0];
   const { bytes, bounds } = style(raw, 80);
+  const [original, fromStyled] = run({ op: 'recognitionStrokes', payloads: [raw, bytes], maxPoints: 130 }).strokes;
+  assert.deepEqual(fromStyled, original, '识别应使用美化前的笔迹');
   const render = input => run({ op: 'render', payloads: [input] }).strokes[0];
   assert.notDeepEqual(render(bytes).polygon, render(raw).polygon);
   assert.equal(render(bytes).color, PEN.color);

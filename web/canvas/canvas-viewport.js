@@ -1,8 +1,8 @@
 /**
  * 手势中的画面：单指拖动、双指缩放、松手后的惯性滑动共用同一个手势会话。
  *
- * - 开始（begin）后，干墨层和 DOM 图层（便利贴、图片操作层）只做 CSS 整体变换，不重画；
- *   底下的整板缩略图补上露出来的区域。
+ * - 开始（begin）后，干墨层和图片操作层做 CSS 整体变换，整板缩略图补上露出的区域。
+ *   文字和便利贴由编辑器按当前视口单独移动，不随旧视口裁剪。
  * - 变换比例变化较大或拖出较远时，以半分辨率重画干墨层。预览可用时连续移动期间先沿用当前画面，停顿时再重画，
  *   干墨层换成新的基准；DOM 图层始终相对手势开始时的位置变换。
  * - 结束（end）时去掉所有变换，由编辑器在同一帧恢复完整画面。
@@ -14,6 +14,74 @@
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
   const REBASE_GAP = 180, GESTURE_IDLE = 50, LITE_RES = 0.5;
   const tf = (x, y, s) => `translate3d(${x}px, ${y}px, 0) scale(${s})`;
+
+  // 惯性速度用每个标准帧的位移表示。按采样时间加权，同一段轨迹分批派发时不放大末速。
+  const FRAME_MS = 1000 / 60, FRICTION = .92;
+  function trackPan(pan, dx, dy, time) {
+    const dt = Math.max(1, time - pan.lastAt) / FRAME_MS;
+    const keep = Math.pow(.55, dt);
+    pan.vx = pan.vx * keep + dx * (1 - keep) / dt;
+    pan.vy = pan.vy * keep + dy * (1 - keep) / dt;
+    pan.lastAt = time;
+  }
+  // 分屏切回时，首批触摸可能一次送来几帧的位移。速度只按真实输入算，
+  // 只对这批迟到的大步补中间位置，后续输入更新同一个终点，不排队重播。
+  function movePan(view, pan, dx, dy, time, firstTouch) {
+    if (firstTouch) {
+      pan.start = { at: pan.lastAt, fromX: view.x, fromY: view.y, x: view.x, y: view.y };
+    }
+    trackPan(pan, dx, dy, time);
+    const start = pan.start;
+    if (start) {
+      start.x += dx; start.y += dy;
+      if (start.pending) return;
+      const elapsed = time - start.at;
+      const distance = Math.hypot(start.x - start.fromX, start.y - start.fromY);
+      if (elapsed >= FRAME_MS * 1.5 && elapsed <= 100 && distance > 20) {
+        start.pending = true;
+        view.x = start.fromX; view.y = start.fromY;
+        return;
+      }
+    }
+    view.x += dx; view.y += dy;
+  }
+  function advancePanStart(view, pan, now) {
+    const s = pan.start;
+    // 首批正常位移已提交后立即退出。下一次采样即使隔了很久也属于续拖。
+    if (!s.pending) { pan.start = null; return false; }
+    // 微任务和紧随其后的 rAF 可能属于同一显示帧，不能吞掉第一步。
+    now ??= performance.now();
+    if (s.paintedAt === undefined) {
+      // 首帧先走一半。后面按实际帧间隔向最新位置追赶，不能把补偿和新输入整段相加。
+      s.stepX = (s.x - view.x) / 2;
+      s.stepY = (s.y - view.y) / 2;
+      s.remaining = 1;
+    } else {
+      const dt = (now - s.paintedAt) / FRAME_MS;
+      if (dt < .45) return true;
+      // 只在原运动方向上保留余量，转弯时横向直接跟手，折返时立即归零。
+      // 静止时一帧到位，持续快拖也在 50ms 内追上，不延长整段拖动的延迟。
+      const along = (s.x - view.x) * s.stepX + (s.y - view.y) * s.stepY;
+      const length2 = s.stepX * s.stepX + s.stepY * s.stepY;
+      s.remaining = along > 0 ? Math.max(0, Math.min(s.remaining - dt / 3, along / length2 - dt)) : 0;
+    }
+    s.paintedAt = now;
+    view.x = s.x - s.stepX * s.remaining;
+    view.y = s.y - s.stepY * s.remaining;
+    if (s.remaining * Math.hypot(s.stepX, s.stepY) > .5) return true;
+    view.x = s.x; view.y = s.y;
+    pan.start = null;
+    return false;
+  }
+  function advanceInertia(view, velocity, elapsed) {
+    // 累加整个时间段内的位移。遇到一次长帧，和分成若干小帧的终点一致。
+    const decay = Math.pow(FRICTION, Math.min(64, Math.max(0, elapsed)) / FRAME_MS);
+    const distance = FRICTION * (1 - decay) / (1 - FRICTION);
+    view.x += velocity.vx * distance;
+    view.y += velocity.vy * distance;
+    velocity.vx *= decay;
+    velocity.vy *= decay;
+  }
 
   // 两指中心始终用于平移。只在指距变化足够大时启动缩放，阈值使用屏幕坐标，和画布倍率无关。
   function createPinchScale(first, second) {
@@ -75,19 +143,24 @@
     function frame() {
       if (!session) return;
       const { width, height } = o.size();
-      const s = view.z / session.dom.z;
-      const domTf = tf(view.x - session.dom.x * s, view.y - session.dom.y * s, s);
-      for (const el of session.layers) el.style.transform = domTf;
+      if (session.layers.length) {
+        const s = view.z / session.dom.z;
+        const domTf = tf(view.x - session.dom.x * s, view.y - session.dom.y * s, s);
+        for (const el of session.layers) el.style.transform = domTf;
+      }
       const d = session.dry, ds = view.z / d.z, dx = view.x - d.x * ds, dy = view.y - d.y * ds;
-      const preview = o.overview.paint(view, { dx, dy, ds, width, height });
+      const preview = o.overview.paint(view, { dx, dy, ds, width, height, base: d });
       o.dry.style.transform = tf(dx, dy, d.lite ? ds / LITE_RES : ds);
       const far = ds < 0.7 || ds > 1.6 || Math.abs(dx) > width * 0.3 || Math.abs(dy) > height * 0.3;
-      if (!far) { cancelRebase(); return; }
+      // 刚开图时底图可能尚未完成。即使只拖动一点，也要用已加载的内容补齐露出的边缘。
+      const exposed = dx > 0 || dy > 0 || dx + width * ds < width || dy + height * ds < height;
+      if (!far && (preview || !exposed)) { cancelRebase(); return; }
       // 平移、惯性和缩放都先用现成预览，只有停顿后才补画。没有预览时保留定期重画。
       if (preview) {
         cancelRebase();
-        idle = setTimeout(queueRebase, GESTURE_IDLE);
-      } else if (performance.now() - d.at >= REBASE_GAP) queueRebase();
+        // 纯平移时保留清晰的干墨层。短暂掉帧或换向时，不抢下一帧重画和查询。
+        idle = setTimeout(queueRebase, ds === 1 ? REBASE_GAP : GESTURE_IDLE);
+      } else if (!d.lite || performance.now() - d.at >= REBASE_GAP) queueRebase();
     }
 
     let idle = 0;
@@ -197,6 +270,10 @@
     };
   }
 
+  NS.trackPan = trackPan;
+  NS.movePan = movePan;
+  NS.advancePanStart = advancePanStart;
+  NS.advanceInertia = advanceInertia;
   NS.createPinchScale = createPinchScale;
   NS.createAnchorDrag = createAnchorDrag;
   NS.createGestureView = createGestureView;

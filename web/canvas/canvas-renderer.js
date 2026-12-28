@@ -90,16 +90,17 @@
         const q = pageRect(p);
         dctx.fillRect(q.x + 2 / view.z, q.y + 4 / view.z, q.w, q.h);
       }
-      if (released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
-        dctx.restore();
-        return;
-      }
       // 在已拼好的纸面区域内裁剪并绘制纸张底纹、接缝细线，再绘制图片与笔迹（避免接缝线盖在图片上）
       dctx.beginPath();
       for (const p of pages.values()) { const q = pageRect(p); dctx.rect(q.x, q.y, q.w, q.h); }
       dctx.clip();
       dctx.setTransform(k, 0, 0, k, 0, 0);
       drawPaper(dctx);
+      // 横线和方格预览只存内容。松手复用像素时也要先铺好当前倍率的纸张。
+      if (released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
+        dctx.restore();
+        return;
+      }
       dctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
       // 相邻页接缝细线（画在纸面上、图片与笔迹下方）
       dctx.strokeStyle = darkDesk ? 'rgba(255,255,255,.12)' : 'rgba(120,135,160,.22)';

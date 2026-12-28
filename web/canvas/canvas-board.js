@@ -119,14 +119,13 @@
     container.hidden = true;
     container.innerHTML = `
         <div class="mk-canvas-bar">
-          <button type="button" class="mk-canvas-back" title="返回画布列表" aria-label="返回画布列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-          <span class="mk-canvas-vsep"></span>
+          <button type="button" class="mk-canvas-back" title="返回画布列表" aria-label="返回画布列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5.5 9 12l6.5 6.5"/></svg></button>
           <span class="mk-canvas-slot" data-slot="history"></span>
           <div class="mk-canvas-mid"><button type="button" class="mk-canvas-title" title="点击重命名"></button></div>
           <span class="mk-canvas-slot" data-slot="finger"></span>
-          <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8 8h8M8 11.5h8M8 15h5"/></svg></button>
+          <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5L14 3.5Z"/><path d="M14 3.5V8.5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></svg></button>
           <div class="mk-canvas-export">
-            <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></button>
+            <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg></button>
             <div class="mk-canvas-export-menu" role="menu" hidden>
               <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
               <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
@@ -260,6 +259,7 @@
         onLayout: layout => { info.layout = layout; },
         slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]'), writing: $('[data-slot="writing"]') },
         onError: error => {
+          global.MemoKeepDiagnostics?.record('canvas', error);
           if (error.code === 'CANVAS_READ_ONLY') { editor?.setReadOnly(true); toast('这张画布已变为只读：免费版可写 3 张画布'); }
           else toast(error.code === 'NOT_FOUND' ? '这张画布已被删除' : `画布保存失败，请重试：${error.message}`, true);
         },

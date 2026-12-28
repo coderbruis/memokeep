@@ -96,8 +96,6 @@
         for (const p of tiles.values()) { const q = rect(p); a = Math.min(a, q.x); b = Math.min(b, q.y); c = Math.max(c, q.x + q.w); d = Math.max(d, q.y + q.h); }
         return { minX: a, minY: b, maxX: c, maxY: d };
       },
-      /** 页面集合的签名：页面变了才需要重画缩略图。 */
-      signature: () => [...tiles.keys()].sort().join(';'),
       toPages: () => [...tiles.values()].map(p => [p.c, p.r]),
     };
   }

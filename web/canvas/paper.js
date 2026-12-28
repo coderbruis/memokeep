@@ -57,9 +57,17 @@
     return { tile, g: size };
   }
 
+  // 干墨和露出区域共用同一条世界网格，按干墨的像素基准取整。
+  // 直接用行列号定位，避免从不同的起点累加浮点间距后落在像素两侧。
+  function paperLines(origin, gap, min, max, draw) {
+    const end = Math.ceil((max - origin) / gap);
+    for (let i = Math.ceil((min - origin) / gap); i < end; i++) draw(Math.floor(origin + i * gap) + .5);
+  }
+  const guideAlpha = gap => gap < 3 ? 0 : Math.min(1, Math.max(0.3, (gap - 3) / 6));
+
   /**
    * 在 ctx 上画纸张，view 为 { x, y, z }（世界 → 屏幕：屏幕 = 世界 × z + x）。
-   * 屏幕上的辅助线间隔太小（< 6 px）时不画辅助线，只画底色。
+   * 屏幕上的辅助线间隔太小（< 3 px）时不画辅助线，只画底色。
    */
   function drawPaper(ctx, paper, view, width, height) {
     ctx.fillStyle = paper.background;
@@ -67,15 +75,15 @@
     if (paper.kind === 'blank') return;
     const gap = paper.spacing * view.z;
     // 缩得很小时底纹逐渐变淡而不是突然消失，缩放过程中和松手后看起来一致。
-    if (gap < 3) return;
-    const fade = Math.min(1, Math.max(0.3, (gap - 3) / 6));
+    const fade = guideAlpha(gap);
+    if (!fade) return;
     ctx.save();
     ctx.globalAlpha *= fade;
     try { drawGuides(ctx, paper, view, width, height, gap); } finally { ctx.restore(); }
   }
   function drawGuides(ctx, paper, view, width, height, gap) {
-    const ox = ((view.x % gap) + gap) % gap, oy = ((view.y % gap) + gap) % gap;
     if (paper.kind === 'dots') {
+      const ox = ((view.x % gap) + gap) % gap, oy = ((view.y % gap) + gap) % gap;
       const cached = getDotTile(paper.guide, gap);
       if (cached && typeof ctx.createPattern === 'function') {
         const pat = ctx.createPattern(cached.tile, 'repeat');
@@ -100,10 +108,67 @@
     ctx.strokeStyle = paper.guide;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let y = oy; y < height; y += gap) { const py = Math.floor(y) + 0.5; ctx.moveTo(0, py); ctx.lineTo(width, py); }
-    if (paper.kind === 'grid') for (let x = ox; x < width; x += gap) { const px = Math.floor(x) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, height); }
+    paperLines(view.y, gap, 0, height, y => { ctx.moveTo(0, y); ctx.lineTo(width, y); });
+    if (paper.kind === 'grid') paperLines(view.x, gap, 0, width, x => { ctx.moveTo(x, 0); ctx.lineTo(x, height); });
     ctx.stroke();
     ctx.restore();
+  }
+
+  // 线条不能烘进低分辨率缩略图再放大。按干墨的基准视口排一次线，
+  // 连同四周半屏一起缓存；平移时随干墨同幅变换，无需逐帧重画整板。
+  function createPaperPreview(svg, paper, pages, bounds) {
+    if (paper.kind !== 'lines' && paper.kind !== 'grid') return null;
+    const area = (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY);
+    const rectangle = area === pages.size * NS.PAGE_W * NS.PAGE_H;
+    const ruledRect = rectangle && paper.kind === 'lines';
+    let last;
+    return function move(cover) {
+      const { base, dx, dy, ds, width, height } = cover;
+      const w = width / ds, h = height / ds;
+      // 横线沿水平方向完全相同。连续纸面覆盖整个宽度时只移动纵向，
+      // 不随横移反复扩展、栅格化路径。露出纸边、缺页和网格仍按真实位置裁剪。
+      const fixedX = ruledRect && ds === 1 &&
+        base.x + bounds.minX * base.z + dx <= 0 && base.x + bounds.maxX * base.z + dx >= width;
+      const x = fixedX ? 0 : -dx / ds, y = -dy / ds;
+      if (!last || last.base !== base || last.fixedX !== fixedX || x < last.left || y < last.top || x + w > last.right || y + h > last.bottom) {
+        const left = fixedX ? 0 : Math.floor(x - w / 2), top = Math.floor(y - h / 2);
+        const right = fixedX ? width : Math.ceil(x + w * 1.5), bottom = Math.ceil(y + h * 1.5);
+        draw(base, left, top, right, bottom, fixedX);
+        last = { base, left, top, right, bottom, fixedX };
+      }
+      svg.style.transform = `translate3d(${fixedX ? 0 : dx}px, ${dy}px, 0) scale(${ds})`;
+      svg.style.visibility = 'visible';
+    };
+
+    function draw(base, left, top, right, bottom, fixedX) {
+      const gap = paper.spacing * base.z, alpha = guideAlpha(gap);
+      const sheets = [], lines = [];
+      function sheetPath(x1, x2, y1, y2) {
+        if (x1 >= x2 || y1 >= y2) return;
+        sheets.push(`M${x1} ${y1}H${x2}V${y2}H${x1}Z`);
+        if (!alpha) return;
+        paperLines(base.y, gap, y1, y2, v => lines.push(`M${x1} ${v}H${x2}`));
+        if (paper.kind === 'grid') paperLines(base.x, gap, x1, x2, v => lines.push(`M${v} ${y1}V${y2}`));
+      }
+      // 连续矩形只裁剪一次，避免在相邻页边界重复取整。
+      if (rectangle) {
+        sheetPath(fixedX ? left : Math.max(left, base.x + bounds.minX * base.z),
+          fixedX ? right : Math.min(right, base.x + bounds.maxX * base.z),
+          Math.max(top, base.y + bounds.minY * base.z), Math.min(bottom, base.y + bounds.maxY * base.z));
+      } else {
+        for (const page of pages.values()) {
+          const r = pages.rect(page);
+          sheetPath(Math.max(left, base.x + r.x * base.z), Math.min(right, base.x + (r.x + r.w) * base.z),
+            Math.max(top, base.y + r.y * base.z), Math.min(bottom, base.y + (r.y + r.h) * base.z));
+        }
+      }
+      const [sheet, grid] = svg.children;
+      sheet.setAttribute('d', sheets.join(''));
+      sheet.setAttribute('fill', paper.background);
+      grid.setAttribute('d', lines.join(''));
+      grid.setAttribute('stroke', paper.guide);
+      grid.setAttribute('stroke-opacity', alpha);
+    }
   }
 
   /** CSS 背景（列表封面、对话框预览用）；scale 为预览相对实际大小的比例。 */
@@ -119,6 +184,6 @@
   Object.assign(NS, {
     PAPER_KINDS: KINDS, PAPER_KIND_LABELS: KIND_LABELS, PAPER_SPACING_MIN: SPACING_MIN, PAPER_SPACING_MAX: SPACING_MAX, PAPER_RECOMMENDED_SPACING: RECOMMENDED_SPACING,
     DEFAULT_PAPER, PAPER_BACKGROUNDS: BACKGROUNDS, PAPER_GUIDES: GUIDES, PAPER_MORE_BACKGROUNDS: MORE_BACKGROUNDS, PAPER_MORE_GUIDES: MORE_GUIDES,
-    normalizePaper, paperOf, isDarkPaper: isDark, drawPaper, paperCss,
+    normalizePaper, paperOf, isDarkPaper: isDark, drawPaper, paperCss, createPaperPreview,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -18,7 +18,10 @@
       pending.delete(id);
       if (error) entry.reject(new Error(error)); else entry.resolve(result);
     };
-    worker.onerror = event => failAll(event?.message || '笔迹核心出错');
+    worker.onerror = event => {
+      global.MemoKeepDiagnostics?.record('ink.worker', event?.error, event);
+      failAll(event?.message || '笔迹核心出错');
+    };
 
     function call(request, transfer = []) {
       const id = ++nextId;
@@ -36,6 +39,8 @@
         call({ op: 'commit', style, points, gain, stabilization, minDistance }, [points.buffer]).then(r => r.strokes),
       /** 已存笔画的工具、颜色和轮廓，顺序与输入一致；损坏的数据为 null。 */
       render: payloads => call({ op: 'render', payloads }).then(r => r.strokes),
+      /** 按输入顺序返回每笔的 [x, y, …]，整批超出点数限制时返回 null。 */
+      recognitionStrokes: (payloads, maxPoints) => call({ op: 'recognitionStrokes', payloads, maxPoints }).then(r => r.strokes),
       /** 橡皮沿路径擦（circles 为扁平圆心），只返回擦到的笔画及剩下的几段。 */
       erase: (items, circles, r) => call({ op: 'erase', items, circles, r }).then(res => res.changes),
       /** 整笔擦除：返回碰到任一圆的笔画 id。 */

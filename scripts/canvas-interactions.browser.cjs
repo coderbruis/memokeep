@@ -8,6 +8,100 @@ const root = path.resolve(__dirname, '../web');
 const scripts = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
   .split('\n').filter(line => line.includes('src="canvas/')).join('\n');
 
+// 真实切换视口，覆盖分屏时标题、笔盒和安全区共同改变可用空间的情况。
+async function checkToolbarDock(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 507, height: 768 });
+  const board = await page.evaluateHandle(async () => {
+    const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore();
+    const root = document.createElement('div');
+    root.style.cssText = 'position:fixed;inset:20px 0 0';
+    document.body.append(root);
+    await store.createCanvas('dock', '分屏下的画布标题');
+    const board = C.createCanvasBoard(root, { store });
+    root.querySelector('.mk-canvas-bar').style.top = '20px';
+    await board.openById('dock');
+    return { board, root };
+  });
+  try {
+    for (const width of [507, 320, 1536, 507]) {
+      await page.setViewportSize({ width, height: 768 });
+      await board.evaluate(async ({ root }) => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = selector => root.querySelector(selector).getBoundingClientRect();
+        const area = root.getBoundingClientRect(), bar = rect('.mk-canvas-bar'), pen = rect('.mkc-toolbar');
+        if (bar.left - area.left >= pen.width + 24) {
+          if (pen.right > bar.left - 11 || pen.top >= bar.bottom) throw Error('宽屏笔栏未与顶栏并排');
+        } else {
+          if (pen.top < bar.bottom + 11) throw Error('横向笔栏与顶栏重叠 ' + innerWidth);
+          if (Math.abs(pen.left + pen.right - area.left - area.right) > 1) throw Error('分屏笔栏未居中 ' + innerWidth);
+        }
+        if (pen.left < area.left || pen.right > area.right || rect('.mkc-tray').width < rect('.mkc-tray .mkc-pen').width)
+          throw Error('分屏笔栏超出画布或无法选笔 ' + innerWidth);
+      });
+    }
+  } finally {
+    await board.evaluate(async ({ board, root }) => { await board.close(); root.remove(); });
+    await board.dispose();
+    await page.setViewportSize(viewport);
+  }
+}
+
+// 只读单层 Canvas 的像素无法检出合成后才出现的接缝。斜拖同时露出右、下两边，在松手前比较截图。
+async function checkPaperSeam(page) {
+  const editor = await page.evaluateHandle(async () => {
+    const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore(), root = document.querySelector('#board');
+    await store.createCanvas('grid', '网格纸');
+    const ed = C.mountCanvasEditor(root, { store, ink: C.canvasInk(), canvasId: 'grid', readOnly: true,
+      paper: { kind: 'grid', spacing: 24, background: '#FFFDF8', guide: '#D9D3C4' } });
+    const wet = root.querySelector('.mkc-wet');
+    wet.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -Math.log(1.64) / .01,
+      clientX: 74, clientY: 193.375, cancelable: true }));
+    const until = performance.now() + 3000;
+    while (root.classList.contains('mkc-gesturing') || root.querySelector('.mkc-ovl').width !== C.PAGE_W) {
+      if (performance.now() >= until) throw Error('网格纸预览未就绪或缩放手势未结束');
+      await new Promise(requestAnimationFrame);
+    }
+    for (const [event, x, y] of [['pointerdown', 420, 350], ['pointermove', 230, 200]]) {
+      wet.dispatchEvent(new PointerEvent(event, { pointerType: 'touch', pointerId: 1, clientX: x, clientY: y,
+        width: 14, height: 14, bubbles: true, cancelable: true }));
+    }
+    await new Promise(requestAnimationFrame);
+    return ed;
+  });
+  try {
+    const png = await page.screenshot();
+    await page.evaluate(async data => {
+      const root = document.querySelector('#board'), dry = root.querySelector('.mkc-dry').getBoundingClientRect();
+      if (dry.right !== 578 || dry.bottom !== 854 || root.querySelector('.mkc-ovl').style.visibility !== 'visible')
+        throw Error('未在干墨和预览同时可见时采样');
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width; canvas.height = img.height;
+      const c = canvas.getContext('2d');
+      c.drawImage(img, 0, 0);
+      const pixels = c.getImageData(0, 0, img.width, img.height).data;
+      const green = (x, y) => pixels[(y * img.width + x) * 4 + 1];
+      function compare(start, end, before, after) {
+        let ink = 0;
+        for (let i = start * 2; i < end * 2; i++) {
+          const a = before(i), b = after(i);
+          if (Math.abs(a - b) > 2) throw Error('纸纹错位或深浅不一致，像素 ' + i + '，' + a + ' / ' + b);
+          if (a < 230) ink++;
+        }
+        if (ink < 10 || ink > 40) throw Error('未采到有效网格线');
+      }
+      compare(300, 740, y => green(520 * 2, y), y => green(640 * 2, y));
+      compare(200, 500, x => green(x, 810 * 2), x => green(x, 895 * 2));
+    }, png.toString('base64'));
+  } finally {
+    await editor.evaluate(ed => ed.destroy());
+    await editor.dispose();
+  }
+}
+
 for (const engine of [webkit, chromium]) {
   test(engine.name() + ' 画布编辑回归', { timeout: 30000 }, async t => {
     const browser = await engine.launch({ executablePath: process.env[engine.name().toUpperCase() + '_BIN'] });
@@ -29,6 +123,34 @@ for (const engine of [webkit, chromium]) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('https://canvas.test/');
+    await checkToolbarDock(page);
+    await checkPaperSeam(page);
+    // 整板读取失败后，重新定位应按版本复用条目，不能按同一个 ID 把旧文字盖回去。
+    await page.evaluate(async () => {
+      const C = window.MemoKeepCanvas, root = document.querySelector('#board'), store = C.createMemoryCanvasStore();
+      const bounds = { minX: 100, minY: 100, maxX: 270, maxY: 220 };
+      let revision = 1;
+      store.queryViewport = async (id, area) => {
+        if (area.maxX - area.minX === C.PAGE_W) throw Error('snapshot unavailable');
+        const note = { v: 1, style: 'textbox', text: 'v' + revision, w: 170, h: 120 };
+        return [{ elementId: 'label', version: revision + '@remote', z: '1', kind: C.NOTE_KIND,
+          bounds, payload: new TextEncoder().encode(JSON.stringify(note)) }];
+      };
+      const editor = C.mountCanvasEditor(root, { store, ink: C.canvasInk(), canvasId: 'fallback', readOnly: true });
+      async function expectText(value) {
+        const until = performance.now() + 1500;
+        while (root.querySelector('.mkc-note textarea')?.value !== value) {
+          if (performance.now() >= until) throw Error('视口未显示最新文字 ' + value);
+          await new Promise(requestAnimationFrame);
+        }
+      }
+      try {
+        await expectText('v1');
+        revision++;
+        editor.locate({ bounds });
+        await expectText('v2');
+      } finally { editor.destroy(); }
+    });
     await page.evaluate(async () => {
       const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore();
       const root = document.createElement('div');
@@ -216,13 +338,14 @@ for (const engine of [webkit, chromium]) {
         pen(end, x - 16, y - 16);
         await flush();
       };
-      // 第一次读取持有空快照，一直等到用户的新笔迹提交后才返回。
+      // 整板和视口查询都持有空快照，一直等到用户的新笔迹提交后才返回。
       let release, started;
       const gate = new Promise(resolve => { release = resolve; });
       const reading = new Promise(resolve => { started = resolve; });
       store.queryViewport = async (id, bounds) => {
         const result = await query(id, bounds);
-        if (bounds.maxX - bounds.minX === root.clientWidth * 2) { started(); await gate; }
+        if (bounds.maxX - bounds.minX === root.clientWidth * 2) started();
+        await gate;
         return result;
       };
       mount();
@@ -359,9 +482,13 @@ for (const engine of [webkit, chromium]) {
       await frame(); await frame();
       check(count > 0, '迟到的远处空视口覆盖了当前画面');
 
-      const touch = (type, id, x, width = 10) => wet.dispatchEvent(new PointerEvent('pointer' + type, {
-        pointerType: 'touch', pointerId: id, clientX: x, clientY: 300, width, bubbles: true, cancelable: true,
-      }));
+      const touch = (type, id, x, width = 10, height = 10, time) => {
+        const event = new PointerEvent('pointer' + type, {
+          pointerType: 'touch', pointerId: id, clientX: x, clientY: 300, width, height, bubbles: true, cancelable: true,
+        });
+        if (time !== undefined) Object.defineProperty(event, 'timeStamp', { value: time });
+        wet.dispatchEvent(event);
+      };
       const settled = () => !root.classList.contains('mkc-gesturing') && !dry.style.transform
         && !get('.mkc-notes').style.transform && get('.mkc-ovl').style.visibility === 'hidden';
       while (get('.mkc-ovl').width !== 2048) await frame();
@@ -381,14 +508,91 @@ for (const engine of [webkit, chromium]) {
         '拖出两屏后，查询返回前远处笔迹闪空');
       touch('down', 1, 200); touch('move', 1, 200 + 1536); touch('cancel', 1, 200 + 1536);
 
+      // 模拟切回分屏时首个动画帧尚未到达。轻触不动，第一批明确位移无需等帧，
+      // 后续输入仍一帧只提交一次。轻移松手不会被放大为惯性。
+      const panX = () => new DOMMatrix(dry.style.transform).e;
+      touch('down', 1, 200); touch('move', 1, 202);
+      await Promise.resolve();
+      check(settled(), '轻触抖动触发了平移');
+      touch('move', 1, 204); touch('move', 1, 205);
+      await Promise.resolve();
+      check(panX() === 5, '首批单指位移仍在等待动画帧');
+      touch('move', 1, 206); touch('move', 1, 208);
+      await Promise.resolve();
+      check(panX() === 5, '平移起步后没有按帧合并');
+      await frame();
+      check(panX() === 8, '平移合并丢失最后一个位置');
+      touch('up', 1, 208);
+      check(settled(), '短距离轻移产生了惯性');
+      touch('down', 1, 208); touch('move', 1, 200); touch('cancel', 1, 200);
+      await Promise.resolve();
+      check(settled(), '取消后的首批位移重新激活了手势');
+
+      // 回到分屏时第一批坐标晚了 50ms，不能一帧跳完 90px。松手、打断或
+      // 另一根手指接管时，上一段动画不能继续改写新手势的坐标。
+      const lateStart = () => {
+        touch('down', 1, 200, 10, 10, 0);
+        touch('move', 1, 290, 10, 10, 50);
+      };
+      const nextPan = async () => {
+        const x = panX();
+        for (let i = 0; i < 4 && panX() === x; i++) await frame();
+        return panX();
+      };
+      lateStart();
+      await Promise.resolve();
+      check(panX() === 45, '迟到的首批位移一帧跳到了终点');
+      for (let i = 0; i < 5 && panX() < 90; i++) await frame();
+      check(panX() === 90, '迟到的首批位移没有追到手指');
+      touch('move', 1, 200); await frame();
+      check(panX() === 0, '起步后平移仍有延迟');
+      touch('cancel', 1, 200);
+      lateStart();
+      touch('up', 1, 290, 10, 10, 55);
+      check(await nextPan() === 45, '快速抬手把起步和惯性叠到同一帧');
+      touch('down', 2, 290);
+      await frame(); await frame();
+      check(panX() === 45, '重新落指后上一轮仍在移动');
+      touch('move', 2, 245); touch('cancel', 2, 245);
+      lateStart();
+      await Promise.resolve();
+      touch('down', 2, 440);
+      touch('move', 1, 245); touch('move', 2, 395);
+      await frame(); await frame();
+      check(panX() === 0 && get('.mkc-zoom-text').textContent === '100%', '转双指后沿用了迟到的单指位移');
+      touch('cancel', 1, 245); touch('up', 2, 395);
+      check(settled(), '取消手势残留起步动画');
+
+      // 在惯性结束前重新落指，不应先清空整屏。接着拖、轻点叫停和系统取消都要收尾。
+      const ctx = dry.getContext('2d'), clearDry = ctx.clearRect;
+      let panClears = 0;
+      ctx.clearRect = function (...args) { panClears++; return clearDry.apply(this, args); };
+      for (const finish of ['drag', 'up', 'cancel']) {
+        touch('down', 1, 200); touch('move', 1, 240);
+        await Promise.resolve();
+        touch('up', 1, 240);
+        const before = panClears;
+        touch('down', 2, 240);
+        check(panClears === before && panX() === 40, '接住惯性时重画了干墨或跳回旧位置');
+        if (finish === 'drag') {
+          touch('move', 2, 200); await Promise.resolve();
+          check(panX() === 0 && panClears === before, '反向拖动丢失原有变换基准');
+          touch('cancel', 2, 200);
+        } else touch(finish, 2, 240);
+        await frame();
+        check(settled() && panClears === before + 1, '惯性接管没有正确收尾 ' + finish);
+      }
+      delete ctx.clearRect;
+      touch('down', 1, 280); touch('move', 1, 200); touch('cancel', 1, 200);
+
       // 双指同向拖动时，两个 pointermove 可能跨帧到达。先到的一指也应带动画面，不能先缩放再弹回。
       const zoomLabel = () => get('.mkc-zoom-text').textContent;
       const panFrame = async dx => {
         await frame();
         const m = new DOMMatrix(dry.style.transform);
         check(zoomLabel() === '100%' && m.a === 1 && m.d === 1,
-          '双指平移误触缩放 ' + zoomLabel() + ' ' + dry.style.transform);
-        check(Math.abs(m.e - dx) < 1 && Math.abs(m.f) < 1, '画面未跟随双指中心 ' + dry.style.transform);
+          '平移误触缩放 ' + zoomLabel() + ' ' + dry.style.transform);
+        check(Math.abs(m.e - dx) < 1 && Math.abs(m.f) < 1, '画面未跟随手势平移 ' + dx + 'px ' + dry.style.transform);
       };
       touch('down', 1, 200); touch('down', 2, 440);
       touch('move', 1, 240); await panFrame(20);
@@ -411,6 +615,62 @@ for (const engine of [webkit, chromium]) {
       touch('up', 1, 200); touch('up', 2, 440);
       check(settled() && zoomLabel() === '100%', '双指张开后未收尾');
 
+      // 只用笔写时，大拇指的明确拖动应保留起点，途中接触面变化也能继续平移。
+      editor.setReadOnly(false);
+      check(get('[data-act=finger]').getAttribute('aria-pressed') === 'true', '检测到笔后未关闭手指书写');
+      touch('down', 1, 200, 96, 86, 0); touch('move', 1, 207, 94, 82, 4);
+      check(settled(), '手掌轻微抖动就开始平移');
+      touch('move', 1, 230, 100, 90, 8); await panFrame(30);
+      touch('down', 2, 460, 160); touch('move', 2, 550, 160);
+      touch('move', 1, 265, 70, 98, 41); await panFrame(65);
+      touch('up', 2, 550, 160);
+      touch('cancel', 1, 265);
+      check(settled(), '取消拇指平移后未收尾');
+      for (const x of [206, 220]) {
+        touch('down', 1, 200, 32); touch('move', 1, x, 72); touch('move', 1, 250, 92);
+        await panFrame(50);
+        touch('cancel', 1, 250);
+      }
+      touch('down', 1, 200, 40); touch('move', 1, 300, 40);
+      touch('move', 1, 360, 81); await panFrame(160);
+      touch('move', 1, 385, 40); await panFrame(185);
+      touch('cancel', 1, 385);
+      touch('down', 1, 200, 96);
+      for (const x of [208, 192, 206, 194, 224]) touch('move', 1, x, 96);
+      check(settled(), '掌根来回抖动触发平移');
+      touch('up', 1, 224);
+      touch('down', 1, 200, 160); touch('move', 1, 240, 160); touch('move', 1, 360, 160);
+      check(settled(), '大面积手掌移动触发平移');
+      touch('down', 2, 440, 96); touch('move', 2, 460, 96); touch('move', 2, 500, 96);
+      check(settled(), '手掌多个接触点触发单指平移');
+      touch('up', 2, 500); touch('up', 1, 360);
+      for (const width of [70, 96]) {
+        touch('down', 1, 200, width);
+        await new Promise(resolve => setTimeout(resolve, 350));
+        touch('move', 1, 212, 96); touch('move', 1, 285, 96);
+        check(settled(), '放置已久的手掌被重新认作拇指');
+        touch('up', 1, 285);
+      }
+      const beforeThumb = (await rows()).length;
+      click('[data-act=finger]');
+      touch('down', 1, 200, 95); touch('move', 1, 215, 95); touch('move', 1, 245, 95);
+      check(settled(), '手指书写时大触点误触平移');
+      touch('up', 1, 245);
+      await flush();
+      check((await rows()).length === beforeThumb, '手指书写时大触点误写');
+      click('[data-act=finger]');
+      editor.setReadOnly(true);
+
+      // 尚未确认和已经开始平移的拇指都可以切入双指，松开另一指后不能自行恢复。
+      for (const dx of [6, 40]) {
+        touch('down', 1, 200, 94); touch('move', 1, 205, 94); touch('move', 1, 200 + dx, 94);
+        touch('down', 2, 440); touch('move', 1, 220 + dx, 94); touch('move', 2, 460);
+        await panFrame(dx === 6 ? 20 : dx + 20);
+        touch('up', 2, 460); touch('move', 1, 350, 94);
+        check(settled(), '双指结束后残留的拇指重新拖动');
+        touch('up', 1, 350);
+      }
+
       touch('down', 1, 200); touch('down', 2, 440);
       touch('move', 2, 560);
       await frame();
@@ -419,8 +679,9 @@ for (const engine of [webkit, chromium]) {
       touch('up', 2, 620);
       check(settled() && get('.mkc-zoom-text').textContent === '175%', '快速缩放抬指后未立即按最终比例还原图层');
       touch('up', 1, 200);
-      for (const reason of ['取消', '手掌', '落笔']) {
-        touch('down', 1, 200); touch('move', 1, 320);
+      for (const [reason, size] of [['取消', 10], ['手掌', 10], ['落笔', 10], ['落笔', 96]]) {
+        if (size === 96) await new Promise(resolve => setTimeout(resolve, 650));
+        touch('down', 1, 200, size); touch('move', 1, 210, size); touch('move', 1, 320, size);
         check(root.classList.contains('mkc-gesturing'), '单指平移未开始');
         if (reason === '取消') touch('cancel', 1, 320);
         if (reason === '手掌') touch('move', 1, 330, 100);
@@ -438,6 +699,9 @@ for (const engine of [webkit, chromium]) {
       touch('down', 1, 200); touch('move', 1, 320); touch('down', 2, 440, 110);
       check(settled(), '刚抬笔时单指或手掌触发手势');
       touch('up', 2, 440); touch('up', 1, 320);
+      touch('down', 1, 200, 96); touch('move', 1, 230, 96); touch('move', 1, 300, 96);
+      check(settled(), '抬笔保护期内拇指触发平移');
+      touch('up', 1, 300);
       touch('down', 1, 200); touch('down', 2, 440); touch('move', 2, 520);
       check(root.classList.contains('mkc-gesturing'), '抬笔后立即双指缩放被防误触拦截');
       touch('up', 2, 520); touch('up', 1, 200);
@@ -467,6 +731,8 @@ for (const engine of [webkit, chromium]) {
         check(seen === n, '预取笔数 ' + seen + '，预期 ' + n);
       };
       await waitCount(1);
+      let extraQueries = 0;
+      store.queryViewport = (...args) => { extraQueries++; return query(...args); };
       const swipe = (type, x, pointerId = 1) => get('.mkc-wet').dispatchEvent(new PointerEvent('pointer' + type, {
         pointerType: 'touch', pointerId, clientX: x, clientY: 300, width: 10, bubbles: true, cancelable: true,
       }));
@@ -477,8 +743,23 @@ for (const engine of [webkit, chromium]) {
       context.clearRect = function (...args) { clears++; return clear.apply(this, args); };
       await waitCount(1);
       await frame();
-      context.clearRect = clear;
       check(!clears, '异步预取移除屏外笔迹时不应重复清屏');
+      check(!extraQueries, '已解码的另一页又从存储读取');
+
+      // 松手后的预取窗口里立刻反向再拖，旧任务不得抢占新手势。
+      swipe('down', 200); swipe('move', 1736); swipe('cancel', 1736);
+      swipe('down', 200); swipe('move', 180);
+      await frame();
+      clears = 0;
+      window.dispatchEvent(new Event('resize'));
+      await new Promise(resolve => setTimeout(resolve, 90));
+      await frame();
+      check(!clears && !extraQueries, '拖动被预取或相同尺寸的 resize 打断');
+      swipe('cancel', 180);
+      await waitCount(1);
+      check(!extraQueries, '快速折返后重复调用了存储');
+      context.clearRect = clear;
+      store.queryViewport = query;
       editor.destroy();
 
       // 独立画布：真实 Worker、存储重开、两笔一次套索、自动处理不吞掉逐笔撤销。
@@ -630,9 +911,33 @@ for (const engine of [webkit, chromium]) {
       mount({ canvasId: 'word' });
       openWriting(); click('[data-natural=auto]');
       click('[data-act=word-language]'); click('[data-word-language=en]');
-      click('[data-act=word-fonts]'); click('[data-word-font=serif]'); click('[data-act=writing]');
-      const penPair = y => {
-        for (const x of [340, 352]) {
+      click('[data-act=word-fonts]');
+      const samples = [...root.querySelectorAll('[data-word-font] img')];
+      const englishFonts = ['dancing-script', 'courgette', 'patrick-hand', 'allura', 'pacifico'];
+      check(samples.length === 13 + englishFonts.length, '中英文书写字体预览不完整');
+      await Promise.all(samples.map(img => img.decode()));
+      check(!document.fonts.check('32px "MaokenYingBiKaiShuJ"', '春风入画'), '预览解码了完整字库');
+      for (const id of englishFonts) {
+        check(!document.fonts.check('32px ' + C.wordFont(id), 'Good news'), '预览加载了整套字体 ' + id);
+      }
+      click('[data-word-font=serif]'); click('[data-word-font=maoken]');
+      check(get('[data-word-font=maoken]').getAttribute('aria-pressed') === 'true' &&
+        get('[data-word-font=serif]').getAttribute('aria-pressed') === 'false', '选择字体后勾选状态错误');
+      click('[data-act=writing]');
+      const sampleFont = '32px ' + C.wordFont('maoken');
+      // 选定后应已开始加载，不再依赖第一笔转换调用 loadWordFont。
+      await document.fonts.ready;
+      check(document.fonts.check(sampleFont, '春风入画'), '选定的中文字体没有提前加载');
+      check(!document.fonts.check('32px "Long Cang"', '春风入画'), '预热额外加载了未选的中文字体');
+      const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      probe.font = sampleFont;
+      for (const ch of '究空突窑窒') {
+        probe.clearRect(0, 0, 48, 48);
+        probe.fillText(ch, 6, 36);
+        check(probe.getImageData(0, 0, 48, 48).data.some(v => v), '缺字没有回退到系统字体 ' + ch);
+      }
+      const penPair = (y, start = 340) => {
+        for (const x of [start, start + 12]) {
           pen('down', x, y - 10); pen('move', x + 6, y); pen('up', x, y + 10);
         }
       };
@@ -644,13 +949,50 @@ for (const engine of [webkit, chromium]) {
       await flush();
       const result = await wordRows(), note = C.readNote(result[0]);
       check(calls === 1 && result.length === 1 && note?.text === 'Good' &&
-        note.handwriting?.font === 'serif' && note.handwriting.strokes.length === 2, '停笔未按选定字体合成整词');
+        note.handwriting?.font === 'maoken' && note.handwriting.strokes.length === 2, '停笔未按选定字体合成整词');
       check(Math.abs(get('[data-note=word]').offsetHeight - note.h) < 1, '移动端最小按钮高度撑大了识别词');
       click('[data-act=undo]'); await flush();
       check(bytes(await wordRows()) === bytes(originals), '实时字迹美化未整词撤销');
       click('[data-act=redo]'); await flush();
       mount({ canvasId: 'word' });
+      openWriting();
+      check(get('[data-act=word-fonts] span').textContent === '猫啃硬笔楷书', '重新打开丢失了字体偏好');
+      click('[data-act=writing]');
       for (let i = 0; i < 50 && !get('[data-note=word]'); i++) await pause(10);
+      // 直接派发到 wet 的模拟笔不会暴露文字按钮拦截起笔的问题，先验证浏览器的实际命中。
+      const wordRect = get('[data-note=word]').getBoundingClientRect();
+      const wx = wordRect.left + wordRect.width / 2, wy = wordRect.top + wordRect.height / 2;
+      const targetAtWord = () => document.elementFromPoint(wx, wy);
+      check(targetAtWord() === get('[data-note=word]'), '正常模式无法点选识别词');
+      click('[data-tool=eraser]');
+      check(targetAtWord() === get('.mkc-wet'), '美化后的文字挡住了橡皮起笔');
+      const eraseWord = async () => {
+        pen('down', wx, wy); pen('up', wx, wy);
+        await flush(); await frame();
+      };
+      click('[data-s=hlOnly]'); await eraseWord();
+      check(bytes(await wordRows()) === bytes(result), '仅擦荧光笔误删了识别词');
+      click('[data-s=hlOnly]');
+      pen('down', wx - 60, wy - 10); pen('move', wx + 10, wy + 60); pen('up', wx + 10, wy + 60);
+      await flush();
+      check(bytes(await wordRows()) === bytes(result), '斜划橡皮擦误删路径外的词');
+      await eraseWord();
+      check(!(await wordRows()).length && !get('[data-note=word]'), '笔画擦没有擦掉识别词');
+      click('[data-act=undo]'); await flush(); await frame();
+      check(bytes(await wordRows()) === bytes(result), '撤销擦除丢失识别词或原迹');
+      click('[data-act=redo]'); await flush();
+      check(!(await wordRows()).length, '重做未擦除识别词');
+      click('[data-act=undo]'); await flush(); await frame();
+      click('[data-mode=partial]');
+      pen('down', wx - 50, wy); pen('move', wx + 50, wy); pen('up', wx + 50, wy);
+      await flush();
+      check(!(await wordRows()).length, '精确擦划过识别词未整词擦除');
+      click('[data-act=undo]'); await flush(); await frame();
+      click('[data-mode=lasso]'); await box(wx, wy);
+      check(!(await wordRows()).length, '圈擦未擦掉识别词');
+      click('[data-act=undo]'); await flush(); await frame();
+      click('[data-tool=pen]');
+      check(targetAtWord() === get('[data-note=word]'), '切回笔后不能点选识别词');
       click('[data-note=word]'); click('[data-format=restore]'); await flush(); await frame();
       check(bytes(await wordRows()) === bytes(originals) && calls === 1, '重开恢复原迹后字节变化或重复识别');
       confidence = .75;
@@ -662,8 +1004,197 @@ for (const engine of [webkit, chromium]) {
       click('[data-edit=word]'); click('[data-edit=close]');
       await flush(); await frame();
       check(calls === 3 && (await wordRows()).length === 3 && get('[data-note=word]'), '套索识别失败');
+
+      // 同一手势经过普通笔迹和已识别的词，保留键入的文本框和便利贴。
+      const typedNotes = ['textbox', 'plain'].map((style, i) => ({
+        kind: 'note', elementId: crypto.randomUUID(), z: 'n' + i, version: '1',
+        bounds: { minX: 420, minY: 420 + i * 110, maxX: 560, maxY: 520 + i * 110 },
+        payload: new TextEncoder().encode(JSON.stringify({ v: 1, style, text: 'Good', w: 140, h: 100 })),
+      }));
+      await store.applyOps('word', typedNotes.map(element => ({ op: 'add', element })));
+      mount({ canvasId: 'word' });
+      for (let i = 0; i < 50 && !get('[data-note=word]'); i++) await pause(10);
+      const mixed = bytes(await wordRows());
+      click('[data-tool=eraser]');
+      pen('down', 346, 460); pen('move', 346, 640); pen('up', 346, 640);
+      await flush();
+      check(bytes(await wordRows()) === bytes(typedNotes), '一次划擦未同时清除普通笔迹和识别词');
+      click('[data-act=undo]'); await flush();
+      check(bytes(await wordRows()) === mixed, '混合擦除没有一步撤销');
+      click('[data-s=hlOnly]'); click('[data-act=eraser-clear]'); await flush();
+      check(bytes(await wordRows()) === mixed, '仅清荧光笔误删页面识别词');
+      click('[data-s=hlOnly]'); click('[data-act=eraser-clear]'); await flush();
+      check(bytes(await wordRows()) === bytes(typedNotes), '清页漏删识别词或误删普通文本框和便利贴');
+      click('[data-act=undo]'); await flush();
+      check(bytes(await wordRows()) === mixed, '清页撤销丢失识别词');
+
+      // 把已美化的词放在左侧相邻页，一份在初始半屏预取内，一份在预取外。
+      // 旧裁剪会让屏外按钮的布局坐标正确却不可见，所以还要验证浏览器实际命中。
+      await store.createCanvas('word-pan', '美化字平移');
+      const panWords = [-160, -440].map((minX, i) => ({
+        ...result[0], elementId: 'pan-' + i, z: 'w' + i,
+        bounds: { minX, minY: 490, maxX: minX + note.w, maxY: 490 + note.h },
+      }));
+      const panNotes = typedNotes.map((e, i) => ({
+        ...e, bounds: { minX: -550, minY: 170 + i * 120, maxX: -410, maxY: 270 + i * 120 },
+      }));
+      const sticky = JSON.parse(new TextDecoder().decode(panNotes[1].payload));
+      sticky.ink = note.handwriting.strokes.map(s => ({
+        b: s.b, ox: s.bounds.minX - 24, oy: s.bounds.minY - 42,
+      }));
+      panNotes[1].payload = new TextEncoder().encode(JSON.stringify(sticky));
+      await store.applyOps('word-pan', [...panWords, ...panNotes].map(element => ({ op: 'add', element })));
+      mount({ canvasId: 'word-pan', layout: { pages: [[-1, 0], [0, 0]] } });
+      const panWord = id => root.querySelectorAll('[data-note=word][data-id="' + id + '"]');
+      for (let i = 0; i < 100 && !panWord('pan-0').length; i++) await frame();
+      check(panWord('pan-0').length === 1, '左侧半屏未预取美化字');
+      function checkWordAt(index, dx) {
+        const { elementId, bounds } = panWords[index], items = panWord(elementId);
+        check(items.length === 1 && items[0].textContent === note.text, '平移时美化字丢失或重复 ' + elementId);
+        const x = bounds.minX + dx, r = items[0].getBoundingClientRect();
+        check(Math.abs(r.left - x) < 1 && Math.abs(r.top - bounds.minY) < 1, '平移时美化字偏移 ' + elementId);
+        check(document.elementsFromPoint(x + note.w / 2, r.top + note.h / 2).includes(items[0]),
+          '平移时美化字被旧视口裁掉 ' + elementId);
+      }
+      swipe('down', 90); swipe('down', 190, 2);
+      for (const dx of [270, 360, 420, 480, 540, 570]) {
+        swipe('move', 90 + dx); swipe('move', 190 + dx, 2);
+        await frame();
+        check(root.classList.contains('mkc-gesturing'), '检查屏外美化字前手势已结束');
+        checkWordAt(0, dx);
+        if (dx >= 540) checkWordAt(1, dx);
+      }
+      const noteInk = get('.mkc-notes-ink');
+      for (let i = 0; i < 30 && !noteInk.width; i++) await frame();
+      check(noteInk.width === get('.mkc-wet').width && noteInk.height === get('.mkc-wet').height,
+        '预取便签笔迹没有复用单屏缓冲区');
+      function checkSticky() {
+        for (const item of panNotes) {
+          const el = get('[data-id="' + item.elementId + '"]');
+          check(el?.querySelector('textarea').value === 'Good' &&
+            Math.abs(el.getBoundingClientRect().left - 20) < 1, '平移时文本框或便签未跟随纸面');
+        }
+        const r = noteInk.getBoundingClientRect(), k = noteInk.width / r.width;
+        const pixels = noteInk.getContext('2d').getImageData((32 - r.left) * k, (320 - r.top) * k, 110 * k, 66 * k);
+        check(pixels.data.some((v, i) => i % 4 === 3 && v > 0), '便签笔迹未跟随预取区域');
+      }
+      checkSticky();
+      swipe('up', 660); swipe('up', 760, 2);
+      checkWordAt(0, 570); checkWordAt(1, 570);
+      checkSticky();
+      check(!noteInk.style.transform, '松手后便签笔迹仍被缩放');
+      await pause(100);
+      checkWordAt(0, 570); checkWordAt(1, 570);
+
+      const requests = [];
+      store.recognizeInk = async request => {
+        requests.push(request);
+        return { accepted: true, text: request.timed ? 'Ink' : 'Word' };
+      };
+      await store.createCanvas('trajectories', 'trajectories');
+      mount({ canvasId: 'trajectories' });
+      penPair(500); await flush(); await frame();
+      const [live] = requests;
+      check(live?.timed && live.language === 'en' && live.png.startsWith('iVBORw0KG') &&
+        live.strokes.length === 2 && live.strokes.every(s => s.length === 9) &&
+        live.strokes[0][2] === 0 && live.strokes[1][2] >= live.strokes[0][8], '自动识别遗漏原始时间或采样点');
+      check(get('[data-note=word] text')?.textContent === 'Ink', '轨迹未转为文字');
+      click('[data-act=undo]'); await flush();
+      click('[data-tool=lasso]'); await box(350, 500);
+      click('[data-edit=word]'); await flush(); await frame();
+      const selected = requests[1];
+      check(selected?.timed === false && selected.strokes.length === 2 &&
+        selected.strokes[0][0] < selected.strokes[1][0] && calls === 3 &&
+        get('[data-note=word] text')?.textContent === 'Word', '撤销后未按笔顺识别套索原迹或重复识图');
+
+      // 不调用 flush 触发识别，让实际的停笔计时器完成连续英文分词。
+      await store.createCanvas('phrase', 'phrase');
+      const phraseRows = () => query('phrase', { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 });
+      const wordCalls = [];
+      store.recognizeInk = async request => {
+        wordCalls.push(request);
+        return { accepted: true, text: wordCalls.length === 1 ? 'good' : 'news' };
+      };
+      mount({ canvasId: 'phrase' });
+      click('[data-type=fountain]');
+      for (const x of [310, 322, 334, 346, 366, 378, 390, 402]) {
+        pen('down', x, 490); pen('move', x + 10, 500); pen('up', x, 510);
+      }
+      for (let i = 0; i < 50 && (await phraseRows()).length < 8; i++) await pause(10);
+      const rawPhrase = await phraseRows();
+      check(rawPhrase.length === 8 && !wordCalls.length, '停笔前提前识别或原笔未及时落盘');
+      for (let i = 0; i < 100 && root.querySelectorAll('[data-note=word]').length !== 2; i++) await pause(20);
+      check(wordCalls.length === 2 && wordCalls.every(r => r.timed && r.strokes.length === 4 && r.strokes[0][2] === 0),
+        '未按词发送两组四笔轨迹');
+      const phraseText = () => [...root.querySelectorAll('[data-note=word] text')].map(el => el.textContent).join(' ');
+      check(phraseText() === 'good news', '未渲染两个独立的美化词');
+      click('[data-act=undo]'); await flush();
+      check(bytes(await phraseRows()) === bytes(rawPhrase), '多词转写没有一次撤销为原笔');
+      click('[data-act=redo]'); await flush(); await frame();
+      const firstWord = get('[data-note=word]').getBoundingClientRect();
+      click('[data-tool=eraser]');
+      pen('down', firstWord.x + firstWord.width / 2, firstWord.y + firstWord.height / 2);
+      pen('up', firstWord.x + firstWord.width / 2, firstWord.y + firstWord.height / 2);
+      await flush(); await frame();
+      check(phraseText() === 'news' && (await phraseRows()).length === 1, '擦除第一个词时影响了第二个词');
+
+      // 只模拟识别结果，走实际字体选择、预热、整词转换和重新打开流程。
+      store.recognizeInk = async () => ({ accepted: true, text: 'Good' });
+      for (const id of englishFonts) {
+        const canvasId = 'font-' + id;
+        await store.createCanvas(canvasId, canvasId);
+        mount({ canvasId });
+        openWriting(); click('[data-act=word-fonts]');
+        click('[data-word-font=' + id + ']');
+        click('[data-act=writing]');
+        await document.fonts.ready;
+        const family = C.wordFont(id);
+        check(document.fonts.check('32px ' + family, 'Good news'), '英文字体未提前加载 ' + id);
+        penPair(500); await flush(); await frame();
+        const rendered = () => get('[data-note=word] text')?.getAttribute('font-family') === family;
+        check(phraseText() === 'Good' && rendered(), '美化时未使用选定字体 ' + id);
+        mount({ canvasId });
+        for (let i = 0; i < 50 && !get('[data-note=word]'); i++) await pause(10);
+        check(rendered() && JSON.parse(localStorage.getItem('memokeep.canvas.pens')).natural.font === id,
+          '重开后丢失识别词字体或偏好 ' + id);
+        const fontRows = () => query(canvasId, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 });
+        const source = C.readNote((await fontRows())[0]).handwriting.strokes;
+        click('[data-note=word]'); click('[data-format=restore]'); await flush(); await frame();
+        const restored = await fontRows();
+        check(!get('[data-note=word]'), '恢复原迹后仍显示美化词 ' + id);
+        check(restored.length === 2 && bytes(restored) === bytes(source.map(s => ({ payload: C.noteInkBytes(s.b) }))),
+          '英文美化词未能恢复原迹 ' + id + ' ' + restored.map(e => e.kind));
+      }
+
+      // 单字走自动语言，连续中文切换到中文模式，验证整组笔迹只转换一次且可完整恢复。
+      store.inkModel = { status: async () => true, chinese: { status: async () => true } };
+      for (const [language, text] of [['auto', '字'], ['zh', '测试字迹']]) {
+        const canvasId = 'han-' + language;
+        await store.createCanvas(canvasId, canvasId);
+        const hanRows = () => query(canvasId, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 });
+        const hanCalls = [];
+        store.recognizeInk = async request => {
+          hanCalls.push(request);
+          return { accepted: true, text };
+        };
+        mount({ canvasId });
+        openWriting(); click('[data-act=word-language]'); click('[data-word-language=' + language + ']');
+        click('[data-act=writing]');
+        for (let i = 0; i < text.length; i++) penPair(500, 340 + i * 24);
+        const count = text.length * 2;
+        for (let i = 0; i < 50 && (await hanRows()).length < count; i++) await pause(10);
+        const raw = await hanRows();
+        check(raw.length === count && !hanCalls.length, '中文识别阻塞了原笔落盘');
+        for (let i = 0; i < 100 && !get('[data-note=word]'); i++) await pause(20);
+        check(hanCalls.length === 1 && hanCalls[0].timed && hanCalls[0].language === language &&
+          hanCalls[0].strokes.length === count && phraseText() === text, '中文停笔识别未正确处理' + text);
+        click('[data-note=word]'); click('[data-format=restore]'); await flush(); await frame();
+        check(bytes(await hanRows()) === bytes(raw) && hanCalls.length === 1, '恢复中文原迹时丢笔或重复识别');
+      }
       editor.destroy();
       mobileButtons.remove();
+      delete store.inkModel;
+      delete store.recognizeInk;
       delete store.recognizeHandwriting;
       localStorage.setItem('memokeep.canvas.pens', savedPens);
 
@@ -796,6 +1327,7 @@ for (const engine of [webkit, chromium]) {
         button.click();
       };
       store.recognizeHandwriting = async () => null;
+      store.inkModel = { status: async () => true, chinese: { status: async () => true } };
       await store.createCanvas('writing', '书写设置');
       const board = C.createCanvasBoard(root, { store });
       try {
@@ -809,9 +1341,12 @@ for (const engine of [webkit, chromium]) {
         tap(plus);
         tap(get('[data-act=pen-natural]'));
         check(exportMenu.hidden && get('[data-act=word-fonts]').offsetWidth, '书写设置未关闭导出或缺少字体选项');
-        for (const width of [768, 375]) {
+        tap(get('[data-act=word-language]')); tap(get('[data-word-language=auto]'));
+        check(get('[data-act=ink-model-zh]').offsetWidth && get('[data-act=ink-model]').offsetWidth &&
+          get('[data-natural=snap]').offsetWidth && !get('[data-pen-page="实时字迹美化"] p'), '美化面板应保留模型和吸附设置，移除两段说明');
+        for (const [width, height] of [[508, 768], [768, 440], [375, 440]]) {
           root.style.width = width + 'px';
-          root.style.height = '440px';
+          root.style.height = height + 'px';
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const panel = pop.getBoundingClientRect(), area = root.getBoundingClientRect(), icon = plus.getBoundingClientRect();
           check(panel.top >= icon.bottom && panel.left >= area.left && panel.right <= area.right && panel.bottom <= area.bottom &&

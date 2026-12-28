@@ -47,6 +47,110 @@ function setup() {
   return { api, shared, dry, dctx, layer, gesture, renderer, tick, fills, clears, notes };
 }
 
+test('分屏切回迟到的单次位移分两步，微任务和同帧回调只前进一步，速度只取原始采样', () => {
+  const { api } = setup();
+  const view = { x: 71, y: -40, z: 1.1 };
+  const pan = { lastAt: 0, vx: 0, vy: 0 }, raw = { ...pan };
+  api.trackPan(raw, -21, 87, 50);
+  api.movePan(view, pan, -21, 87, 50, true);
+  assert.ok(api.advancePanStart(view, pan));
+  assert.deepEqual(view, { x: 60.5, y: 3.5, z: 1.1 });
+  assert.ok(api.advancePanStart(view, pan, 502));
+  assert.equal(view.y, 3.5);
+  assert.equal(api.advancePanStart(view, pan, 517), false);
+  assert.deepEqual(view, { x: 50, y: 47, z: 1.1 });
+  assert.equal(pan.start, null);
+  assert.deepEqual([pan.vx, pan.vy, pan.lastAt], [raw.vx, raw.vy, raw.lastAt]);
+});
+
+test('延迟起步只补首批，续拖不积压，折返不会越过新目标', () => {
+  const { api } = setup();
+  function replay(deltas) {
+    const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+    return deltas.map((dx, i) => {
+      const t = 50 + i * (1000 / 60);
+      api.movePan(view, pan, dx, 0, t, i === 0);
+      if (pan.start) api.advancePanStart(view, pan, t);
+      return Math.round(view.x * 100) / 100;
+    });
+  }
+  assert.deepEqual(replay([90, 30, 30, 30, 30]), [45, 90, 135, 180, 210]);
+  assert.deepEqual(replay([90, -40, -30, -30]), [45, 50, 20, -10]);
+  assert.deepEqual(replay([90, -90, -15]), [45, 0, -15]);
+});
+
+test('60Hz 和 120Hz 匀速续拖经过相同位置，转向直接跟手，长帧后不重播过期坐标', () => {
+  const { api } = setup();
+  for (const hz of [60, 120]) {
+    const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+    api.movePan(view, pan, 90, 0, 50, true);
+    api.advancePanStart(view, pan, 50);
+    for (let i = 1; i <= hz / 20; i++) {
+      const t = 50 + i * 1000 / hz;
+      api.movePan(view, pan, 1800 / hz, 5, t);
+      api.advancePanStart(view, pan, t);
+      assert.ok(Math.abs(view.x - (45 + 2700 * i / hz)) < 1e-6);
+      assert.equal(view.y, 5 * i);
+    }
+    assert.equal(pan.start, null);
+    api.movePan(view, pan, 90, 0, 150, true);
+    api.advancePanStart(view, pan, 150);
+    api.movePan(view, pan, 100, 0, 210);
+    assert.equal(api.advancePanStart(view, pan, 210), false);
+    assert.equal(view.x, 370);
+  }
+});
+
+test('正常起步、慢移、长按和非触摸拖动直达，首批多个采样只补一次', () => {
+  const { api } = setup();
+  for (const [dx, time, touch] of [[60, 8, true], [42, 17, true], [10, 50, true], [40, 500, true], [80, 50, false]]) {
+    const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+    api.movePan(view, pan, dx, 0, time, touch);
+    assert.equal(view.x, dx);
+    assert.ok(!pan.start?.pending);
+  }
+  const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+  api.movePan(view, pan, 4, 0, 5, true);
+  api.movePan(view, pan, 60, 0, 38);
+  assert.ok(api.advancePanStart(view, pan, 533));
+  assert.equal(view.x, 32);
+  assert.equal(api.advancePanStart(view, pan, 550), false);
+  assert.equal(view.x, 64);
+  api.movePan(view, pan, 50, 0, 88);
+  assert.equal(view.x, 114);
+});
+
+test('首批已直接显示时，下一次输入间隔较长也不重新进入起步补偿', () => {
+  const { api } = setup();
+  for (const first of [4, 30]) {
+    const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+    api.movePan(view, pan, first, 0, 8, true);
+    assert.equal(api.advancePanStart(view, pan), false);
+    api.movePan(view, pan, 35, 0, 41);
+    assert.equal(view.x, first + 35);
+    assert.equal(pan.start, null);
+  }
+});
+
+test('相同匀速轨迹按不同间隔派发，抬手速度和惯性位移保持一致', () => {
+  const { api } = setup();
+  function replay(steps) {
+    const pan = { lastAt: 0, vx: 0, vy: 0 }, view = { x: 0, y: 0 };
+    for (const ms of steps) api.trackPan(pan, 1.2 * ms, -.6 * ms, pan.lastAt + ms);
+    const release = [pan.vx, pan.vy];
+    for (const ms of steps) api.advanceInertia(view, pan, ms);
+    return [...release, view.x, view.y, pan.vx, pan.vy];
+  }
+  const single = replay([50]);
+  assert.ok(Math.abs(single[0] - 20 * (1 - .55 ** 3)) < 1e-8);
+  replay([8, 8, 17, 17]).forEach((v, i) => assert.ok(Math.abs(v - single[i]) < 1e-8));
+  const view = { x: 0, y: 0 }, velocity = { vx: 10, vy: -5 };
+  api.advanceInertia(view, velocity, -1);
+  assert.deepEqual(view, { x: 0, y: 0 });
+  api.advanceInertia(view, velocity, 1000 / 60);
+  assert.ok(Math.abs(view.x - 9.2) < 1e-8 && Math.abs(view.y + 4.6) < 1e-8);
+});
+
 test('双指快拖连续错开一帧，沿指距方向来回移动和斜向移动均不缩放', () => {
   const { api } = setup();
   for (const dx of [-50, -24, 24, 40, 50]) {
@@ -144,12 +248,28 @@ test('小幅放大和快速松手都同步还原图层，取消未执行的中�
   }
 });
 
+test('整板尚未就绪时，小幅平移首次露边即补画，来回移动不应逐帧重绘', () => {
+  const { shared, gesture, tick, clears } = setup();
+  gesture.begin();
+  shared.view.x = -8;
+  gesture.frame();
+  tick();
+  assert.equal(clears.length, 1);
+  for (const x of [-13, -22, -34, -42]) {
+    shared.view.x = x;
+    gesture.frame();
+    tick();
+  }
+  assert.equal(clears.length, 1);
+  gesture.end();
+});
+
 test('双指连续移动使用缓存预览，停顿后只补画一次，松手取消尚未执行的重画', () => {
   const timers = new Map(), frames = new Map(), renders = [];
-  let seq = 0;
+  let seq = 0, delay;
   const context = vm.createContext({
     performance: { now: () => 500 },
-    setTimeout(fn) { timers.set(++seq, fn); return seq; },
+    setTimeout(fn, ms) { delay = ms; timers.set(++seq, fn); return seq; },
     clearTimeout(id) { timers.delete(id); },
     requestAnimationFrame(fn) { frames.set(++seq, fn); return seq; },
     cancelAnimationFrame(id) { frames.delete(id); },
@@ -169,6 +289,7 @@ test('双指连续移动使用缓存预览，停顿后只补画一次，松手�
   }
   assert.deepEqual(renders, []);
   assert.equal(timers.size, 1);
+  assert.equal(delay, 50);
   run(timers); run(frames);
   assert.deepEqual(renders, [[.4, 1]]);
   view.z = 2;
@@ -177,24 +298,52 @@ test('双指连续移动使用缓存预览，停顿后只补画一次，松手�
   assert.equal(timers.size, 0);
   run(frames);
   assert.equal(renders.length, 1);
+  gesture.begin();
+  view.x += 500;
+  gesture.frame();
+  assert.equal(delay, 180);
+  gesture.end();
+  assert.equal(timers.size, 0);
 });
 
-test('整板预览复用同一张画布，负坐标拼页缩放只改变换，不再复制整屏', () => {
-  let paint, clears = 0;
-  const ctx = vm.createContext({ setTimeout(fn) { paint = fn; return 1; }, clearTimeout() {} });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas/canvas-overview.js'), 'utf8'), ctx);
+function setupOverview() {
+  const tasks = new Map(), delays = [];
+  const ctx = vm.createContext({
+    performance: { now: () => 0 },
+    setTimeout(fn, ms) { delays.push(ms); tasks.set(delays.length, fn); return delays.length; },
+    clearTimeout(id) { tasks.delete(id); },
+  });
+  for (const name of ['tools', 'paper', 'canvas-pages', 'canvas-overview', 'canvas-viewport']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', name + '.js'), 'utf8'), ctx);
+  }
+  const api = ctx.MemoKeepCanvas;
+  function tick() {
+    for (const [id, fn] of [...tasks]) if (tasks.delete(id)) fn();
+  }
+  function create(options = {}) {
+    const c = { save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, clearRect() {}, fillRect() {} };
+    return api.createOverview({
+      canvas: { style: {}, getContext: () => c }, paper: () => ({ kind: 'blank' }), pages: api.createPages(),
+      store: { queryViewport: async () => [] }, render: rows => rows, busy: () => false, ...options,
+    });
+  }
+  return { api, tick, create, delays };
+}
+
+test('整板预览复用同一张画布，负坐标拼页缩放只改变换，不再复制整屏', async () => {
+  const { create, tick } = setupOverview();
+  let clears = 0;
   const c = {
     save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, fillRect() {},
     clearRect() { clears++; }, drawImage() { assert.fail('手势中不应复制整屏'); },
   };
   const canvas = { getContext: () => c, style: {} };
-  const overview = ctx.MemoKeepCanvas.createOverview({
-    canvas, busy: () => false, store: {}, paper: () => ({ background: '#fff' }),
-    pages: { signature: () => 'pages', values: () => [], bounds: () => ({ minX: -1024, minY: -512, maxX: 3072, maxY: 1536 }) },
+  const overview = create({ canvas,
+    pages: { values: () => [], bounds: () => ({ minX: -1024, minY: -512, maxX: 3072, maxY: 1536 }) },
   });
   const view = { x: 10, y: 20, z: .25 };
   assert.equal(overview.paint(view), false);
-  overview.relayout(); paint();
+  await overview.load(); tick();
   assert.equal(canvas.width, 2048);
   assert.equal(canvas.height, 1024);
   assert.equal(overview.paint(view), true);
@@ -209,12 +358,7 @@ test('整板预览复用同一张画布，负坐标拼页缩放只改变换，�
 });
 
 test('密集单页松手只复制原精度的新鲜预览，变更、跨页、图片和像素错位退回矢量', async () => {
-  let paint;
-  const ctx = vm.createContext({ setTimeout(fn) { paint = fn; return 1; }, clearTimeout() {} });
-  for (const name of ['canvas-pages', 'canvas-overview']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', name + '.js'), 'utf8'), ctx);
-  }
-  const api = ctx.MemoKeepCanvas, pages = api.createPages();
+  const { api, create, tick } = setupOverview(), pages = api.createPages();
   let strokes = 0, copied = 0;
   const c = { save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, clearRect() {} };
   const canvas = { getContext: () => c, style: {} };
@@ -225,9 +369,10 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   api.drawPaper = (_, paper, view, w, h) => {
     assert.equal(view.z, 1); assert.equal(w, 768); assert.equal(h, 1024);
   };
-  const overview = api.createOverview({
-    canvas, pages, dpr: () => 2, paper: () => ({}), busy: () => false,
-    store: { queryViewport: async () => rows }, render: list => list,
+  const paper = { kind: 'blank' };
+  const overview = create({
+    canvas, pages, guides: { style: {} }, dpr: () => 2, paper: () => paper,
+    store: { queryViewport: async () => rows },
   });
   const dst = { setTransform() {}, drawImage(src, x, y) {
     assert.equal(src, canvas); assert.deepEqual([x, y], [8, -10]); copied++;
@@ -235,7 +380,7 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   const copy = (view = {}, list = rows) => overview.copyPage(dst, { x: 4, y: -5, z: 1, ...view }, 2, list);
   await overview.load();
   assert.equal(copy(), false);
-  paint();
+  tick();
   assert.deepEqual([canvas.width, canvas.height, strokes], [1536, 2048, 1700]);
   assert.equal(copy(), true);
   assert.equal(copy({ z: .99 }), false);
@@ -246,13 +391,19 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   assert.deepEqual([copied, strokes], [1, 1700]);
   overview.put([{ ...rows[0], path: {} }]);
   assert.equal(copy(), false);
-  paint();
+  tick();
   assert.equal(copy(), false);
   rows[0] = overview.get(0, 1);
   assert.equal(copy(), true);
+  paper.kind = 'lines';
   overview.relayout();
   assert.equal(copy(), false);
-  paint();
+  tick();
+  assert.equal(copy(), true);
+  // 荧光笔要在实际纸面上做正片叠底，不能把透明预览直接当成松手后的成品。
+  rows[0].tool = api.TOOL.HIGHLIGHTER;
+  assert.equal(copy(), false);
+  delete rows[0].tool;
   pages.add(1, 0);
   assert.equal(copy(), false);
   overview.dispose();
@@ -260,17 +411,12 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   assert.equal(copy(), false);
 });
 
-test('平移和放大只在露出新纸面时开启整板预览，回到覆盖区不反复切换', () => {
-  let tick;
-  const ctx = vm.createContext({ setTimeout(fn) { tick = fn; return 1; }, clearTimeout() {} });
-  for (const name of ['canvas-pages', 'canvas-overview', 'canvas-viewport']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', name + '.js'), 'utf8'), ctx);
-  }
-  const api = ctx.MemoKeepCanvas;
+test('平移和放大只在露出新纸面时开启整板预览，回到覆盖区不反复切换', async () => {
+  const { api, create, tick } = setupOverview();
   const c = { save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, clearRect() {}, fillRect() {} };
   const canvas = { style: { visibility: 'hidden' }, getContext: () => c };
-  const overview = api.createOverview({ canvas, busy: () => false, pages: api.createPages(), paper: () => ({}), store: {} });
-  overview.relayout();
+  const overview = create({ canvas });
+  await overview.load();
   tick();
   const view = { x: 0, y: 0, z: 1 };
   const gesture = api.createGestureView({
@@ -295,20 +441,64 @@ test('平移和放大只在露出新纸面时开启整板预览，回到覆盖�
   overview.dispose();
 });
 
-test('擦除后立即缩小先清除已删笔段，连续移动复用已清理的预览', () => {
-  let tick, clears = 0, paths = 0;
-  const ctx = vm.createContext({ setTimeout(fn) { tick = fn; return 1; }, clearTimeout() {} });
-  for (const name of ['canvas-pages', 'canvas-overview']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', name + '.js'), 'utf8'), ctx);
-  }
-  const api = ctx.MemoKeepCanvas;
+test('横线纸按干墨基准排线，跨负坐标拼页平移复用纸纹，半分辨率重画后换基准', async () => {
+  const { api, create, tick } = setupOverview();
+  const pages = api.createPages({ pages: [[-1, 0], [0, 0], [1, 0]] });
+  let builds = 0, clears = 0;
+  const c = { save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {},
+    clearRect() { clears++; }, fillRect() { assert.fail('整板预览不应烘入横线纸'); } };
+  const canvas = { style: {}, getContext: () => c };
+  const lines = { setAttribute(key, value) { this[key] = value; if (key === 'd') builds++; } };
+  const guides = { style: {}, children: [{ setAttribute() {} }, lines] };
+  const paper = { kind: 'lines', background: '#1F2125', guide: '#C9CDD3', spacing: 24 };
+  const overview = create({ canvas, guides, pages, paper: () => paper });
+  await overview.load(); tick();
+  const view = { x: 240, y: -123.52, z: 1.64 }, dry = { style: {} };
+  const gesture = api.createGestureView({ view, overview, dry, layers: () => [], renderDry() {},
+    size: () => ({ width: 508, height: 768, dpr: 2 }) });
+  gesture.begin();
+  view.x -= 50; view.y -= 12.75; gesture.frame();
+  assert.match(dry.style.transform, /^translate3d\(-50px,/);
+  assert.equal(guides.style.transform, dry.style.transform.replace('-50px,', '0px,'));
+  assert.equal(lines.stroke, paper.guide);
+  assert.match(lines.d, /M0 33\.5H508/); // 跨越负坐标拼页的同一横线只画一次
+  for (let i = 0; i < 42; i++) { view.x -= 42; gesture.frame(); }
+  assert.equal(builds, 1);
+  gesture.repaint();
+  view.x -= 16; gesture.frame();
+  assert.equal(guides.style.transform, 'translate3d(0px, 0px, 0) scale(1)');
+  assert.match(lines.d, /M0 21\.5H508/);
+  assert.equal(builds, 2);
+  assert.equal(clears, 1);
+  view.x -= 500; gesture.frame(); // 右边露出桌面，恢复真实纸边
+  assert.equal(guides.style.transform, 'translate3d(-516px, 0px, 0) scale(1)');
+  assert.equal(builds, 3);
+  view.x += 500; gesture.frame();
+  assert.equal(builds, 4);
+  overview.relayout(); gesture.frame();
+  assert.equal(guides.style.visibility, 'hidden');
+  gesture.end();
+  pages.replace({ pages: [[0, 0], [0, 1], [1, 1]] });
+  tick();
+  Object.assign(view, { x: -930, y: -100, z: 1.64 });
+  gesture.begin(); view.x -= 60; gesture.frame();
+  assert.equal(guides.style.transform, dry.style.transform);
+  const end = Number(lines.d.match(/H([\d.]+)/)[1]);
+  assert.ok(Math.abs(end - (768 * 1.64 - 930)) < .001); // L 形拼页右上缺页，不得铺满
+  gesture.end(); overview.dispose();
+});
+
+test('擦除后立即缩小先清除已删笔段，连续移动复用已清理的预览', async () => {
+  const { api, create, tick } = setupOverview();
+  let clears = 0, paths = 0;
   const c = {
     save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, fillRect() {},
     clearRect() { clears++; paths = 0; },
   };
   api.paintStroke = () => paths++;
   const canvas = { style: {}, getContext: () => c };
-  const overview = api.createOverview({ canvas, busy: () => false, pages: api.createPages(), paper: () => ({}), store: {} });
+  const overview = create({ canvas });
+  await overview.load();
   overview.put([{ element: { elementId: 'a', bounds: { minX: 340, minY: 20, maxX: 600, maxY: 80 } }, path: {} }]);
   tick();
   assert.equal(paths, 1);
@@ -323,15 +513,71 @@ test('擦除后立即缩小先清除已删笔段，连续移动复用已清理�
   overview.dispose();
 });
 
+test('手势途中整板就绪，文字只在预取区按层级出现，迟到快照不复活删除或覆盖改字', async () => {
+  const { create, tick } = setupOverview();
+  let resolve, ready = 0, reads = 0;
+  const bounds = { minX: -512, maxX: -320, minY: 0, maxY: 96 };
+  const note = (elementId, z, version = '1', x = -410) => ({
+    element: { elementId, z, version, bounds: { minX: x, maxX: x + 42, minY: 25, maxY: 65 } },
+    note: { text: elementId + version }
+  });
+  const overview = create({
+    store: { queryViewport() { reads++; return new Promise(r => { resolve = r; }); } },
+    onReady() { ready++; },
+  });
+  const pending = overview.load();
+  assert.equal(overview.notesIn(bounds), null);
+  const fresh = note('edited', '2', '2');
+  overview.put([fresh]);
+  overview.remove(['gone']);
+  const other = note('other', '1');
+  resolve([note('gone', '3'), note('edited', '2'), other, note('distant', '4', '1', 1200)]);
+  await pending;
+  tick();
+  assert.equal(ready, 1);
+  assert.deepEqual([...overview.notesIn(bounds)], [other, fresh]);
+  assert.deepEqual([...overview.entriesIn(bounds, new Map([['other', other]]))], [fresh]);
+  assert.equal(overview.get('edited', '1'), null);
+  overview.put([note('edited', '2', '3', 400)]);
+  overview.remove(['other']);
+  assert.equal(overview.notesIn(bounds).length, 0);
+  assert.equal(reads, 1);
+  overview.dispose();
+});
+
+test('首张预览立即准备，已加载纸面可跨屏预取，扩页和读取失败保留存储回退', async () => {
+  const { api, create, delays } = setupOverview(), pages = api.createPages();
+  const bounds = { minX: -60, minY: -10, maxX: 640, maxY: 740 };
+  const stroke = id => ({ element: { elementId: id, bounds }, path: {} });
+  let fail = true;
+  const overview = create({
+    pages,
+    store: { async queryViewport() { if (fail) throw Error('offline'); return [stroke(1)]; } },
+  });
+  await overview.load();
+  assert.equal(overview.covers(bounds), false);
+  fail = false;
+  await overview.load();
+  assert.deepEqual(delays, [0]);
+  assert.equal(overview.covers(bounds), true);
+  assert.equal(overview.covers({ ...bounds, maxX: -2 }), false);
+  overview.remove([1]);
+  const fresh = stroke(2);
+  overview.put([fresh]);
+  assert.deepEqual([...overview.entriesIn(bounds)], [fresh]);
+  pages.add(-1, 0);
+  assert.equal(overview.covers(bounds), false);
+  overview.dispose();
+  assert.equal(overview.covers(bounds), false);
+});
+
 test('整板缩略图解码晚于增删改时，保留新笔迹、最新版本及删除结果', async () => {
-  const ctx = vm.createContext({ setTimeout: () => 1, clearTimeout() {} });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas/canvas-overview.js'), 'utf8'), ctx);
+  const { create } = setupOverview();
   const entry = (elementId, version = '1') => ({ path: {}, element: { elementId, version, bounds: {} } });
   let finish, started;
   const decoding = new Promise(resolve => { started = resolve; });
-  const overview = ctx.MemoKeepCanvas.createOverview({
-    canvas: { getContext: () => ({}), style: {} }, pages: { bounds: () => ({}) },
-    store: { queryViewport: async () => [] }, render: () => new Promise(resolve => { finish = resolve; started(); }),
+  const overview = create({
+    render: () => new Promise(resolve => { finish = resolve; started(); }),
   });
   const loading = overview.load();
   await decoding;
@@ -343,5 +589,36 @@ test('整板缩略图解码晚于增删改时，保留新笔迹、最新版本�
   assert.ok(overview.get('edited', '2'));
   assert.ok(overview.get('untouched', '1'));
   assert.equal(overview.get('deleted', '1'), null);
+  overview.dispose();
+});
+
+test('整板读取失败后局部改动不能冒充完整预览，恢复成功后才能复用', async () => {
+  const { create, tick } = setupOverview();
+  const bounds = { minX: 20, minY: 30, maxX: 40, maxY: 60 };
+  const entry = { element: { elementId: 'local', bounds }, note: {} };
+  const view = { x: -10, y: -20, z: 1 };
+  let available = false, ready = 0;
+  const overview = create({
+    store: { async queryViewport() { if (!available) throw Error('offline'); return [entry]; } },
+    onReady() { ready++; },
+  });
+  await overview.load();
+  overview.put([entry]);
+  overview.relayout();
+  tick();
+  assert.equal(overview.ready, false);
+  assert.equal(overview.paint(view), false);
+  assert.equal(ready, 0);
+  available = true;
+  await overview.load();
+  tick();
+  assert.equal(overview.paint(view), true);
+  assert.equal(ready, 1);
+  available = false;
+  await overview.load();
+  assert.equal(overview.covers(bounds), false);
+  assert.equal(overview.notesIn(bounds), null);
+  assert.equal(overview.paint(view), false);
+  assert.equal(overview.entriesIn(bounds).length, 0);
   overview.dispose();
 });

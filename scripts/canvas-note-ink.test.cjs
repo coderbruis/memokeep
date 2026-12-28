@@ -59,6 +59,18 @@ test('便利贴笔迹只在视口内分配像素，折叠、移出后释放，�
   assert.deepEqual(size(), [0, 0]);
 });
 
+test('透明文本框和识别词叠在便利贴上时不裁掉底下的笔画', async () => {
+  const { ctx, notes, draws, clips } = fixture();
+  const text = note(8, 0), word = note(12, 0);
+  text.note.style = word.note.style = 'textbox';
+  word.note.handwriting = { font: 'hand' };
+  ctx.visible = [note(0, 1), text, word];
+  notes.paintInk();
+  await settle();
+  assert.deepEqual(draws, ['0']);
+  assert.ok(!clips.includes('evenodd'));
+});
+
 test('超过 4000 条在屏笔迹一次加载后稳定显示，清空时释放像素', async () => {
   const { ctx, notes, batches, draws, size } = fixture();
   ctx.visible = [note(0, 4001)];
