@@ -3,12 +3,37 @@
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
   const hand = '"Noteworthy", "Kaiti SC", "STKaiti", "Caveat", "ZCOOL KuaiLe", cursive';
+  // 编号会保存到画布中。列表用「春风入画」或「Good news」的字形轮廓，避免预览时解码整套字库。
+  const fontRoot = global.document?.currentScript?.src
+    ? new URL('fonts/', global.document.currentScript.src).href : 'canvas/fonts/';
+  const bundled = [
+    ['maoken', '猫啃硬笔楷书', 'MaokenYingBiKaiShuJ'],
+    ['wenkai-lite', '霞鹜文楷轻便版', 'LXGW WenKai Lite'],
+    ['yshi', '写意体', 'YShi-Written'],
+    ['datong', '智勇大同体', 'ZhiyongDatongFont'],
+    ['yisu-huasha', '一粟画沙', 'Yisu Huasha'],
+    ['yisu-louhen', '一粟漏痕', 'Yisu Louhen'],
+    ['longcang', '龙藏体', 'Long Cang'],
+    ['mashanzheng', '马善政楷书', 'Ma Shan Zheng'],
+    ['zhimangxing', '志莽行书', 'Zhi Mang Xing'],
+    ['liujianmaocao', '刘建毛草', 'Liu Jian Mao Cao'],
+    ['marker', '霞鹜漫黑', 'LXGW Marker Gothic'],
+    ['childfun', '游趣体', 'Child Fun Sans'],
+    ['kuaile', '站酷快乐体', 'ZCOOL KuaiLe'],
+    ['dancing-script', 'Dancing Script'],
+    ['courgette', 'Courgette'],
+    ['patrick-hand', 'Patrick Hand'],
+    ['allura', 'Allura'],
+    ['pacifico', 'Pacifico'],
+  ];
   const fonts = new Map([
     ['hand', { name: '手写体', family: hand }],
+    ...bundled.map(([id, name, face = name]) => [id, {
+      name, family: '"' + face + '", "Kaiti SC", "PingFang SC", sans-serif', preview: fontRoot + id + '.svg',
+    }]),
     ['serif', { name: '衬线体', family: 'Georgia, "Songti SC", "STSong", serif' }],
     ['sans', { name: '简洁体', family: '-apple-system, "PingFang SC", sans-serif' }],
     ['caveat', { name: 'Caveat', family: '"Caveat", "Bradley Hand", ' + hand }],
-    ['kuaile', { name: '站酷快乐体', family: '"ZCOOL KuaiLe", "Chalkboard SE", "Yuanti SC", sans-serif' }],
     ['bradley', { name: 'Bradley Hand', family: '"Bradley Hand", ' + hand }],
     ['snell', { name: 'Snell Roundhand', family: '"Snell Roundhand", ' + hand }],
   ]);
@@ -82,10 +107,11 @@
     return ready;
   }
   Object.defineProperty(NS, 'wordFontsReady', { get: ensureFonts, configurable: true });
+  NS.hasWordFont = id => fonts.has(id);
   NS.wordFont = id => fonts.get(id)?.family || hand;
   NS.wordFonts = () => {
     ensureFonts();
-    return Array.from(fonts, ([id, { name }]) => ({ id, name }));
+    return Array.from(fonts, ([id, { name, preview }]) => ({ id, name, preview }));
   };
   NS.importWordFont = async file => {
     if (!file || !/\.(ttf|otf)$/i.test(file.name)) throw new Error('请选择 .ttf 或 .otf 字体文件');

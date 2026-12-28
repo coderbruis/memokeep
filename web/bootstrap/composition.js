@@ -6,8 +6,14 @@
       patches: ports.patches, ...ports.sync });
     const saving = modules.persistence.createSaveCoordinator({ state: ports.persistenceState, storage, normalize: ports.normalize,
       patches: ports.patches, refresh: () => sync.refresh(),
-      onError: error => ports.notify(`保存失败：${error.message}`, true),
-      onSyncError: error => ports.notify(`同步失败：${error.message}`, true) });
+      onError: error => {
+        root.MemoKeepDiagnostics?.record('save', error);
+        ports.notify(`保存失败：${error.message}`, true);
+      },
+      onSyncError: error => {
+        root.MemoKeepDiagnostics?.record('sync', error);
+        ports.notify(`同步失败：${error.message}`, true);
+      } });
     const persistence = { storage, ...saving, ...sync };
     const dependencies = { state, save: () => persistence.save(), transact: (change, context) => persistence.transact(change, context), ...ports.actions };
     const operations = {

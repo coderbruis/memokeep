@@ -285,7 +285,7 @@
     }
     // 同一批笔迹只进入一个队列。宿主支持识别时，拿不准的词保留原迹。
     const words = ctx.recognizeHandwriting && NS.handwritingQueue(ctx, tools.natural,
-      (source, word, valid) => replaceWord(source, () => [word], valid));
+      (source, words, valid) => replaceWord(source, () => words, valid));
     const natural = words || naturalQueue(ctx, tools, (source, strength, valid, updateHistory) => {
       const ticket = epoch;
       return restyle(source, strength, () => ticket === epoch && valid(), replacements => {
@@ -296,7 +296,7 @@
         }
       });
     });
-    // 整词替换和恢复各是一笔编辑。提交前再次检查所有原始 ID 和版本，防止识别覆盖撤销或擦除。
+    // 一次替换或恢复是一笔编辑。提交前再次检查所有原始 ID 和版本，防止识别覆盖撤销或擦除。
     function replaceWord(source, makeElements, valid) {
       const current = () => !ctx.disposed && !ctx.readOnly && valid() && source.every(e => currentStroke(ctx, e));
       return ctx.enqueue(async () => {

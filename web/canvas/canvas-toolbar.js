@@ -17,9 +17,9 @@
     image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20 16l-5-5-8 8"/>',
     shape: '<rect x="3.5" y="12" width="8" height="8" rx="1.5"/><circle cx="16.5" cy="7.5" r="4"/>',
     card: '<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/>',
-    undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
-    redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
-    finger: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5V9a1.5 1.5 0 0 1 3 0v2"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L4 15a1.5 1.5 0 0 1 2.4-1.8L9 15.5"/>',
+    undo: '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5h10a5 5 0 1 1 0 10h-2.5"/>',
+    redo: '<path d="M15 14l4.5-4.5L15 5"/><path d="M19.5 9.5h-10a5 5 0 1 0 0 10H12"/>',
+    finger: '<path d="M18 11.5V6.5a1.5 1.5 0 0 0-3 0V11"/><path d="M15 10.5V5a1.5 1.5 0 0 0-3 0v6"/><path d="M12 10.5V6.5a1.5 1.5 0 0 0-3 0v7.5"/><path d="M9 13.5 7.4 11.8a1.5 1.5 0 0 0-2.2 2l3.4 4.6A4.5 4.5 0 0 0 12.2 20h2.3a4.5 4.5 0 0 0 4.5-4.5v-4a1.5 1.5 0 0 0-1-1.4"/>',
     note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/><path d="M8.5 9h7M8.5 12.5h4"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   };
@@ -327,6 +327,21 @@
     const handwriting = mountHandwriting();
     function mountHandwriting() {
       const pop = writingPop;
+      const model = canRecognize && ctx.store?.inkModel;
+      let warmupTimer;
+      function warmup() {
+        if (!model?.warmup) return;
+        clearTimeout(warmupTimer);
+        if (!natural.auto || ctx.readOnly) return;
+        // 给开页后立即落笔留出时间。已经书写时改走正常识别，不并发加载多套模型。
+        warmupTimer = setTimeout(() => {
+          if (natural.auto && !ctx.readOnly && ctx.idle()) model.warmup(natural.language);
+        }, 400);
+      }
+      warmup();
+      const models = [];
+      if (model?.chinese) models.push({ language: 'zh', name: '中文手写', act: 'ink-model-zh', api: model.chinese });
+      if (model) models.push({ language: 'en', name: '英文连笔', act: 'ink-model', api: model });
       const scale = '<div class="mkc-levels" aria-hidden="true"><span>弱</span><span>标准</span><span>强</span></div>';
       const row = (key, title) => `<label class="mkc-switch-row"><span>${title}</span><input type="checkbox" class="mkc-switch" data-natural="${key}"></label>`;
       const link = (act, title) => `<button type="button" class="mkc-setting-link" data-act="${act}">${title}<span></span></button>`;
@@ -339,13 +354,14 @@
             <div class="mkc-setting-card">${row('auto', '实时字迹美化')}</div>
             ${canRecognize ? `
               <div class="mkc-setting-card">${link('word-fonts', '书写字体')}${row('dynamicBold', '动态加粗')}</div>
-              <div class="mkc-setting-card">${link('word-language', '书写语言')}</div>
+              <div class="mkc-setting-card">${link('word-language', '书写语言')}
+                ${models.map(m => `<button type="button" class="mkc-setting-link" data-act="${m.act}" disabled>${m.name}模型<span aria-live="polite">检查中…</span></button>`).join('')}
+              </div>
               <div class="mkc-setting-card">${row('uniform', '统一字号及行间距')}</div>
               <div class="mkc-setting-card">
                 <label class="mkc-row"><span>吸附强度</span><input type="range" data-natural="snap" min="0" max="100" step="1"></label>
                 ${scale}
               </div>
-              <p class="mkc-hint">写完一个词，停笔约 1 秒。不确定时保留手写。<br>轻点换过字体的词，可恢复原迹。</p>
             ` : `
               <div class="mkc-setting-card">
                 <label class="mkc-row"><span>美化强度<em data-v="natural"></em></span><input type="range" data-natural="strength" min="1" max="100" step="1"></label>
@@ -355,14 +371,15 @@
           </div>
           ${canRecognize ? `
           <div data-pen-page="书写字体" hidden>
-            <div class="mkc-setting-card">
-              <button type="button" data-act="import-word-font" class="mkc-setting-link">
-                ${svg('<rect x="3" y="4" width="17" height="17" rx="4"/><path d="M8 9h7m-3.5 0v7m-2 0h4M20 1v7m-3-3 3 3 3-3"/>')}
-                <span>导入字体<small>支持 .ttf 和 .otf 文件</small></span>
-              </button>
-              <input type="file" accept=".ttf,.otf" data-word-import hidden>
+            <div class="mkc-font-preview">
+              <div class="mkc-font-preview-hd">
+                <span>当前：<b data-font-cur></b></span>
+                <button type="button" data-act="import-word-font" class="mkc-font-imp">＋ 导入字体</button>
+                <input type="file" accept=".ttf,.otf" data-word-import hidden>
+              </div>
+              <div class="mkc-font-preview-sample" data-font-sample></div>
             </div>
-            <div class="mkc-setting-card mkc-word-fonts"></div>
+            <div class="mkc-word-fonts"></div>
           </div>
           <div data-pen-page="书写语言" hidden>
             <div class="mkc-setting-card">${Object.entries(WORD_LANGUAGES).map(([id, label]) =>
@@ -372,6 +389,28 @@
         </div>`;
       const entry = $('[data-act="pen-natural"]'), pages = $('.mkc-natural-pages');
       const file = $('[data-word-import]'), importBtn = $('[data-act="import-word-font"]');
+      for (const m of models) m.button = $(`[data-act="${m.act}"]`);
+      const visibleModel = m => natural.language === 'auto' || natural.language === m.language;
+      async function updateModel(m, download) {
+        if (m.loading || !visibleModel(m)) return;
+        m.loading = true;
+        const modelBtn = m.button;
+        const label = modelBtn.querySelector('span');
+        modelBtn.disabled = true;
+        label.textContent = download ? '下载中…' : '检查中…';
+        try {
+          const ready = await (download ? m.api.download() : m.api.status());
+          if (ctx.disposed) return;
+          label.textContent = ready ? '已就绪' : download ? '重新下载' : '下载';
+          modelBtn.disabled = !!ready;
+        } catch (error) {
+          if (ctx.disposed) return;
+          global.MemoKeepDiagnostics?.record('ink.model', error);
+          modelBtn.disabled = false;
+          label.textContent = '重试下载';
+          ctx.toast(m.name + '模型暂不可用，继续使用系统识别');
+        } finally { m.loading = false; }
+      }
       let page = '', watchingFonts = false;
       function sync() {
         $('[data-act="pen-natural"] span').textContent = natural.auto ? '已开启' : '已关闭';
@@ -392,8 +431,20 @@
         for (const key of ['dynamicBold', 'uniform']) $(`[data-natural="${key}"]`).checked = natural[key];
         $('[data-natural="snap"]').value = natural.snap;
         $('[data-act="word-language"] span').textContent = WORD_LANGUAGES[natural.language];
+        for (const m of models) m.button.hidden = !visibleModel(m);
         const font = NS.wordFonts().find(f => f.id === natural.font) || { id: 'hand', name: '手写体' };
         $('[data-act="word-fonts"] span').textContent = font.name;
+        const curName = $('[data-font-cur]');
+        if (curName) curName.textContent = font.name;
+        const curSample = $('[data-font-sample]');
+        if (curSample) {
+          if (font.preview) {
+            curSample.innerHTML = `<img src="${escHtml(font.preview)}" alt="" draggable="false">`;
+          } else {
+            curSample.innerHTML = '<span class="mkc-font-sample-txt">春风入画 · Good</span>';
+            curSample.firstElementChild.style.fontFamily = NS.wordFont(font.id);
+          }
+        }
         for (const b of pages.querySelectorAll('[data-word-font], [data-word-language]')) {
           const on = b.dataset.wordFont === font.id || b.dataset.wordLanguage === natural.language;
           b.classList.toggle('on', on);
@@ -402,9 +453,16 @@
       }
       function fonts() {
         const list = $('.mkc-word-fonts');
-        list.innerHTML = NS.wordFonts().map(({ id, name }) =>
-          `<button type="button" class="mkc-setting-choice" data-word-font="${escHtml(id)}"><span>${escHtml(name)}</span><span aria-hidden="true">good</span></button>`).join('');
-        for (const b of list.children) b.style.fontFamily = NS.wordFont(b.dataset.wordFont);
+        list.innerHTML = NS.wordFonts().map(({ id, name, preview }) =>
+          `<button type="button" class="mkc-font-card" data-word-font="${escHtml(id)}">
+            <span class="mkc-font-chk" aria-hidden="true">✓</span>
+            ${preview ? `<img src="${escHtml(preview)}" alt="" draggable="false">` : ''}
+            <span class="mkc-font-label">${escHtml(name)}</span>
+          </button>`
+        ).join('');
+        for (const card of list.querySelectorAll('[data-word-font]')) {
+          if (!card.querySelector('img')) card.style.fontFamily = NS.wordFont(card.dataset.wordFont);
+        }
       }
       function open(next) {
         page = next;
@@ -414,6 +472,7 @@
           $('.mkc-natural-head h3').textContent = page;
           for (const el of pages.querySelectorAll('[data-pen-page]')) el.hidden = el.dataset.penPage !== page;
           if (page === '书写字体') fonts();
+          if (page === '实时字迹美化') for (const m of models) updateModel(m, false);
         }
         sync();
         pop.scrollTop = 0;
@@ -436,13 +495,18 @@
         if (act === 'natural-back') return open(page === '实时字迹美化' ? '' : '实时字迹美化');
         if (act === 'word-fonts') return open('书写字体');
         if (act === 'word-language') return open('书写语言');
+        const download = models.find(m => m.act === act);
+        if (download && !download.button.disabled) return updateModel(download, true);
         if (act === 'import-word-font') return file.click();
         if (wordFont) natural.font = wordFont;
         else if (wordLanguage) natural.language = wordLanguage;
         else return;
         savePens();
-        if (wordLanguage) open('实时字迹美化');
-        else sync();
+        if (wordLanguage) { warmup(); open('实时字迹美化'); }
+        else {
+          if (natural.auto) NS.loadWordFont?.({ handwriting: { font: wordFont }, text: '中A' });
+          sync();
+        }
       });
       pages.addEventListener('input', e => {
         if (ctx.readOnly) return;
@@ -452,7 +516,7 @@
         else if (key === 'auto' || key === 'dynamicBold' || key === 'uniform') natural[key] = e.target.checked;
         else return;
         savePens();
-        if (key === 'auto') sync();
+        if (key === 'auto') { warmup(); sync(); }
       });
       file?.addEventListener('change', async () => {
         const item = file.files?.[0];
@@ -724,19 +788,24 @@
       const d = { top: p.y / ctx.height, bottom: (ctx.height - p.y) / ctx.height, left: (p.x / ctx.width) * 1.4, right: ((ctx.width - p.x) / ctx.width) * 1.4 };
       return Object.entries(d).sort((a, b) => a[1] - b[1])[0][0];
     }
-    function layoutToolbar() {
+    function layoutToolbar(snap = false) {
       if (!ctx.width) return;
+      // 只在松手吸附时播放动画，分屏调整宽度时要和顶栏同步就位。
+      toolbar.style.transition = snap ? '' : 'none';
       toolbar.classList.toggle('vertical', dock === 'left' || dock === 'right');
       const w = toolbar.offsetWidth, h = toolbar.offsetHeight;
       let x, y;
       if (dock === 'top' || dock === 'bottom') {
         x = (ctx.width - w) / 2;
         y = dock === 'top' ? 18 : ctx.height - 18 - h;
-        if (dock === 'top' && !ctx.slotted) {
-          // 右上角留给撤销/重做，左上角留给宿主页面的按钮（返回、标题等，options.topLeftInset 给出宽度）。
-          const left = Math.max(0, Number(ctx.topLeftInset?.()) || 0) + 12, right = ctx.width - w - (ctx.slotted ? 12 : $('.mkc-corner-right').offsetWidth + 36);
+        if (dock === 'top') {
+          // 按钮移入宿主顶栏后，按整个顶栏的实际边界避让，包含标题和安全区。
+          const bar = ctx.slotted ? ctx.writingBtn.closest('.mk-canvas-bar') : $('.mkc-corner-right');
+          const bounds = bar?.getBoundingClientRect(), area = root.getBoundingClientRect();
+          const left = Math.max(0, Number(ctx.topLeftInset?.()) || 0) + 12;
+          const right = (bounds ? bounds.left - area.left : ctx.width) - w - 12;
           if (left <= right) x = Math.min(Math.max(x, left), right);
-          else { x = Math.max(12, Math.min(x, right)); y = 18 + 44 + 12; }
+          else if (bounds) y = Math.max(y, bounds.bottom - area.top + 12);
         }
       } else {
         x = dock === 'left' ? 18 : ctx.width - 18 - w;
@@ -774,11 +843,12 @@
     });
     function endDrag(e) {
       if (!drag || e.pointerId !== drag.id) return;
-      if (drag.moved) { dock = drag.hot; ctx.writeJson(DOCK_KEY, dock); suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); }
+      const { moved } = drag;
+      if (moved) { dock = drag.hot; ctx.writeJson(DOCK_KEY, dock); suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); }
       drag = null;
       toolbar.classList.remove('dragging');
       root.classList.remove('mkc-docking');
-      layoutToolbar();
+      layoutToolbar(moved);
     }
     grip.addEventListener('pointerup', endDrag);
     grip.addEventListener('pointercancel', endDrag);

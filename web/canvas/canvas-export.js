@@ -175,7 +175,8 @@
   function noteSvg(n, f) {
     if (n.note.handwriting) {
       const t = n.layout || NS.wordLayout(n.note);
-      return `<text transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
+      const lang = /\p{Script=Han}/u.test(n.note.text) ? 'zh-CN' : 'en';
+      return `<text xml:lang="${lang}" transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
     }
     if (n.note.style === 'textbox') {
       const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];

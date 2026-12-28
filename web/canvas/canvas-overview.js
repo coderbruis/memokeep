@@ -1,6 +1,6 @@
 /**
- * 整板缩略图：把全部页面和内容（笔迹、图片）预先画成一张小图，垫在干墨层下面。
- * 缩放、拖动时干墨层只做整体变换，露出来的区域由这张图补上：先略糊，松手重画后变清晰。
+ * 整板缩略图：把笔迹、图片预先画成一张小图，垫在干墨层下面。
+ * 缩放、拖动时用这张图补上露出的内容。横线和网格单独绘制，避免缩略图放大后纸纹错位、变粗。
  *
  * 内容只在打开时从存储整板读一次；之后编辑器每次增删改元素都通知这里（put / remove），
  * 只重画变化的那一块。渲染好的条目也供编辑器加载视口时复用，同一笔不渲染两次。
@@ -16,33 +16,47 @@
   /**
    * @param {object} o
    * @param {HTMLCanvasElement} o.canvas  屏幕上垫在干墨层下面的画布
+   * @param {SVGSVGElement} [o.guides]   位于缩略图下的纸面和辅助线
    * @param {object} o.store, o.canvasId
    * @param {object} o.pages             canvas-pages.js 的页面集合
    * @param {() => object} o.paper       当前纸张
    * @param {(elements) => Promise<object[]>} o.render  把存储元素渲染成条目（编辑器的 toEntries）
-   * @param {() => boolean} o.busy       正在手势或书写时返回 true，推迟重画
+   * @param {() => boolean} o.busy       书写时推迟重画
+   * @param {() => void} [o.onReady]    手势开始后整板才可用时，通知编辑器补齐当前视口
    */
   function createOverview(o) {
     const preview = o.canvas;
     const entries = new Map(); // elementId -> 条目（与编辑器共用同一个对象）
-    let frame = null, layoutSig = '', dirty = null, full = true, timer = 0, loadingChanges = null, disposed = false;
+    // 美化字、文本框和便签由 DOM 显示。复用整板查询，但不把字烘进底图或计入密集笔迹。
+    const notes = new Map();
+    let coverage = null;
+    let frame = null, dirty = null, full = true, timer = 0, loadingChanges = null, disposed = false;
     const c = preview.getContext('2d');
     preview.style.transformOrigin = '0 0';
     const getAsset = id => (typeof o.store.getAsset === 'function' ? o.store.getAsset(id) : null);
 
-    function schedule() {
-      if (disposed || timer) return;
-      timer = setTimeout(() => { timer = 0; if (o.busy()) schedule(); else repaint(); }, PAINT_DELAY);
+    function schedule(delay = PAINT_DELAY) {
+      if (!coverage || timer) return;
+      timer = setTimeout(() => {
+        timer = 0;
+        if (o.busy()) return schedule();
+        const refresh = full;
+        repaint();
+        if (refresh) o.onReady?.();
+      }, delay);
     }
     function mark(bounds) { if (bounds) { dirty = union(dirty, bounds); schedule(); } }
     function markAll() { full = true; schedule(); }
+    function hide() {
+      preview.style.visibility = 'hidden'; preview.style.transform = '';
+      if (o.guides) { o.guides.style.visibility = 'hidden'; o.guides.style.transform = ''; }
+    }
 
     function repaint() {
       const paper = o.paper();
-      const sig = `${o.pages.signature()}|${JSON.stringify(paper)}`;
-      if (sig !== layoutSig || !frame) full = true;
-      const b = o.pages.bounds();
+      // 扩页、换纸或像素比变化统一由 relayout 通知，普通笔画无需排序全部页号并序列化纸张。
       if (full) {
+        const b = o.pages.bounds();
         const w = b.maxX - b.minX, h = b.maxY - b.minY;
         // 密集单页在原有预览上按屏幕精度绘制，仍受边长上限约束，不另存整屏截图。
         const denseInk = o.pages.size === 1 && entries.size >= DENSE_PAGE && ![...entries.values()].some(e => e.image);
@@ -53,10 +67,11 @@
         if (preview.height !== ph) preview.height = ph;
         preview.style.width = preview.width + 'px';
         preview.style.height = preview.height + 'px';
-        frame = { bounds: b, scale, ratio: scale === ratio ? ratio : 1 };
-        layoutSig = sig;
+        const movePaper = o.guides && NS.createPaperPreview(o.guides, paper, o.pages, b);
+        frame = { bounds: b, scale, ratio: scale === ratio ? ratio : 1, movePaper };
+        if (!movePaper && o.guides) o.guides.style.visibility = 'hidden';
       }
-      const area = full ? b : dirty;
+      const area = full ? frame.bounds : dirty;
       full = false; dirty = null;
       if (!area) return;
       const { scale, ratio } = frame;
@@ -75,9 +90,11 @@
       c.beginPath();
       for (const p of o.pages.values()) { const q = o.pages.rect(p); c.rect(q.x, q.y, q.w, q.h); }
       c.clip();
-      c.setTransform(ratio, 0, 0, ratio, 0, 0);
-      if (NS.drawPaper) NS.drawPaper(c, paper, { x: toPx.x / ratio, y: toPx.y / ratio, z: scale / ratio }, preview.width / ratio, preview.height / ratio);
-      else { c.fillStyle = paper.background; c.fillRect(0, 0, preview.width, preview.height); }
+      if (!frame.movePaper) {
+        c.setTransform(ratio, 0, 0, ratio, 0, 0);
+        if (NS.drawPaper) NS.drawPaper(c, paper, { x: toPx.x / ratio, y: toPx.y / ratio, z: scale / ratio }, preview.width / ratio, preview.height / ratio);
+        else { c.fillStyle = paper.background; c.fillRect(0, 0, preview.width, preview.height); }
+      }
       c.setTransform(scale, 0, 0, scale, toPx.x, toPx.y);
       const list = [...entries.values()].filter(e => overlaps(e.element.bounds, world)).sort((x, y) => NS.byLayer(x.element, y.element));
       for (const e of list) {
@@ -90,38 +107,67 @@
     return {
       /** 从存储整板读一次（打开画布、存储拒绝后重新加载时）。 */
       async load() {
+        if (disposed) return;
+        // 读取失败时继续走视口查询。零散的本地修改不能让旧快照重新成为完整预览。
+        clearTimeout(timer);
+        timer = 0;
+        if (frame) hide();
+        frame = coverage = dirty = null;
+        entries.clear();
+        notes.clear();
         // 只记录读取/解码期间修改过的 ID。迟到的整板快照不得复活删除项或覆盖新笔迹。
         const changed = new Set();
         loadingChanges = changed;
         try {
-          let elements;
-          try { elements = await o.store.queryViewport(o.canvasId, o.pages.bounds()); } catch { return; }
+          const bounds = o.pages.bounds();
+          const elements = await o.store.queryViewport(o.canvasId, bounds);
           if (changed !== loadingChanges) return;
           const rendered = await o.render(elements);
-          if (changed !== loadingChanges || disposed) return;
-          for (const id of entries.keys()) if (!changed.has(id)) entries.delete(id);
+          if (changed !== loadingChanges) return;
           for (const e of rendered) {
-            if (e && (e.path || e.image) && !changed.has(e.element.elementId)) entries.set(e.element.elementId, e);
+            if (!e || changed.has(e.element.elementId)) continue;
+            if (e.note) notes.set(e.element.elementId, e);
+            else if (e.path || e.image) entries.set(e.element.elementId, e);
           }
-          markAll();
+          coverage = bounds;
+          // 首张预览一旦解码完成就准备好，只有后续连续编辑才合并重绘。
+          full = true;
+          schedule(0);
+        } catch (error) {
+          if (loadingChanges === changed) global.MemoKeepDiagnostics?.record('canvas', error);
         } finally {
           if (loadingChanges === changed) loadingChanges = null;
         }
       },
       /** 已渲染、版本一致的条目（编辑器加载视口时复用）。 */
-      get(id, version) { const e = entries.get(id); return e && e.element.version === version ? e : null; },
-      /** 快速拖出预取区时复用已解码的笔迹和图片，不覆盖正在编辑的条目。 */
-      missingIn(bounds, cache) {
-        const missing = [];
-        for (const [id, entry] of entries) {
-          if (overlaps(entry.element.bounds, bounds) && !cache.has(id)) missing.push(entry);
+      get(id, version) { const e = entries.get(id) || notes.get(id); return e && e.element.version === version ? e : null; },
+      // 缩小或拖到页边时，预取区常超过纸面。只要整张纸已加载，就不必为了桌面空白重新读库。
+      covers(bounds) {
+        if (!coverage || !overlaps(coverage, bounds)) return false;
+        const b = o.pages.bounds();
+        return coverage.minX <= b.minX && coverage.minY <= b.minY && coverage.maxX >= b.maxX && coverage.maxY >= b.maxY;
+      },
+      get ready() { return !!frame && !full; },
+      // 只在横跨预取边界时查文字，不扫描整板笔迹，也不在手势中读取存储。
+      notesIn(bounds) {
+        if (!coverage) return null;
+        const list = [];
+        for (const entry of notes.values()) if (overlaps(entry.element.bounds, bounds)) list.push(entry);
+        return list.sort((a, b) => NS.byLayer(a.element, b.element));
+      },
+      /** 快速拖出预取区时只补缺失的条目；停下后不传 cache，重建预取区。 */
+      entriesIn(bounds, cache) {
+        const list = [];
+        for (const map of [entries, notes]) for (const [id, entry] of map) {
+          if (overlaps(entry.element.bounds, bounds) && !cache?.has(id)) list.push(entry);
         }
-        return missing;
+        return list;
       },
       put(list) {
         for (const e of list) {
-          if (!e || !(e.path || e.image)) continue;
+          if (!e || !(e.note || e.path || e.image)) continue;
           loadingChanges?.add(e.element.elementId);
+          if (e.note) { notes.set(e.element.elementId, e); continue; }
           const old = entries.get(e.element.elementId);
           entries.set(e.element.elementId, e);
           mark(union(old?.element.bounds, e.element.bounds));
@@ -130,6 +176,7 @@
       remove(ids) {
         for (const id of ids) {
           loadingChanges?.add(id);
+          notes.delete(id);
           const old = entries.get(id);
           if (old) { entries.delete(id); mark(old.element.bounds); }
         }
@@ -138,7 +185,7 @@
       relayout: markAll,
       // 只允许逐像素搬运。图片解码、临时移动、局部重画或缩放不匹配时由干墨层重新绘制。
       copyPage(ctx, view, dpr, visible) {
-        if (disposed || !frame || full || dirty || loadingChanges || o.pages.size !== 1 ||
+        if (!frame || full || dirty || o.pages.size !== 1 ||
             entries.size < DENSE_PAGE || view.z !== 1 || frame.scale !== dpr || frame.ratio !== dpr) return false;
         const x = (view.x + frame.bounds.minX) * dpr, y = (view.y + frame.bounds.minY) * dpr;
         // 纸张网格按 CSS 像素取整，即使半个 CSS 像素的偏移也不能直接搬运。
@@ -147,6 +194,7 @@
         for (const entry of visible) {
           if (entry.note) continue;
           if (!entry.path || entries.get(entry.element.elementId) !== entry) return false;
+          if (frame.movePaper && NS.APPEARANCE?.[entry.tool]?.blend) return false;
           count++;
         }
         if (count !== entries.size) return false;
@@ -158,7 +206,7 @@
       paint(view, cover) {
         if (!frame) return false;
         // 擦除后立刻缩小，不能让延迟重绘的旧笔迹从干墨层边缘露出。
-        if (full || loadingChanges) { preview.style.visibility = 'hidden'; return false; }
+        if (full) { hide(); return false; }
         const { bounds, scale } = frame;
         const x = view.x + bounds.minX * view.z, y = view.y + bounds.minY * view.z;
         // 干墨已覆盖全部可见纸面时，避免在手势首帧合成第二张大图。
@@ -174,14 +222,15 @@
           timer = 0;
           repaint();
         }
+        frame.movePaper?.(cover);
         preview.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${view.z / scale})`;
         preview.style.visibility = 'visible';
         return true;
       },
-      hide() { preview.style.visibility = 'hidden'; preview.style.transform = ''; },
+      hide,
       dispose() {
-        disposed = true; clearTimeout(timer); loadingChanges = frame = null;
-        entries.clear();
+        disposed = true; clearTimeout(timer); coverage = loadingChanges = frame = null;
+        entries.clear(); notes.clear();
         preview.width = preview.height = 0;
       },
     };

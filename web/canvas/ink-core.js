@@ -54,6 +54,23 @@ export function createInkCore(ink) {
       });
       return { result: { strokes }, transfer: strokes.filter(Boolean).map(s => s.polygon.buffer) };
     },
+    // 圈选识别用原笔中心线。已保存的笔画不保证有采样时间，不能据此推算停顿。
+    recognitionStrokes: ({ payloads, maxPoints }) => {
+      let count = 0;
+      const strokes = [];
+      for (const bytes of payloads) {
+        const decoded = ink.decodeOriginal(bytes);
+        try {
+          const points = decoded.points;
+          count += points.length / 6;
+          if (!points.length || count > maxPoints) return { result: { strokes: null }, transfer: [] };
+          const xy = [];
+          for (let i = 0; i < points.length; i += 6) xy.push(points[i], points[i + 1]);
+          strokes.push(xy);
+        } finally { decoded.free(); }
+      }
+      return { result: { strokes }, transfer: [] };
+    },
     // null 表示无需替换。原迹随笔迹存储，不依赖当前编辑器的撤销栈。
     restyle: ({ payloads, strength }) => {
       if (!Number.isInteger(strength) || strength < 0 || strength > 100) throw new Error('无效的美化强度');

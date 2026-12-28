@@ -37,6 +37,20 @@ test('识别词重开保留小尺寸、异机字体编号和完整原迹，坏�
   assert.equal(api.readNote(wordElement({ foreground: 'red" onload="x' })).foreground, '#252a36');
 });
 
+test('内置字体无需等待本机导入库，首屏先用后备字体时会通知重新排版', async () => {
+  const loaded = [];
+  const context = vm.createContext({ document: { fonts: {
+    check: () => false, load: async (font, text) => loaded.push([font, text]),
+  } }, TextEncoder, TextDecoder });
+  for (const file of ['canvas-word-fonts', 'canvas-notes']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', file + '.js'), 'utf8'), context);
+  }
+  const api = context.MemoKeepCanvas;
+  const pending = api.loadWordFont({ text: '春风入画', handwriting: { font: 'yisu-huasha' } });
+  assert.deepEqual(loaded, [['400 100px ' + api.wordFont('yisu-huasha'), '春风入画']]);
+  assert.equal(await pending, true);
+});
+
 test('识别词导出和缩略图按字形视觉边界居中，不折行、不绘制原始笔画', async () => {
   const painted = [];
   const ctx = {
@@ -60,13 +74,16 @@ test('识别词导出和缩略图按字形视觉边界居中，不折行、不�
   assert.doesNotMatch(svg, /stroke1|AQAA|<path/);
 });
 
-test('点击识别词只提供恢复和删除，继续书写不占用指针或弹键盘', () => {
+function wordFixture() {
+  const measured = [];
   function node() {
     return {
       dataset: {}, style: {}, events: {}, classList: { toggle() {}, add() {}, remove() {} },
       addEventListener(k, fn) { this.events[k] = fn; }, appendChild(child) { this.child = child; },
       getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 12 }), closest() { return this; },
-      querySelector: node, setAttribute() {}, getContext: () => ({ measureText: () => ({ width: 100 }) }),
+      querySelector(key) { return this[key] ||= node(); },
+      setAttribute(key, value) { this[key] = value; }, remove() {},
+      getContext: () => ({ measureText() { measured.push(this.font); return { width: 100 }; } }),
     };
   }
   const api = load(node), root = node(), layer = node(), element = wordElement();
@@ -79,6 +96,55 @@ test('点击识别词只提供恢复和删除，继续书写不占用指针或�
   };
   const notes = api.mountNotes(ctx);
   notes.render();
+  return { api, notes, layer, root, entry, ctx, restored, measured };
+}
+
+test('跨屏折返复用识别词排版，切换字体后重新测量一次', async () => {
+  const { api, notes, layer, entry, measured } = wordFixture();
+  async function revisit() {
+    const previous = layer.child;
+    notes.moveGesture([]);
+    notes.moveGesture([entry]);
+    assert.notEqual(layer.child, previous);
+    await new Promise(setImmediate);
+  }
+  await new Promise(setImmediate);
+  await revisit();
+  assert.deepEqual(measured, ['700 100px sans-serif']);
+  api.wordFont = () => 'serif';
+  await revisit();
+  await revisit();
+  assert.deepEqual(measured, ['700 100px sans-serif', '700 100px serif']);
+  notes.destroy();
+});
+
+test('字体就绪前折返且视口接管同版识别词，只量一次后备字形并更新当前节点', async () => {
+  const { api, notes, layer, entry, ctx, measured } = wordFixture();
+  notes.moveGesture([]);
+  notes.moveGesture([entry]);
+  const visible = { element: entry.element, note: api.readNote(entry.element) };
+  ctx.visible = [visible];
+  notes.render();
+  api.wordFont = () => 'serif';
+  await new Promise(setImmediate);
+  assert.equal(layer.child.text['font-family'], 'serif');
+  assert.deepEqual(measured, ['700 100px sans-serif', '700 100px serif']);
+  notes.destroy();
+});
+
+test('旧字库就绪时不能覆盖同一位置的新版本', async () => {
+  const { api, notes, layer, ctx } = wordFixture();
+  api.wordFont = () => 'serif';
+  const element = { ...wordElement({ text: 'news' }), version: '2' };
+  ctx.visible = [{ element, note: api.readNote(element) }];
+  notes.render();
+  await new Promise(setImmediate);
+  assert.equal(layer.child.text.textContent, 'news');
+  notes.destroy();
+});
+
+test('点击识别词只提供恢复和删除，继续书写不占用指针或弹键盘', () => {
+  const { notes, layer, root, entry, ctx, restored } = wordFixture();
   const target = layer.child, menu = root.child;
   assert.equal(target.dataset.note, 'word');
   assert.doesNotMatch(target.innerHTML, /textarea/);

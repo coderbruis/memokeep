@@ -56,6 +56,36 @@ test('预设无需打开本机字体库，未知编号和注入文本按手写�
   assert.deepEqual(opened, []);
 });
 
+test('内置中英文字体的编号、预览、离线字库和授权一一对应，无需导入', async () => {
+  const { api, installed } = fixture();
+  const root = path.resolve(__dirname, '../web');
+  const css = fs.readFileSync(path.join(root, 'canvas/canvas.css'), 'utf8');
+  const presets = api.wordFonts().filter(f => f.preview);
+  const english = ['Dancing Script', 'Courgette', 'Patrick Hand', 'Allura', 'Pacifico'];
+  assert.equal(presets.length, 13 + english.length);
+  assert.equal(new Set(presets.map(f => f.name)).size, presets.length);
+  assert.equal(new Set(presets.map(f => api.wordFont(f.id))).size, presets.length);
+  assert.equal(presets.find(f => f.id === 'kuaile').name, '站酷快乐体');
+  assert.deepEqual(Array.from(presets.slice(13), f => f.name), english);
+  for (const { id, name, preview } of presets) {
+    const family = api.wordFont(id).split(',')[0];
+    if (english.includes(name)) assert.equal(family, '"' + name + '"');
+    const rule = css.match(/@font-face\s*\{[^}]*\}/g).find(s => s.includes(family));
+    const src = rule?.match(/url\("fonts\/(.+?)"\)/)?.[1];
+    assert.equal(path.parse(src).name, id);
+    const font = fs.readFileSync(path.join(root, 'canvas/fonts', src));
+    assert.equal(font.readUInt32BE(0), src.endsWith('.woff2') ? 0x774f4632 : 0x00010000);
+    assert.equal(preview, 'canvas/fonts/' + id + '.svg');
+    const sample = fs.readFileSync(path.join(root, preview), 'utf8');
+    assert.match(sample, /<path d="/);
+    assert.ok(sample.includes(english.includes(name) ? '<title>Good news</title>' : '<title>春风入画</title>'));
+    const license = id.startsWith('yisu-') ? 'yisu' : id;
+    assert.match(fs.readFileSync(path.join(root, 'canvas/fonts', 'OFL-' + license + '.txt'), 'utf8'), /SIL Open Font License/i);
+  }
+  await api.wordFontsReady;
+  assert.deepEqual(installed, []);
+});
+
 test('TTF 与 OTF 按字节去重，文件名不参加 CSS，重开后单条损坏不影响其他字体', async () => {
   const records = new Map(), { api, installed } = fixture(records);
   const f = sample('自定义";background:url(a).TTF');
