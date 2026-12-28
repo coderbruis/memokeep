@@ -93,6 +93,7 @@ test('细长笔画穿过选区、完全包含选区及边界接触均可命中�
 test('编辑工具不接管普通笔和只读输入，双指打断、指针取消和迟到的选区结果不提交', async () => {
   const node = () => ({
     attrs: {}, children: [], samples: [],
+    classList: { toggle() {}, remove() {} },
     setAttribute(key, value) { this.attrs[key] = String(value); },
     replaceChildren() { this.children = []; }, append(child) { this.children.push(child); },
     addEventListener() {}, createSVGPoint: () => ({}),
@@ -194,6 +195,7 @@ test('前一笔的美化任务已排队时，后一笔仍须等新的停笔计�
 
 function penEdits() {
   const node = () => ({
+    classList: { toggle() {}, remove() {} },
     addEventListener(name, handle) { this[name] = handle; }, querySelector() { return this; },
     append() {}, setAttribute() {}, replaceChildren() {}, insertAdjacentHTML() {},
   });

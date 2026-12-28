@@ -28,30 +28,50 @@
       ? desktop.meta().then(({ writableLimit = CANVAS_FREE_WRITABLE }) => writableLimit).catch(() => undefined)
       : CANVAS_FREE_WRITABLE;
     const toast = (text, error) => options.toast?.(text, error);
-    let canvases = [], notice = '', sortBy = 'updated';
+    let canvases = [], notice = '', sortBy = 'updated', subTab = 'all', activeFolder = '';
+    const FOLDER_KEY = 'memokeep:canvas-folders:v1';
+    const readFolders = () => {
+      try { const a = JSON.parse(global.localStorage?.getItem(FOLDER_KEY) || '[]'); return Array.isArray(a) ? a.filter(Boolean) : []; } catch { return []; }
+    };
+    const saveFolder = name => {
+      const n = String(name || '').trim();
+      if (!n) return;
+      const list = readFolders();
+      if (!list.includes(n)) { list.push(n); try { global.localStorage?.setItem(FOLDER_KEY, JSON.stringify(list)); } catch {} }
+    };
+    const folderOf = info => String(info?.layout?.organization?.folder || '').trim();
+    const paperLabel = info => {
+      const k = NS.paperOf(info)?.kind || 'dots';
+      return k === 'lines' ? '横线' : k === 'grid' ? '网格' : k === 'dots' ? '点阵' : '空白';
+    };
     // 直接复用卡片里的缩略图，updatedAt 只记录已成功展示的版本。
     const cards = new Map();
-    let listRun = 0, library;
+    let listRun = 0, thumbnailRun = 0, library;
 
     view.classList.add('mk-canvas-page');
     view.innerHTML = `
       <div class="mk-canvas-home">
         <div class="mk-canvas-head">
-          <h1>全部画布</h1>
+          <div class="mk-title-tabs" role="tablist">
+            <button type="button" class="on" data-subtab="all">全部画布</button>
+            <button type="button" data-subtab="recent">最近手写</button>
+          </div>
+          <div class="mk-folder-crumb" hidden>
+            <button type="button" data-act="back-all">‹ 全部画布</button><span>/</span><strong></strong>
+          </div>
           <span class="mk-canvas-quota" hidden><i><b></b></i><span></span></span>
-          <div class="mk-canvas-sort" role="group" aria-label="排序">
-            <button type="button" data-sort="updated" class="on">最近修改</button><button type="button" data-sort="title">名称</button>
+          <div class="mk-canvas-head-right">
+            <div class="mk-canvas-sort" role="group" aria-label="排序">
+              <button type="button" data-sort="updated" class="on">最近修改</button><button type="button" data-sort="title">名称</button>
+            </div>
+            <button type="button" class="mk-btn-sec mk-new-folder-btn" data-act="new-folder">＋ 新建目录</button>
+            <button type="button" class="mk-btn-pri" data-act="new-top">＋ 新建画布</button>
           </div>
         </div>
         <p class="mk-canvas-sub"></p>
         <p class="mk-canvas-notice" hidden></p>
         <div data-canvas-library></div>
-        <div class="mk-canvas-grid" role="list">
-          <button type="button" class="mk-canvas-card mk-canvas-new" role="listitem" data-act="new">
-            <div class="mk-canvas-thumb"><span>＋</span></div>
-            <div class="mk-canvas-meta"><div class="mk-canvas-name"><strong>新建画布</strong></div><span></span></div>
-          </button>
-        </div>
+        <div class="mk-canvas-grid" role="list"></div>
         <div class="mk-canvas-menu" role="menu" hidden></div>
       </div>
       <div></div>`;
@@ -101,7 +121,6 @@
       $('.mk-canvas-sub').hidden = persistent;
       renderGrid();
       renderSidebar();
-      loadThumbnails(run);
     }
 
     /** 封面背景：画布纸张按缩略图比例缩小。 */
@@ -119,10 +138,13 @@
       node.setAttribute('role', 'listitem');
       node.tabIndex = 0;
       node.innerHTML = `
-        <div class="mk-canvas-thumb">${BOARD_ICON}</div>
+        <div class="mk-canvas-thumb-wrap">
+          <div class="mk-canvas-thumb">${BOARD_ICON}</div>
+          <span class="mk-canvas-paper-badge"></span>
+          <button type="button" class="mk-canvas-more" data-act="more" aria-haspopup="menu" aria-label="更多操作">⋯</button>
+        </div>
         <div class="mk-canvas-meta">
-          <div class="mk-canvas-name"><strong></strong>
-            <button type="button" class="mk-canvas-more" data-act="more" aria-haspopup="menu" aria-label="更多操作">⋯</button></div>
+          <div class="mk-canvas-name"><strong></strong></div>
           <span></span>
         </div>`;
       const card = { node, slot: node.querySelector('.mk-canvas-thumb') };
@@ -130,18 +152,41 @@
       return card;
     }
     function renderGrid() {
-      const list = [...canvases];
+      const allFolders = [...new Set([...readFolders(), ...canvases.map(folderOf).filter(Boolean)])];
+      if (activeFolder && !allFolders.includes(activeFolder)) activeFolder = '';
+      $('.mk-title-tabs').hidden = !!activeFolder;
+      $('.mk-new-folder-btn').hidden = !!activeFolder;
+      const crumb = $('.mk-folder-crumb');
+      crumb.hidden = !activeFolder;
+      if (activeFolder) crumb.querySelector('strong').textContent = activeFolder;
+
+      const recent = !activeFolder && subTab === 'recent';
+      const list = recent ? [...canvases] : canvases.filter(c => folderOf(c) === activeFolder);
+      if (recent || sortBy === 'updated') list.sort((a, b) => b.updatedAt - a.updatedAt);
+      if (recent) list.splice(8);
       if (sortBy === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
-      else list.sort((a, b) => b.updatedAt - a.updatedAt);
+
+      grid.querySelectorAll('.mk-folder-card, .mk-canvas-empty').forEach(el => el.remove());
       const ids = new Set(list.map(c => c.canvasId));
       for (const [id, card] of cards) {
         if (ids.has(id)) continue;
         card.node.remove();
         cards.delete(id);
       }
-      const first = grid.firstElementChild;
-      first.querySelector('.mk-canvas-meta > span').textContent = list.length ? '' : '开始自由书写';
-      let before = first.nextElementSibling;
+
+      // 先放青玉色文件夹卡片
+      if (!activeFolder && subTab === 'all') {
+        for (const name of allFolders) {
+          const cnt = canvases.filter(c => folderOf(c) === name).length;
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mk-folder-card';
+          btn.dataset.openFolder = name;
+          btn.innerHTML = `<span class="mk-cf-a" aria-hidden="true"><span class="mk-cf-tab"></span><span class="mk-cf-back"></span><span class="mk-cf-p1"></span><span class="mk-cf-p2"></span><span class="mk-cf-front"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mk-cf-cnt">${cnt} 张</span></span></span><span class="mk-cf-name">${escapeHtml(name)}</span><span class="mk-cf-meta">目录 · ${cnt} 张画布</span>`;
+          grid.appendChild(btn);
+        }
+      }
+
       for (const info of list) {
         const { node, slot } = cards.get(info.canvasId) || createCard(info.canvasId);
         if (node.title !== info.title) {
@@ -149,16 +194,24 @@
           node.querySelector('strong').textContent = info.title;
         }
         node.classList.toggle('is-readonly', !info.writable);
+        const badge = node.querySelector('.mk-canvas-paper-badge');
+        if (badge) badge.textContent = paperLabel(info);
         const meta = node.querySelector('.mk-canvas-meta > span');
         const time = formatTime(info.updatedAt) + (info.writable ? '' : '<em>只读</em>');
         if (meta.innerHTML !== time) meta.innerHTML = time;
         const paper = paperStyle(info);
         if (slot.getAttribute('style') !== paper) slot.setAttribute('style', paper);
-        if (node !== before) grid.insertBefore(node, before);
-        before = node.nextElementSibling;
+        grid.appendChild(node);
+      }
+      if (!grid.children.length) {
+        const emp = doc.createElement('p');
+        emp.className = 'mk-canvas-empty';
+        emp.textContent = activeFolder ? '此目录暂无画布，点击右上角「＋ 新建画布」开始书写' : '还没有画布，点击右上角「＋ 新建画布」开始自由书写';
+        grid.appendChild(emp);
       }
       if (library) library.update(canvases);
       else library = NS.mountCanvasLibrary(home, { store, canvases, state, toast, onOpen: board.openById });
+      loadThumbnails(++thumbnailRun);
     }
 
     function setMenu(card, anchor) {
@@ -205,15 +258,15 @@
     /** 串行读取有变化的画布，新图准备好后再替换旧图；空画布同样记住版本。 */
     async function loadThumbnails(run) {
       for (const info of canvases) {
-        if (run !== listRun) return;
+        if (run !== thumbnailRun) return;
         const card = cards.get(info.canvasId);
         if (!card || card.updatedAt === info.updatedAt) continue;
         const { slot } = card;
         try {
           const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId);
-          if (run !== listRun) return;
+          if (run !== thumbnailRun) return;
           if (data.bounds) {
-            const image = NS.drawThumbnail(doc.createElement('canvas'), data, { width: 300, height: 400, background: null });
+            const image = NS.drawThumbnail(doc.createElement('canvas'), data, { width: 400, height: 300, background: null });
             image.className = 'mk-canvas-thumb-image';
             slot.replaceChildren(image);
             slot.classList.add('has-image');
@@ -228,7 +281,7 @@
 
     async function create() {
       let id;
-      try { id = await NS.createCanvasWithDialog(store, { folder: state.folder, placeholder: `画布 ${canvases.length + 1}` }); } catch (error) {
+      try { id = await NS.createCanvasWithDialog(store, { folder: activeFolder || state.folder, placeholder: `画布 ${canvases.length + 1}` }); } catch (error) {
         // 正在画布里时列表上的提示看不到，改用提示条。
         if (board.current) toast(error.message, true); else showNotice(error.message);
         return;
@@ -275,7 +328,24 @@
       await refresh();
     }
 
+    $('.mk-canvas-head').addEventListener('click', event => {
+      const tab = event.target.closest('[data-subtab]');
+      if (tab) {
+        subTab = tab.dataset.subtab;
+        $('.mk-title-tabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === tab));
+        renderGrid();
+        return;
+      }
+      if (event.target.closest('[data-act="back-all"]')) { activeFolder = ''; renderGrid(); return; }
+      if (event.target.closest('[data-act="new-top"]')) { create(); return; }
+      if (event.target.closest('[data-act="new-folder"]')) {
+        const name = global.prompt?.('新建目录名称', '');
+        if (name && name.trim()) { saveFolder(name); renderGrid(); }
+      }
+    });
     $('.mk-canvas-grid').addEventListener('click', event => {
+      const folderBtn = event.target.closest('[data-open-folder]');
+      if (folderBtn) { activeFolder = folderBtn.dataset.openFolder || ''; renderGrid(); return; }
       const card = event.target.closest('.mk-canvas-card');
       if (!card || event.target.closest('.mk-canvas-rename')) return;
       const act = event.target.closest('[data-act]')?.dataset.act;

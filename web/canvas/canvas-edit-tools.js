@@ -2,7 +2,70 @@
 (function (global) {
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
-  const shapes = { auto: '手绘规整', line: '直线', arrow: '箭头', rect: '矩形', round: '圆角', oval: '椭圆', triangle: '三角', dash: '虚线' };
+  const shapes = { auto: '手绘规整', line: '直线', arrow: '箭头', rect: '矩形', round: '圆角', oval: '椭圆', triangle: '三角', brace: '大括号', dash: '虚线' };
+  const shapeIcons = {
+    auto: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.8 1.8L21.5 17.5l-1.7.7L19 20l-.8-1.8-1.7-.7 1.7-.7z"/>',
+    line: '<line x1="4" y1="20" x2="20" y2="4"/>',
+    arrow: '<line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/>',
+    rect: '<rect x="4" y="5" width="16" height="14" rx="1"/>',
+    round: '<rect x="4" y="5" width="16" height="14" rx="5"/>',
+    oval: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
+    triangle: '<polygon points="12 4.5 20 19 4 19"/>',
+    brace: '<path d="M15 3.5c-2.5 0-3.5 1.2-3.5 3.5v2.8c0 1.4-1 2.2-2.5 2.2 1.5 0 2.5.8 2.5 2.2V17c0 2.3 1 3.5 3.5 3.5"/>',
+    dash: '<line x1="3" y1="12" x2="7" y2="12"/><line x1="10" y1="12" x2="14" y2="12"/><line x1="17" y1="12" x2="21" y2="12"/>',
+  };
+  function cubic(p0, p1, p2, p3, steps = 10) {
+    const out = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, u = 1 - t;
+      out.push({
+        x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+        y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+      });
+    }
+    return out;
+  }
+  // 大括号：{ 尖端朝左（tipDir = -1），} 尖端朝右（tipDir = 1）。
+  function bracePath(box, tipDir = -1, tipRatio = 0.5) {
+    const { minX, minY, maxX, maxY } = box;
+    const h = maxY - minY;
+    const w = Math.max(maxX - minX, Math.min(h * 0.16, 28));
+    const leftTip = tipDir < 0;
+    const edgeX = leftTip ? minX + w : maxX - w;
+    const midX = leftTip ? minX + w * 0.52 : maxX - w * 0.52;
+    const tipX = leftTip ? minX : maxX;
+    const ty = minY + h * Math.max(0.15, Math.min(0.85, tipRatio));
+    const r = Math.min(w * 0.72, (ty - minY) * 0.42, (maxY - ty) * 0.42);
+    return [
+      ...cubic({ x: edgeX, y: minY }, { x: midX, y: minY }, { x: midX, y: minY + r * 0.35 }, { x: midX, y: minY + r }, 8),
+      { x: midX, y: ty - r },
+      ...cubic({ x: midX, y: ty - r }, { x: midX, y: ty - r * 0.35 }, { x: midX, y: ty - r * 0.08 }, { x: tipX, y: ty }, 8).slice(1),
+      ...cubic({ x: tipX, y: ty }, { x: midX, y: ty + r * 0.08 }, { x: midX, y: ty + r * 0.35 }, { x: midX, y: ty + r }, 8).slice(1),
+      { x: midX, y: maxY - r },
+      ...cubic({ x: midX, y: maxY - r }, { x: midX, y: maxY - r * 0.35 }, { x: midX, y: maxY }, { x: edgeX, y: maxY }, 8).slice(1),
+    ];
+  }
+  function detectBrace(points, box, unit) {
+    const w = box.maxX - box.minX, h = box.maxY - box.minY;
+    if (points.length < 8 || h < unit * 24 || h < w * 1.35 || w < unit * 5) return null;
+    const a = points[0], b = points.at(-1);
+    if (Math.abs(a.y - b.y) < h * 0.65) return null;
+    const endAvgX = (a.x + b.x) / 2;
+    if (Math.abs(a.x - b.x) > w * 0.58) return null;
+    const midPts = points.filter(p => p.y > box.minY + h * 0.15 && p.y < box.maxY - h * 0.15);
+    if (midPts.length < 3) return null;
+    const minMid = midPts.reduce((best, p) => (p.x < best.x ? p : best), midPts[0]);
+    const maxMid = midPts.reduce((best, p) => (p.x > best.x ? p : best), midPts[0]);
+    const leftDepth = endAvgX - minMid.x;
+    const rightDepth = maxMid.x - endAvgX;
+    if (leftDepth > w * 0.42 && leftDepth > rightDepth * 1.4) {
+      return { dir: -1, ratio: (minMid.y - box.minY) / h };
+    }
+    if (rightDepth > w * 0.42 && rightDepth > leftDepth * 1.4) {
+      return { dir: 1, ratio: (maxMid.y - box.minY) / h };
+    }
+    return null;
+  }
   function bounds(points) {
     const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
     for (const p of points) {
@@ -21,14 +84,22 @@
     const [tl, tr, br, bl] = corners(box);
     const w = tr.x - tl.x, h = bl.y - tl.y, size = Math.hypot(w, h);
     if (size < unit * 3) return [];
+    let braceHit = null;
     if (type === 'auto') {
-      if (distance(a, b) > size * 0.35 || Math.min(w, h) < unit * 3) type = 'line';
+      braceHit = detectBrace(points, box, unit);
+      if (braceHit) type = 'brace';
+      else if (distance(a, b) > size * 0.35 || Math.min(w, h) < unit * 3) type = 'line';
       else {
         const near = p => points.some(q => Math.hypot((p.x - q.x) / w, (p.y - q.y) / h) < 0.12);
         type = [tl, tr, br, bl].every(near) ? 'rect' : near(bl) && near(br) && !near(tl) && !near(tr) ? 'triangle' : 'oval';
       }
     }
     const len = distance(a, b);
+    if (type === 'brace') {
+      const dir = braceHit ? braceHit.dir : -1;
+      const ratio = braceHit ? braceHit.ratio : 0.5;
+      return [bracePath(box, dir, ratio)];
+    }
     if (type === 'line') return [[a, b]];
     if (type === 'arrow') {
       const t = Math.atan2(b.y - a.y, b.x - a.x), r = Math.min(len / 3, 16 * unit);
@@ -163,7 +234,7 @@
     bar.className = 'mkc-edit-bar mkc-glass';
     root.append(svg, bar);
     let drag, box, selected = [], clip = [], shape = 'line', mode = 'free', epoch = 0;
-    const active = () => !ctx.readOnly && ['shape', 'text', 'lasso'].includes(tools.tool);
+    const active = () => !ctx.readOnly && (['shape', 'text', 'lasso'].includes(tools.tool) || selected.length > 0);
     const screen = p => ({ x: p.x * ctx.view.z + ctx.view.x, y: p.y * ctx.view.z + ctx.view.y });
     function previewLine(style) {
       const line = document.createElementNS(svg.namespaceURI, 'polyline');
@@ -197,22 +268,96 @@
       point.y = p.y;
       line.points.appendItem(point);
     }
-    function show(items, chosen) {
-      bar.innerHTML = Object.entries(items).map(([id, name]) =>
-        '<button type="button" data-edit="' + id + '" class="' + (id === chosen ? 'on' : '') + '">' + name + '</button>').join('');
+    const svgEl = (tag, attrs) => {
+      const el = document.createElementNS(svg.namespaceURI, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      return el;
+    };
+    function screenBox(b) {
+      const a = screen({ x: b.minX, y: b.minY }), c = screen({ x: b.maxX, y: b.maxY });
+      let x1 = Math.min(a.x, c.x), x2 = Math.max(a.x, c.x);
+      let y1 = Math.min(a.y, c.y), y2 = Math.max(a.y, c.y);
+      if (x2 - x1 < 28) { const cx = (x1 + x2) / 2; x1 = cx - 14; x2 = cx + 14; }
+      if (y2 - y1 < 28) { const cy = (y1 + y2) / 2; y1 = cy - 14; y2 = cy + 14; }
+      return { x1, y1, x2, y2, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: x2 - x1, h: y2 - y1 };
+    }
+    function handlePositions(sb) {
+      const { x1, y1, x2, y2, cx, cy } = sb;
+      return {
+        nw: { x: x1, y: y1 }, n: { x: cx, y: y1 }, ne: { x: x2, y: y1 },
+        w: { x: x1, y: cy }, e: { x: x2, y: cy },
+        sw: { x: x1, y: y2 }, s: { x: cx, y: y2 }, se: { x: x2, y: y2 },
+        rot: { x: cx, y: y1 - 28 },
+      };
+    }
+    function renderSelection(b, angle = 0) {
+      svg.replaceChildren();
+      if (!b) return;
+      const sb = screenBox(b);
+      const handles = handlePositions(sb);
+      const g = svgEl('g', angle ? { transform: `rotate(${(angle * 180 / Math.PI).toFixed(2)} ${sb.cx} ${sb.cy})` } : {});
+      g.append(svgEl('rect', { class: 'mkc-sel-box', x: sb.x1, y: sb.y1, width: sb.w, height: sb.h, rx: 4 }));
+      g.append(svgEl('line', { class: 'mkc-sel-rot-stem', x1: sb.cx, y1: sb.y1, x2: handles.rot.x, y2: handles.rot.y }));
+      for (const [id, pt] of Object.entries(handles)) {
+        if (id === 'rot') {
+          g.append(svgEl('circle', { class: 'mkc-sel-rot', cx: pt.x, cy: pt.y, r: 9 }));
+          g.append(svgEl('path', {
+            class: 'mkc-sel-rot-ico',
+            d: `M${pt.x - 3.5} ${pt.y - 1.5}a4 4 0 1 1 1 3.8M${pt.x - 4.2} ${pt.y - 4.2}v3h3`,
+          }));
+        } else {
+          const isEdge = id.length === 1;
+          g.append(svgEl('circle', { class: isEdge ? 'mkc-sel-handle edge' : 'mkc-sel-handle', cx: pt.x, cy: pt.y, r: isEdge ? 5.5 : 6.5 }));
+        }
+      }
+      svg.append(g);
+      if (angle) {
+        const deg = Math.round(((angle * 180 / Math.PI) % 360 + 360) % 360);
+        const label = svgEl('text', { class: 'mkc-sel-deg', x: sb.cx, y: sb.y1 - 44, 'text-anchor': 'middle' });
+        label.textContent = (deg > 180 ? deg - 360 : deg) + '°';
+        svg.append(label);
+      }
+    }
+    function hitHandle(screenPt) {
+      if (!box) return null;
+      const sb = screenBox(box);
+      const handles = handlePositions(sb);
+      if (distance(screenPt, handles.rot) <= 22) return 'rot';
+      for (const id of ['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e']) {
+        if (distance(screenPt, handles[id]) <= 18) return id;
+      }
+      if (screenPt.x >= sb.x1 && screenPt.x <= sb.x2 && screenPt.y >= sb.y1 && screenPt.y <= sb.y2) return 'move';
+      return null;
+    }
+    function show(items, chosen, withIcons = false) {
+      bar.classList.toggle('mkc-shape-bar', withIcons);
+      bar.innerHTML = Object.entries(items).map(([id, name]) => {
+        const ico = withIcons && shapeIcons[id]
+          ? `<svg viewBox="0 0 24 24" aria-hidden="true">${shapeIcons[id]}</svg><span>${name}</span>`
+          : name;
+        return '<button type="button" data-edit="' + id + '" class="' + (id === chosen ? 'on' : '') + '">' + ico + '</button>';
+      }).join('');
     }
     function render() {
       svg.replaceChildren();
       bar.hidden = !active();
       if (bar.hidden) return;
-      if (tools.tool === 'shape') return show(shapes, shape);
+      if (tools.tool === 'shape' || (tools.tool !== 'lasso' && tools.tool !== 'text' && selected.length)) {
+        if (selected.length) {
+          box = bounds(selected.flatMap(e => corners(e.bounds)));
+          renderSelection(box);
+          return show({ flipH: '水平翻转', flipV: '垂直翻转', rot90: '旋转90°', copy: '复制', color: '应用笔色', remove: '删除', close: '完成' });
+        }
+        box = null;
+        return show(shapes, shape, true);
+      }
+      bar.classList.remove('mkc-shape-bar');
       if (tools.tool === 'text') { bar.textContent = '轻点画布插入文本框'; return; }
-      if (!selected.length) return show({ free: '自由圈选', rect: '矩形框选', ...(clip.length ? { paste: '粘贴' } : {}) }, mode);
+      if (!selected.length) { box = null; return show({ free: '自由圈选', rect: '矩形框选', ...(clip.length ? { paste: '粘贴' } : {}) }, mode); }
       box = bounds(selected.flatMap(e => corners(e.bounds)));
-      const pts = corners(box);
-      preview([[...pts, pts[0]]]);
+      renderSelection(box);
       show({ ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
-        copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
+        flipH: '水平翻转', rot90: '旋转90°', copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
         color: '应用笔色', png: '图片', remove: '删除', close: '完成' });
       if (!words) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
         '<input type="range" aria-label="美化强度" min="1" max="100" value="' + tools.natural.strength + '">');
@@ -222,6 +367,68 @@
       epoch++;
       drag?.session.cancel();
       selected = []; box = null;
+      render();
+    }
+    function tapSelect(worldPt) {
+      const ticket = ++epoch;
+      const tol = 24 / ctx.view.z;
+      ctx.enqueue(async () => {
+        if (ticket !== epoch || !active()) return;
+        const candidates = ctx.visible
+          .filter(({ element: e }) => e.kind === 'stroke'
+            && worldPt.x >= e.bounds.minX - tol && worldPt.x <= e.bounds.maxX + tol
+            && worldPt.y >= e.bounds.minY - tol && worldPt.y <= e.bounds.maxY + tol)
+          .sort((a, b) => b.element.z - a.element.z);
+        if (!candidates.length) { selected = []; render(); return; }
+        const ids = await ink.hit(candidates.map(en => ({ id: en.element.elementId, bytes: en.element.payload })), [worldPt.x, worldPt.y], tol);
+        if (ticket !== epoch || !active()) return;
+        const hitSet = new Set(ids);
+        let found = candidates.find(en => hitSet.has(en.element.elementId));
+        if (!found) {
+          const insideBox = candidates.filter(({ element: e }) =>
+            worldPt.x >= e.bounds.minX && worldPt.x <= e.bounds.maxX
+            && worldPt.y >= e.bounds.minY && worldPt.y <= e.bounds.maxY);
+          insideBox.sort((a, b) => {
+            const areaA = (a.element.bounds.maxX - a.element.bounds.minX) * (a.element.bounds.maxY - a.element.bounds.minY);
+            const areaB = (b.element.bounds.maxX - b.element.bounds.minX) * (b.element.bounds.maxY - b.element.bounds.minY);
+            return areaA - areaB;
+          });
+          found = insideBox[0];
+        }
+        selected = found ? [found.element] : [];
+        render();
+      });
+    }
+    function shapeCandidatesAt(worldPt, tol) {
+      return ctx.visible
+        .filter(({ element: e }) => e.kind === 'stroke'
+          && Math.max(e.bounds.maxX - e.bounds.minX, e.bounds.maxY - e.bounds.minY) >= 36
+          && worldPt.x >= e.bounds.minX - tol && worldPt.x <= e.bounds.maxX + tol
+          && worldPt.y >= e.bounds.minY - tol && worldPt.y <= e.bounds.maxY + tol)
+        .sort((a, b) => b.element.z - a.element.z);
+    }
+    function hasShapeCandidateNear(worldPt) {
+      return !ctx.readOnly && shapeCandidatesAt(worldPt, 22 / ctx.view.z).length > 0;
+    }
+    async function tryTapSelectShape(worldPt) {
+      if (ctx.readOnly) return false;
+      const tol = 22 / ctx.view.z;
+      const candidates = shapeCandidatesAt(worldPt, tol);
+      if (!candidates.length) return false;
+      const ticket = ++epoch;
+      const ids = await ink.hit(candidates.map(en => ({ id: en.element.elementId, bytes: en.element.payload })), [worldPt.x, worldPt.y], tol);
+      if (ticket !== epoch || ctx.readOnly) return false;
+      const hitSet = new Set(ids);
+      const found = candidates.find(en => hitSet.has(en.element.elementId));
+      if (!found) return false;
+      selected = [found.element];
+      render();
+      return true;
+    }
+    function selectElements(list) {
+      if (ctx.readOnly || !list?.length) return;
+      epoch++;
+      selected = list.slice();
       render();
     }
     function select(poly) {
@@ -252,7 +459,7 @@
         const added = await prepare();
         await commitEdit(removed, added, await toEntries(added), () => {
           ctx.record({ added, removed });
-          if (ticket === epoch && tools.tool === 'lasso') { selected = added.slice(); render(); }
+          if (ticket === epoch && (tools.tool === 'lasso' || tools.tool === 'shape' || (added.length && tools.tool === 'pen'))) { selected = added.slice(); render(); }
         });
       });
     }
@@ -332,17 +539,61 @@
         return result.map((item, i) => strokeElement(item, copy ? ctx.nextZ() : source[i].z));
       });
     }
-    function draw(paths) {
+    const shapeTimers = new Set();
+    function scheduleShapeSnap(source, shapePaths, baseStyle, delayMs = 1000) {
+      if (!source?.length || !shapePaths?.length) return;
+      const run = () => {
+        if (ctx.disposed || ctx.readOnly) return;
+        if (ctx.inkBusy) {
+          const retry = setTimeout(() => { shapeTimers.delete(retry); run(); }, 300);
+          shapeTimers.add(retry);
+          return;
+        }
+        const style = { ...(baseStyle || tools.strokeStyle({}).style), tool: NS.TOOL.FINELINER, flags: 0, speed: 0 };
+        ctx.enqueue(async () => {
+          if (ctx.disposed || ctx.readOnly || !source.every(e => currentStroke(ctx, e))) return;
+          const added = [];
+          for (const path of shapePaths) {
+            const raw = path.flatMap(({ x, y }) => [x, y, 0.5, 0, 0, 0]);
+            added.push(...await NS.strokeElements(ink, {
+              raw, style, gain: 0, stabilization: 0, tolerance: 0,
+              elementId: ctx.newId(), z: source[0].z, version: ctx.nextVersion(),
+            }));
+          }
+          if (!added.length || ctx.disposed || ctx.readOnly || !source.every(e => currentStroke(ctx, e))) return;
+          const entries = await toEntries(added);
+          if (ctx.disposed || ctx.readOnly || !source.every(e => currentStroke(ctx, e))) return;
+          await commitEdit(source, added, entries, () => {
+            ctx.record({ added, removed: source });
+            if (!drag && !ctx.inkBusy && !selected.length) {
+              selected = added.slice();
+              render();
+            }
+          });
+        });
+      };
+      const timer = setTimeout(() => { shapeTimers.delete(timer); run(); }, delayMs);
+      shapeTimers.add(timer);
+    }
+    function draw(paths, onCommitted) {
       if (!paths.length) return;
       const style = { ...tools.strokeStyle({}).style, tool: NS.TOOL.FINELINER, flags: 0, speed: 0 };
-      replace([], async () => {
-        const result = [];
+      const ticket = ++epoch;
+      selected = []; box = null;
+      render();
+      ctx.enqueue(async () => {
+        const added = [];
         for (const path of paths) {
           const raw = path.flatMap(({ x, y }) => [x, y, .5, 0, 0, 0]);
-          result.push(...await NS.strokeElements(ink, { raw, style, gain: 0, stabilization: 0, tolerance: 0,
+          added.push(...await NS.strokeElements(ink, { raw, style, gain: 0, stabilization: 0, tolerance: 0,
             elementId: ctx.newId(), z: ctx.nextZ(), version: ctx.nextVersion() }));
         }
-        return result;
+        if (!added.length) return;
+        await commitEdit([], added, await toEntries(added), () => {
+          ctx.record({ added, removed: [] });
+          if (onCommitted) onCommitted(added);
+          else if (ticket === epoch && (tools.tool === 'lasso' || tools.tool === 'shape')) { selected = added.slice(); render(); }
+        });
       });
     }
     bar.addEventListener('input', e => {
@@ -353,7 +604,7 @@
     bar.addEventListener('click', e => {
       const id = e.target.closest('button')?.dataset.edit;
       if (!active() || !id) return;
-      if (tools.tool === 'shape') { shape = id; render(); return; }
+      if (tools.tool === 'shape' && !selected.length) { shape = id; render(); return; }
       if (id === 'free' || id === 'rect') { mode = id; reset(); return; }
       if (id === 'close') return reset();
       if (id === 'paste' && clip.length) {
@@ -362,6 +613,9 @@
         return transform(clip, { dx: p.x - (b.minX + b.maxX) / 2, dy: p.y - (b.minY + b.maxY) / 2 }, true);
       }
       if (!selected.length) return;
+      if (id === 'flipH') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: -1, sy: 1, keepWidth: true });
+      if (id === 'flipV') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: 1, sy: -1, keepWidth: true });
+      if (id === 'rot90') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, angle: Math.PI / 2, keepWidth: true });
       if (id === 'word' && words) {
         natural.exclude(selected);
         return words.convert(selected.slice());
@@ -386,41 +640,81 @@
       drag?.session.cancel();
       const start = ctx.toWorld(p);
       if (tools.tool === 'text') { notes.createText(start); tools.selectTool('pen'); return true; }
-      const moving = box && inside(start, corners(box));
-      if (!moving) reset();
-      drag = { id: e.pointerId, start, moving, points: [start],
+      const handle = hitHandle(p);
+      if (!handle) {
+        reset();
+        if (!['shape', 'text', 'lasso'].includes(tools.tool)) return false;
+      }
+      drag = { id: e.pointerId, start, handle, originBox: box ? { ...box } : null, points: [start],
         session: ctx.sessions.open('edit', () => { clearTimeout(drag.timer); drag = null; render(); }) };
       return true;
     }
     function move(e, end = false) {
       if (!drag || e.pointerId !== drag.id) return false;
-      const { points, start, moving } = drag;
+      const { points, start, handle, originBox, snapped } = drag;
       const p = ctx.toWorld(ctx.local(e));
       const dx = p.x - start.x, dy = p.y - start.y;
       clearTimeout(drag.timer);
       if (end) { drag.session.close(); drag = null; }
       if (e.type === 'pointercancel' || !active()) { render(); return true; }
-      if (moving) {
+      if (handle === 'move' && originBox) {
         if (end && Math.hypot(dx, dy) * ctx.view.z >= 2) transform(selected, { dx, dy });
         else if (end) render();
-        else {
-          const pts = corners(box).map(q => ({ x: q.x + dx, y: q.y + dy }));
-          preview([[...pts, pts[0]]]);
-        }
+        else renderSelection({ minX: originBox.minX + dx, minY: originBox.minY + dy, maxX: originBox.maxX + dx, maxY: originBox.maxY + dy });
+        return true;
+      }
+      if (handle === 'rot' && originBox) {
+        const cx = (originBox.minX + originBox.maxX) / 2, cy = (originBox.minY + originBox.maxY) / 2;
+        const raw = Math.atan2(p.y - cy, p.x - cx) + Math.PI / 2;
+        const deg = raw * 180 / Math.PI;
+        const snapped = Math.round(deg / 90) * 90;
+        const angle = Math.abs(deg - snapped) <= 4 ? snapped * Math.PI / 180 : raw;
+        if (end) {
+          if (Math.abs(angle) > 0.01) transform(selected, { x: cx, y: cy, angle, keepWidth: true });
+          else render();
+        } else renderSelection(originBox, angle);
+        return true;
+      }
+      if (handle && originBox) {
+        const minWorld = 8 / ctx.view.z;
+        const oldW = originBox.maxX - originBox.minX, oldH = originBox.maxY - originBox.minY;
+        let { minX, minY, maxX, maxY } = originBox;
+        if (handle.includes('w')) minX = Math.min(p.x, maxX - minWorld);
+        if (handle.includes('e')) maxX = Math.max(p.x, minX + minWorld);
+        if (handle.includes('n')) minY = Math.min(p.y, maxY - minWorld);
+        if (handle.includes('s')) maxY = Math.max(p.y, minY + minWorld);
+        if (end) {
+          const ax = handle.includes('w') ? originBox.maxX : handle.includes('e') ? originBox.minX : (originBox.minX + originBox.maxX) / 2;
+          const ay = handle.includes('n') ? originBox.maxY : handle.includes('s') ? originBox.minY : (originBox.minY + originBox.maxY) / 2;
+          const sx = oldW > 1e-3 ? (maxX - minX) / oldW : 1;
+          const sy = oldH > 1e-3 ? (maxY - minY) / oldH : 1;
+          if (Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005) {
+            transform(selected, { x: ax, y: ay, sx, sy, keepWidth: true });
+          } else render();
+        } else renderSelection({ minX, minY, maxX, maxY });
         return true;
       }
       const sampled = end || distance(points.at(-1), p) * ctx.view.z >= 2;
       if (sampled) points.push(p);
+      const movedPx = points.reduce((m, q) => Math.max(m, distance(start, q) * ctx.view.z), 0);
       if (tools.tool === 'shape') {
+        if (end && movedPx < 14) { tapSelect(start); return true; }
         const paths = geometry(shape, points, 1 / ctx.view.z);
-        if (end) { render(); draw(paths); }
-        else if (shape === 'auto') {
+        if (end) {
+          render();
+          if (shape === 'auto' && !snapped && paths.length) {
+            draw([points], added => scheduleShapeSnap(added, paths, null, 1000));
+          } else draw(paths);
+        } else if (shape === 'auto') {
+          drag.snapped = false;
           preview([points], false);
-          drag.timer = setTimeout(() => preview(paths, false), 300);
+          const curDrag = drag;
+          drag.timer = setTimeout(() => { if (drag === curDrag) { curDrag.snapped = true; preview(paths, false); } }, 1000);
         } else preview(paths, false);
       } else if (end) {
-        const poly = mode === 'rect' ? corners(bounds([start, p])) : points;
         svg.replaceChildren();
+        if (movedPx < 14) { tapSelect(start); return true; }
+        const poly = mode === 'rect' ? corners(bounds([start, p])) : points;
         if (poly.length >= 3) select(poly);
         else reset();
       } else if (mode === 'rect') {
@@ -435,8 +729,69 @@
       }
       return true;
     }
-    return { natural, restoreWord, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
+    const disposeNatural = natural.dispose.bind(natural);
+    natural.dispose = () => {
+      for (const t of shapeTimers) clearTimeout(t);
+      shapeTimers.clear();
+      disposeNatural();
+    };
+    return { natural, restoreWord, selectElements, scheduleShapeSnap, hasShapeCandidateNear, tryTapSelectShape, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
       get selecting() { return selected.length > 0; } };
   }
-  Object.assign(NS, { mountEditTools, shapePaths: geometry, insideSelection: inside, intersectsSelection, strokesInSelection });
+  // 实时图形美化：仅对明显的大尺寸几何图形（大括号、圆/椭圆、矩形、三角、长直线）自动规整，避免误触普通手写字迹。
+  function recognizeAutoShape(raw, unit = 1) {
+    if (!raw || raw.length < 48) return null;
+    const points = [];
+    for (let i = 0; i + 1 < raw.length; i += 6) points.push({ x: raw[i], y: raw[i + 1] });
+    if (points.length < 8) return null;
+    const box = bounds(points);
+    const [tl, tr, br, bl] = corners(box);
+    const w = tr.x - tl.x, h = bl.y - tl.y, size = Math.hypot(w, h);
+    const a = points[0], b = points.at(-1);
+    let pathLen = 0;
+    for (let i = 1; i < points.length; i++) pathLen += distance(points[i - 1], points[i]);
+    if (pathLen < unit * 40) return null;
+    if (h >= Math.max(unit * 48, 48)) {
+      const braceHit = detectBrace(points, box, unit);
+      if (braceHit) return bracePath(box, braceHit.dir, braceHit.ratio);
+    }
+    const endDist = distance(a, b);
+    if (endDist >= Math.max(unit * 85, 85) && pathLen <= endDist * 1.08) {
+      const ux = (b.x - a.x) / endDist, uy = (b.y - a.y) / endDist;
+      let maxDev = 0;
+      for (const p of points) {
+        const dev = Math.abs((p.x - a.x) * uy - (p.y - a.y) * ux);
+        if (dev > maxDev) maxDev = dev;
+      }
+      if (maxDev <= Math.max(unit * 8, endDist * 0.045)) {
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const deg = ang * 180 / Math.PI;
+        if (Math.abs(deg) <= 5 || Math.abs(Math.abs(deg) - 180) <= 5) return [a, { x: b.x, y: a.y }];
+        if (Math.abs(Math.abs(deg) - 90) <= 5) return [a, { x: a.x, y: b.y }];
+        return [a, b];
+      }
+    }
+    if (Math.min(w, h) >= Math.max(unit * 34, 34) && size >= Math.max(unit * 56, 56)
+        && endDist <= size * 0.28 && pathLen >= (w + h) * 1.25 && pathLen <= (w + h) * 2.55) {
+      const near = p => points.some(q => Math.hypot((p.x - q.x) / w, (p.y - q.y) / h) < 0.16);
+      if ([tl, tr, br, bl].every(near)) return [tl, tr, br, bl, tl];
+      const topMid = { x: tl.x + w / 2, y: tl.y };
+      if (near(bl) && near(br) && near(topMid) && !near(tl) && !near(tr)) return [bl, topMid, br, bl];
+      const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
+      let rx = w / 2, ry = h / 2;
+      let err = 0;
+      for (const p of points) err += Math.abs(Math.hypot((p.x - cx) / rx, (p.y - cy) / ry) - 1);
+      if (err / points.length < 0.22) {
+        if (Math.abs(w - h) / Math.max(w, h) < 0.14) { rx = ry = (w + h) / 4; }
+        const path = [];
+        for (let i = 0; i <= 64; i++) {
+          const t = (i / 64) * Math.PI * 2;
+          path.push({ x: cx + rx * Math.cos(t), y: cy + ry * Math.sin(t) });
+        }
+        return path;
+      }
+    }
+    return null;
+  }
+  Object.assign(NS, { mountEditTools, shapePaths: geometry, recognizeAutoShape, insideSelection: inside, intersectsSelection, strokesInSelection });
 })(typeof window !== 'undefined' ? window : globalThis);
