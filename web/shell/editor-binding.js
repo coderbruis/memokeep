@@ -337,6 +337,10 @@
           parseCards: env.application.domain.parseInlineCards, versionFromDocument: features.versionFromDocument, snapshotsMatch: features.snapshotsMatch, uid: () => config.uid(), normalizeTagIds: env.normalizeNoteTagIds,
           syncInlineCards: actions.syncInlineCards, syncCardSources: (...args) => actions.syncCardSources?.(...args), transact: change => env.application.persistence.transact(change), transactNote: change => env.application.persistence.transactNote(change), deleteImages: actions.deleteUnreferencedNoteImageFiles, isCurrent: features.isCurrentEditor },
         view: { notify: actions.showToast, refreshSaveState: features.refreshSaveState, renderVersionMenu: features.renderVersionMenu,
+          onMergedChange() {
+            if (session.noteSaveSession.hasChanges()) actions.showToast('其他窗口已更新笔记，已保留当前输入。');
+            else actions.renderLibraries();
+          },
           renderSidebar: () => { actions.renderSidebarKnowledgeTree(); actions.refreshLearningTools?.(); }, renderCards: () => env.renderCardWorkspace(),
           setDocumentId: id => { config.$('#inlineMarkdownNoteForm').dataset.documentId = id; } }
       });

@@ -98,6 +98,28 @@ fn hit_and_erase_work_on_stored_bytes() {
 }
 
 #[test]
+fn hit_path_includes_the_exact_edge_for_dots_and_pressure_strokes() {
+    for tool in 0..=8 {
+        for n in [1, 12] {
+            let mut points = line(n);
+            points[2] = 0.95;
+            let out = commit(Header { tool, ..PEN }, &points, 0.0).unwrap_or_default();
+            let bytes = &out[0].bytes;
+            let x = if n == 1 { 0.0 } else { 9.5 };
+            for zoom in [0.25, 1.0, 4.0] {
+                let tolerance = 12.0 / zoom;
+                let edge = out[0].bounds[3] + tolerance;
+                // 两个圆之间不补线；最后一个圆刚好碰到笔迹时才命中。
+                let mut path = vec![x, -edge - 1.0, x, edge + 1e-8];
+                assert_eq!(hit_path(bytes, &path, tolerance), Ok(false));
+                path.extend([x, edge]);
+                assert_eq!(hit_path(bytes, &path, tolerance), Ok(true));
+            }
+        }
+    }
+}
+
+#[test]
 fn prepare_input_applies_sensitivity_and_stabilization() {
     let raw: Vec<f64> = (0..10).flat_map(|i| [f64::from(i), if i % 2 == 0 { 0.0 } else { 4.0 }, 0.9, 0.0, 0.0, f64::from(i)]).collect();
     let fixed = prepare_input(&raw, 0.0, 0.0).unwrap_or_default();
@@ -129,4 +151,8 @@ fn malformed_input_is_an_error_not_a_panic() {
     assert!(commit(PEN, &[f64::NAN, 0.0, 0.5, 0.0, 0.0, 0.0], 0.0).is_err());
     assert!(outline_of_bytes(&[]).is_err());
     assert!(hit_bytes(&[9, 9, 9], 0.0, 0.0, 1.0).is_err());
+    assert!(hit_path(&[9, 9, 9], &[0.0, 0.0], 1.0).is_err());
+    let out = commit(PEN, &line(2), 0.0).unwrap_or_default();
+    assert!(hit_path(&out[0].bytes, &[0.0], 1.0).is_err());
+    assert_eq!(hit_path(&out[0].bytes, &[], 1.0), Ok(false));
 }

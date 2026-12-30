@@ -65,6 +65,16 @@ test('details stay unavailable before rating, then display real curve, source an
   assert.equal($('.review-memory-body').textContent, '');
 });
 
+test('独立复习窗没有画布宿主时仍展示胶带卡来源，不出现失效链接', () => {
+  const { panel, $ } = setup();
+  const result = MemoScheduler.review({ id: 'one', canvasSource: { canvasId: 'c', title: '错题本' } }, [], 'good', Date.now());
+  panel.update(result.card, null, [result.log], true);
+  panel.open();
+  assert.match($('.review-memory-body').textContent, /来源画布/);
+  assert.equal($('.review-memory-note-title').textContent, '错题本');
+  assert.ok(!$('.review-memory-source-link'));
+});
+
 test('panel toggles independently and restores the original layout without duplicate controls', () => {
   const { panel, $, expansions, api } = setup();
   const same = api.mount({ host: $('#host') });

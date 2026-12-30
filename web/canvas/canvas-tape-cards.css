@@ -1,0 +1,64 @@
+/* 胶带制卡使用模态遮罩，已在原页揭开的内容不能出现在预览背景里。 */
+.mkc dialog.mkc-tape-cards[open] {
+  --tc-accent: #087d73; --tc-line: #dce6eb;
+  display: flex; flex-direction: column; overflow: hidden; padding: 0; margin: auto;
+  width: 600px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 36px);
+  border: 0; border-radius: 20px; color: #1d3142; background: #fff;
+  box-shadow: 0 18px 60px #132d4626; font-size: 14px; line-height: 1.5;
+}
+.mkc .mkc-tape-cards::backdrop { background: #e5edf2; }
+.mkc-tape-cards * { box-sizing: border-box; }
+.mkc-tape-cards header, .mkc-tape-cards footer, .mkc-tc-row {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+}
+.mkc-tape-cards header, .mkc-tape-cards footer { flex: none; padding: 12px 18px; }
+.mkc-tape-cards header { font-size: 17px; border-bottom: 1px solid var(--tc-line); }
+.mkc-tape-cards footer { border-top: 1px solid var(--tc-line); }
+.mkc-tc-body { padding: 12px 20px 17px; min-height: 0; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; }
+.mkc .mkc-tape-cards button {
+  padding: 0 7px; font-size: 13px; font-weight: 560; min-height: 35px; color: var(--tc-accent);
+  white-space: nowrap; border-radius: 9px; touch-action: manipulation;
+}
+.mkc .mkc-tape-cards [hidden] { display: none; }
+.mkc-tape-cards small, .mkc-tape-cards [role="status"] { color: #5d7385; font-size: 12px; overflow-wrap: anywhere; }
+.mkc .mkc-tc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+.mkc .mkc-tc-chips button { display: flex; align-items: center; gap: 5px; color: #324d62; border: 1px solid var(--tc-line); }
+.mkc .mkc-tc-chips button[aria-pressed=true] { border-color: #6bbcb2; background: #f1fbf9; }
+.mkc .mkc-tc-chips button[aria-pressed=false] i { opacity: .46; }
+.mkc-tc-chips i {
+  min-width: 33px; padding: 4px; font: 640 12px/1.3 -apple-system, sans-serif; border-radius: 3px;
+  background-image: repeating-linear-gradient(-55deg, #ffffff38 0 3px, transparent 3px 10px);
+}
+.mkc-tc-modes { display: flex; background: #f0f4f6; padding: 3px; border-radius: 11px; margin-bottom: 8px; }
+.mkc .mkc-tc-modes button { flex: 1; color: #5d7183; }
+.mkc .mkc-tc-modes button[aria-pressed=true] { background: white; color: var(--tc-accent); box-shadow: 0 1px 4px #1a36551c; }
+.mkc .mkc-tc-row button:is([data-tape-card=prev], [data-tape-card=next]) { font-size: 18px; min-width: 34px; }
+.mkc .mkc-tape-cards button:hover:not(:disabled) { background-color: #edf7f6; }
+.mkc-tc-image { margin: 7px 0; text-align: center; background: #f2f6f8; border-radius: 11px; overflow: hidden; }
+.mkc-tc-image canvas { display: block; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 31dvh; cursor: zoom-in; }
+.mkc-tc-image.expanded { max-height: 44dvh; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.mkc-tc-image.expanded canvas { max-width: none; max-height: none; min-width: 680px; cursor: zoom-out; }
+.mkc .mkc-tc-body label { display: block; color: #1d3142; margin: 12px 0 5px; font-size: 13px; font-weight: 620; }
+.mkc .mkc-tc-body :is(input, select) {
+  width: 100%; display: block; padding: 9px; margin-top: 5px; font-size: 14px; font-weight: 400;
+  color: #1d3142; background: #fff; border-radius: 9px; border: 1px solid var(--tc-line); user-select: text; -webkit-user-select: text;
+}
+.mkc .mkc-tape-cards footer span { flex: 1; }
+.mkc .mkc-tape-cards footer button { padding: 0 12px; color: #1d3142; border: 1px solid var(--tc-line); min-height: 40px; }
+.mkc .mkc-tape-cards [data-tape-card=save] { color: white; background: var(--tc-accent); border-color: var(--tc-accent); }
+.mkc .mkc-tape-cards [data-tape-card=save]:hover:not(:disabled) { background: #076259; }
+.mkc .mkc-tape-cards[aria-busy] :is(button, input, select) { opacity: .5; pointer-events: none; }
+.mkc .mkc-card-row .mkc-card-question + button { flex: none; }
+@media (pointer: coarse) {
+  .mkc .mkc-tape-cards button { min-height: 40px; min-width: 38px; }
+}
+@media (max-width: 660px) {
+  .mkc dialog.mkc-tape-cards[open] {
+    width: 100%; max-width: 100%; max-height: 94dvh; margin: auto auto 0;
+    border-radius: 19px 19px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .mkc-tape-cards header, .mkc-tape-cards footer { padding: 10px 13px; }
+  .mkc-tc-body { padding: 10px 14px; }
+  .mkc .mkc-tc-body :is(input, select) { font-size: 16px; }
+  .mkc-tc-image canvas { max-height: 27dvh; }
+}

@@ -33,7 +33,7 @@
 
     return {
       /** 书写中的轮廓：压力灵敏度（gain，1 为不变）+ 防抖（0–1）+ 轮廓。 */
-      preview: (style, points, gain, stabilization, minDistance = 0.25) => call({ op: 'preview', style, points, gain, stabilization, minDistance }, [points.buffer]).then(r => r.polygon),
+      preview: (style, points, gain, stabilization, minDistance = 0.25) => call({ op: 'preview', style, points, gain, stabilization, minDistance }, Array.isArray(points) ? points.map(p => p.buffer) : [points.buffer]).then(r => r.polygon),
       /** 抬笔提交，返回一笔或多笔 { bytes, bounds }。 */
       commit: (style, points, gain, stabilization, minDistance = 0.25) =>
         call({ op: 'commit', style, points, gain, stabilization, minDistance }, [points.buffer]).then(r => r.strokes),

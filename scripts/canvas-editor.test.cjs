@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const dir = path.join(__dirname, '../web/canvas');
 function load(...files) {
-  const context = vm.createContext({ Uint8Array, Math, Number, Date, setTimeout, clearTimeout });
+  const context = vm.createContext({ Uint8Array, Math, Number, Date, TextEncoder, setTimeout, clearTimeout });
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context);
   return context.MemoKeepCanvas;
 }
@@ -186,6 +186,17 @@ test('画布图片：读取校验、旋转翻转的绘制和 SVG、导出按层�
   const data = await NS.collectStrokes(store, ink, 'c');
   assert.deepEqual(plain(data.layers.map(l => l.id)), ['s1', 'i', 's2']);
   assert.deepEqual(plain(data.bounds), box(0, 0, 40, 20));
+});
+
+test('拖动脑图前检查补页上限，不得只给部分节点补页', () => {
+  const NS = load('canvas-pages.js');
+  const pages = NS.createPages(null);
+  const area = (a, b) => box(a * NS.PAGE_W, 0, (b + 1) * NS.PAGE_W - 1, 1);
+  assert.ok(pages.canCover(area(0, 399)));
+  assert.ok(!pages.canCover(area(1, 400)));
+  assert.ok(!pages.canCover(area(-1001, -1000)));
+  assert.ok(!pages.canCover(area(0, 1e12)));
+  assert.equal(pages.size, 1);
 });
 
 test('画布布局：页面集合、补页、空位，布局校验与内存存储保存', async () => {
@@ -773,6 +784,28 @@ test('上一笔保存期间仍局部更新，裁剪内按原顺序补回相交�
   f.scene.committing.length = 0;
   f.drawWet(true);
   assert.deepEqual(f.cleared.at(-1), [0, 0, f.shared.width, f.shared.height], '落库后移除旧湿墨');
+});
+
+test('连写队首交接时只补回相交的笔迹，不重画远处正在写的笔尖', () => {
+  const f = wetInkFixture({ livePreview: ({ points: [x] }) => [x - 1, 49, x, 51, x + 1, 49] });
+  const pending = f.scene.committing;
+  for (const x of [31, 130]) {
+    pending.push(f.shared.active);
+    f.shared.active = null;
+    f.drawWet(true);
+    f.shared.active = { style: f.stroke.style, gain: 1, raw: [x, 50, 0.5, 0, 0, 0], shown: 0, predicted: [] };
+    f.drawWet(true);
+  }
+  const fills = [];
+  f.scene.wctx.fill = path => fills.push(path);
+  f.cleared.length = f.clips.length = 0;
+  pending.shift();
+  f.drawWet(true);
+  assert.deepEqual(fills, [pending[0].path]);
+  assert.deepEqual(f.cleared, f.clips);
+  assert.equal(f.cleared.length, 1);
+  assert.ok(f.cleared[0][2] < 100);
+  assert.equal(f.depth(), 0);
 });
 
 test('实时笔尖直接复用 WASM 的笔压、方向、速度、收尖和提交轮廓', async () => {

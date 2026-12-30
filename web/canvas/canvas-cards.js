@@ -30,7 +30,25 @@
     { label: '核心步骤', text: '这一流程的关键步骤有哪些？' },
     { label: '对比差异', text: '这几项的核心区别是什么？' },
   ];
-  function mountCanvasCards(ctx, { cards, info, tools, button, flush, locate, layout, prepare, isPalm }) {
+  // 撤销删除后元素可能换了编号，节点编号仍保持不变。按原坐标回跳会误选移到旧位置的新节点。
+  async function findCardNode(ctx, source) {
+    const cached = ctx.cache.get(source.mindMapId);
+    const current = cached?.map?.nodes.find(n => n.id === source.nodeId);
+    if (current) return { entry: cached, node: current };
+    const area = { minX: -1e15, minY: -1e15, maxX: 1e15, maxY: 1e15 };
+    const entries = ctx.overview?.ready ? ctx.overview.entriesIn(area)
+      : (await ctx.store.queryViewport(source.canvasId, area)).filter(e => e.kind === 'mindmap')
+        .map(element => ({ element, map: NS.mindMapModel.read(element) }));
+    let match;
+    for (const entry of entries) {
+      const node = entry.map?.nodes.find(n => n.id === source.nodeId);
+      if (!node) continue;
+      if (entry.element.elementId === source.mindMapId) return { entry, node };
+      match = { entry, node };
+    }
+    return match;
+  }
+  function mountCanvasCards(ctx, { cards, info, tools, button, flush, locate, locateMindMapNode, layout, prepare, isPalm }) {
     const { root } = ctx;
     const node = (name, cls, text) => {
       const el = document.createElement(name);
@@ -63,7 +81,10 @@
     button.setAttribute('aria-expanded', 'false');
     const badge = button.querySelector('span');
 
-    let groups = [], current = null, active = null, epoch = 0, saving = false, inlineAnchor = null;
+    const nodeGroups = new Map();
+    const linkedTapes = new Set();
+    let hasFrames = false;
+    let groups = [], nodeCount = 0, current = null, active = null, epoch = 0, saving = false, inlineAnchor = null;
     let showFrames = (() => { try { return global.localStorage?.getItem(FRAMES_KEY) !== '0'; } catch { return true; } })();
     const saveShowFrames = v => {
       showFrames = !!v;
@@ -71,16 +92,30 @@
     };
     const toolbar = root.querySelector('.mkc-toolbar');
     const regionOf = card => card?.canvasSource;
-    const currentGroup = source => groups.find(g => sameRegion(g.source.bounds, source.bounds));
+    const isTape = source => Array.isArray(source?.tapes) && source.tapes.length > 0;
+    const currentGroup = source => source.nodeId ? nodeGroups.get(source.nodeId)
+      : groups.find(g => !g.source.nodeId && isTape(g.source) === isTape(source) && sameRegion(g.source.bounds, source.bounds));
     function refresh() {
       groups = [];
+      nodeGroups.clear();
+      linkedTapes.clear();
+      hasFrames = false;
+      nodeCount = 0;
       let count = 0;
       for (const card of cards.list()) {
         const source = regionOf(card);
         if (source?.canvasId !== info.canvasId || !isCardRegion(source) ||
             (source.generation && info.generation && source.generation !== info.generation)) continue;
         let group = currentGroup(source);
-        if (!group) { group = { source, cards: [] }; groups.push(group); }
+        if (!group) {
+          group = { source, cards: [] };
+          groups.push(group);
+          if (source.nodeId) nodeGroups.set(source.nodeId, group);
+        }
+        if (source.nodeId) nodeCount++;
+        else if (isTape(source)) {
+          for (const tape of source.tapes) if (tape?.id) linkedTapes.add(tape.id);
+        } else hasFrames = true;
         group.cards.push(card);
         count++;
       }
@@ -131,8 +166,10 @@
         toolbar.offsetLeft + toolbar.offsetWidth > ctx.width - 350 && bottom < ctx.height - 245;
       panel.style.setProperty('--tool-bottom', (below ? bottom + 10 : 0) + 'px');
     }
+    let marksPending = false;
     function renderMarks() {
-      const wantMarks = !panel.hidden || tools.tool === 'lasso' || (showFrames && groups.length > 0);
+      marksPending = false;
+      const wantMarks = !panel.hidden || tools.tool === 'lasso' || (showFrames && hasFrames);
       marks.hidden = !wantMarks;
       if (marks.hidden) { marks.replaceChildren(); return; }
       marks.replaceChildren();
@@ -143,6 +180,7 @@
       // 柔和的已制卡区域卡框 + 左上角编号角标（防止重复制卡，角标可点击预览，框体不拦截书写）。
       if (showFrames || !panel.hidden || tools.tool === 'lasso') {
         groups.forEach((group, idx) => {
+          if (group.source.nodeId || isTape(group.source)) return;
           const b = group.source.bounds;
           const sx = b.minX * z + x, sy = b.minY * z + y;
           const sw = (b.maxX - b.minX) * z, sh = (b.maxY - b.minY) * z;
@@ -206,14 +244,20 @@
       status.textContent = '';
       body.replaceChildren();
       body.scrollTop = 0;
-      renderMarks();
+      // 列表或表单填好后再量面板。若本次操作还要定位，交给新视口的 layout 一次画完。
+      if (!marksPending) {
+        marksPending = true;
+        queueMicrotask(() => { if (marksPending && !ctx.disposed) renderMarks(); });
+      }
     }
     function pageName(source) {
+      if (source.nodeId) return '脑图节点';
       const b = source.bounds;
       const c = Math.floor((b.minX + b.maxX) / 2 / NS.PAGE_W);
       const r = Math.floor((b.minY + b.maxY) / 2 / NS.PAGE_H);
       const index = layout().pages.findIndex(([col, row]) => col === c && row === r);
-      return index === -1 ? '画布选区' : '第 ' + (index + 1) + ' 页';
+      const page = index === -1 ? '画布选区' : '第 ' + (index + 1) + ' 页';
+      return isTape(source) ? page + ' · 胶带' : page;
     }
     function list(id, message = '') {
       refresh();
@@ -233,15 +277,28 @@
         const name = node('div', 'mkc-card-row');
         const heading = action('jump', `卡片 ${index + 1} · ${pageName(group.source)}${group.cards.length > 1 ? ' · ' + group.cards.length + ' 张' : ''}`);
         heading.dataset.id = group.cards[0].id;
-        const again = action('another', '＋ 再制一张');
-        again.dataset.id = group.cards[0].id;
-        name.append(heading, again); section.append(name);
+        name.append(heading);
+        const tape = isTape(group.source);
+        if (!group.source.nodeId && !tape) {
+          const again = action('another', '＋ 再制一张');
+          again.dataset.id = group.cards[0].id;
+          name.append(again);
+        }
+        section.append(name);
         for (const item of group.cards) {
-          const q = action('jump', item.question, 'mkc-card-question');
+          const q = action(group.source.nodeId || tape ? 'open' : 'jump', item.question, 'mkc-card-question');
           q.dataset.id = item.id;
           q.setAttribute('aria-pressed', String(item === card));
+          if (tape) {
+            const row = node('div', 'mkc-card-row');
+            const jump = action('jump', '回到原题');
+            jump.dataset.id = item.id;
+            row.append(q, jump);
+            section.append(row);
+            continue;
+          }
           section.append(q);
-          if (item === card) {
+          if (item === card && !group.source.nodeId) {
             const actions = node('div', 'mkc-card-actions');
             actions.append(action('open', '复习此卡', 'mkc-card-primary'), action('compare', '对比快照'));
             section.append(actions);
@@ -251,7 +308,6 @@
       });
       const selected = body.querySelector('[aria-pressed="true"]');
       if (selected) body.scrollTop = selected.offsetTop - 55;
-      renderMarks();
     }
     function img(src, alt) {
       const image = node('img', 'mkc-card-preview');
@@ -259,7 +315,7 @@
       return image;
     }
     async function create(selection, original) {
-      if (saving || ctx.disposed) return;
+      if (saving || ctx.disposed || isTape(selection) || isTape(original?.canvasSource)) return;
       const { bounds, polygon } = selection;
       const points = polygon?.length > limit ? Array.from({ length: limit }, (_, i) =>
         polygon[Math.round(i * (polygon.length - 1) / (limit - 1))]) : polygon;
@@ -349,12 +405,11 @@
         try {
           const result = await cards.save({ question, dataUrl, canvasSource: source, topic: topic.value, cardId: original?.id });
           if (ctx.disposed) return;
-          refresh();
           if (alive()) {
             const message = original ? '已更新快照，复习记录已保留' : '卡片已保存';
             list(result.id, message + (result.localOnly ? ' · 仅本机' : ''));
             locate({ bounds });
-          } else ctx.toast('卡片已保存');
+          } else { refresh(); ctx.toast('卡片已保存'); }
         } catch (error) {
           if (alive()) { status.textContent = error.message || '保存失败，请重试'; submit.disabled = false; }
           else if (!ctx.disposed) ctx.toast(error.message || '卡片保存失败');
@@ -402,9 +457,11 @@
           if (card) create(card.canvasSource);
           break;
         }
-        case 'open':
-          try { if (active) await cards.open(active); } catch (error) { ctx.toast(error.message); }
+        case 'open': {
+          const card = id ? cards.list().find(c => c.id === id) : active;
+          try { if (card) await cards.open(card); } catch (error) { ctx.toast(error.message); }
           break;
+        }
         case 'compare': if (active) create(active.canvasSource, active); break;
         case 'back': list(active?.id); break;
         case 'toggle-frames':
@@ -432,7 +489,31 @@
     refresh();
     renderMarks();
     return {
-      create, layout: renderMarks, toolChanged, available, close,
+      create, layout: renderMarks, toolChanged, available, close, refresh,
+      get nodeCount() { return nodeCount; },
+      hasTape(id) { return linkedTapes.has(id); },
+      locateTape(id) {
+        const source = cards.list().find(c => c.id === id)?.canvasSource;
+        if (!isTape(source) || !ctx.tapes || source.canvasId !== info.canvasId ||
+            (source.generation && info.generation && source.generation !== info.generation)) return false;
+        close();
+        return ctx.tapes.locate(source);
+      },
+      locateNode(id) {
+        const source = cards.list().find(c => c.id === id)?.canvasSource;
+        if (!source?.nodeId) return false;
+        close();
+        const ticket = ++epoch;
+        findCardNode(ctx, source).then(match => {
+          if (ctx.disposed || ticket !== epoch) return;
+          if (!match) return ctx.toast('原脑图节点已删除，卡片仍可复习');
+          if (!ctx.layers.isVisible(match.entry.element)) return ctx.toast('原节点所在图层已隐藏');
+          return locateMindMapNode(match.entry, match.node);
+        }).catch(error => {
+          if (!ctx.disposed && ticket === epoch) ctx.toast(error.message || '无法定位原脑图节点');
+        });
+        return true;
+      },
       resize() {
         positionPanel();
         if (current && active && ctx.width && ctx.height) locate({ bounds: current.bounds });
@@ -451,5 +532,5 @@
       destroy() { ++epoch; panel.remove(); marks.remove(); },
     };
   }
-  Object.assign(NS, { isCardRegion, mountCanvasCards });
+  Object.assign(NS, { isCardRegion, mountCanvasCards, findCardNode });
 })(typeof window !== 'undefined' ? window : globalThis);

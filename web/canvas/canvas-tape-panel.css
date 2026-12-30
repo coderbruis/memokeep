@@ -1,0 +1,72 @@
+/* 胶带面板与缩放条、笔盒共用画布坐标系。仅面板正文可滚动。 */
+.mkc-tape-panel {
+  --tp-fg: #087d73; --tp-soft: #e3f5f1;
+  position: absolute; z-index: 4; display: flex; flex-direction: column;
+  width: 292px; padding: 8px; box-sizing: border-box; overflow: hidden;
+  border-radius: 19px; background: #fff; box-shadow: var(--mkc-glass-s);
+  color: #1d3142; font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums;
+  touch-action: pan-y; overscroll-behavior: contain;
+}
+.mkc-tape-panel[hidden], .mkc-tape-panel [hidden] { display: none !important; }
+.mkc-tape-panel.narrow { width: min(350px, 100%); }
+.mkc-tape-panel.short { overflow-y: auto; }
+.mkc-tape-panel.short .mkc-tp-head { position: sticky; top: 0; z-index: 1; }
+.mkc-tape-panel.short .mkc-tp-body { flex: none; overflow: visible; }
+.mkc .mkc-tape-panel button {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  height: 36px; padding: 0 6px; min-width: 0; min-height: 0; border-radius: 10px;
+  white-space: nowrap; color: #506578; font-size: 13px; font-weight: 500;
+}
+.mkc-tape-panel .mkc-ico { width: 17px; height: 17px; flex: none; }
+.mkc-tp-head, .mkc-tp-options, .mkc-tp-colors, .mkc-tp-item, .mkc-tp-between, .mkc-tp-foot {
+  display: flex; align-items: center; gap: 5px; flex: none;
+}
+.mkc-tp-head { background: #f0f4f6; padding: 3px; border-radius: 12px; gap: 2px; }
+.mkc-tp-head [data-tape-action=mode], .mkc-tp-options button, .mkc-tp-colors button { flex: 1; }
+.mkc .mkc-tp-head [aria-pressed=true] { color: var(--tp-fg); font-weight: 600; background: #fff; box-shadow: 0 1px 5px #1a36551a; }
+.mkc .mkc-tp-head [data-tape-action=fold] { min-width: 36px; }
+.mkc-tp-head [aria-expanded=false] svg, .mkc-tape-panel.narrow [aria-expanded=true] svg { transform: rotate(180deg); }
+.mkc-tape-panel.narrow [aria-expanded=false] svg { transform: none; }
+.mkc-tp-body { min-height: 0; overflow: auto; padding: 9px 5px; overscroll-behavior: contain; scrollbar-width: thin; }
+.mkc-tp-between { min-height: 31px; justify-content: space-between; font-size: 14px; font-weight: 600; }
+.mkc-tp-body progress {
+  appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 5px;
+  margin: 5px 0 12px; border: 0; border-radius: 5px; background: #e9eef2; overflow: hidden;
+}
+.mkc-tp-body progress::-webkit-progress-bar { background: #e9eef2; }
+.mkc-tp-body progress::-webkit-progress-value { background: #12a492; }
+.mkc-tp-body progress::-moz-progress-bar { background: #12a492; }
+.mkc-tp-options { margin: 6px 0 10px; }
+.mkc .mkc-tp-options button { border: 1px solid #dce4eb; }
+.mkc .mkc-tp-options [aria-pressed=true], .mkc .mkc-tp-options [data-tape-action=make] {
+  border-color: #b1dbd4; color: var(--tp-fg); background: var(--tp-soft);
+}
+.mkc .mkc-tp-options [data-tape-action=remove] { color: #b33b31; }
+.mkc .mkc-tp-between button { color: var(--tp-fg); }
+.mkc-tp-label { margin: 11px 0 5px; font-weight: 600; }
+.mkc-tp-colors { gap: 7px; }
+.mkc-tp-strip {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 23px;
+  font-size: 12px; font-weight: 650; background: repeating-linear-gradient(-55deg, #ffffff38 0 3px, transparent 3px 10px), var(--tape);
+  clip-path: polygon(3% 0,97% 0,100% 14%,96% 28%,100% 44%,96% 60%,100% 77%,97% 100%,3% 100%,0 85%,4% 68%,0 51%,4% 33%,0 16%);
+}
+.mkc-tp-colors .mkc-tp-strip { width: 100%; max-width: 47px; }
+.mkc-tp-colors [aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--tp-fg); }
+.mkc-tp-item { gap: 2px; padding: 3px 0; border-radius: 10px; }
+.mkc-tp-item.picked { background: #edf9f7; }
+.mkc .mkc-tp-item button { width: 38px; }
+.mkc .mkc-tp-item [data-tape-action=toggle] { flex: 1; justify-content: flex-start; gap: 9px; font-size: 12px; }
+.mkc .mkc-tp-item [aria-pressed=true] { color: var(--tp-fg); }
+.mkc .mkc-tp-item [data-tape-action=star][aria-pressed=true] svg { fill: #ffdb72; color: #c2821a; }
+.mkc-tp-hint { font-size: 12px; line-height: 1.65; margin-top: 9px; padding: 9px 11px; border-radius: 10px; color: #566c80; background: #f3f7f9; }
+.mkc-tp-foot { padding-top: 7px; border-top: 1px solid var(--mkc-line); }
+.mkc .mkc-tp-foot button:first-child { width: 39px; }
+.mkc .mkc-tp-foot button:last-child { flex: 1; color: white; background: var(--tp-fg); font-weight: 600; }
+@media (hover: hover) {
+  .mkc .mkc-tape-panel button:not(:disabled):hover { background: #edf2f5; }
+  .mkc .mkc-tp-foot button:last-child:not(:disabled):hover { background: #08695f; }
+}
+@media (pointer: coarse) {
+  .mkc .mkc-tape-panel button { height: 41px; }
+  .mkc .mkc-tp-item button { width: 41px; }
+}

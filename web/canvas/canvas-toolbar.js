@@ -6,6 +6,10 @@
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
   const { PEN_TYPES, COLORS, penStyle, rgba, paintStroke, polygonPath } = NS;
+  const laser = { key: 'laser', name: '激光笔', tool: NS.TOOL.FINELINER, fixed: true,
+    def: { size: 4, trail: false, sens: 0, stab: 0, flat: 0, angle: 0 } };
+  const brushes = [...PEN_TYPES, NS.HIGHLIGHTER_TYPE, laser];
+  const toolOf = t => ['highlighter', 'laser'].includes(t.key) ? t.key : 'pen';
   const DOCK_KEY = 'memokeep.canvas.dock', PENS_KEY = 'memokeep.canvas.pens';
 
   const ICON = {
@@ -13,9 +17,12 @@
     highlighter: '<path d="M9 15l-3 3v2h4l3-3"/><path d="M9 15l7-10 3 3-7 9z"/><path d="M4 21h16" opacity=".4"/>',
     eraser: '<path d="M16 4l5 5-10 10H6l-3-3z"/><path d="M9 11l5 5M11 19h9"/>',
     lasso: '<ellipse cx="12" cy="9" rx="8" ry="5" stroke-dasharray="3 2.4"/><path d="M8 13.5c-1 2 0 4 2 5"/>',
+    tape: '<path d="M2 6h20l-2 3 2 3-2 3 2 3H2l2-3-2-3 2-3zM12 6 7 18m10-12-5 12"/>',
+    mindmap: '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 12h4c2 0 2-6 5-6M11.5 12c2 0 2 6 5 6"/>',
     text: '<path d="M5 6V5h14v1M12 5v14M9 19h6"/>',
     image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20 16l-5-5-8 8"/>',
     shape: '<rect x="3.5" y="12" width="8" height="8" rx="1.5"/><circle cx="16.5" cy="7.5" r="4"/>',
+    ruler: '<g transform="rotate(-45 12 12)"><rect x="2" y="8" width="20" height="8" rx="1.5"/><path d="M6 8v3m4-3v2m4-2v3m4-3v2"/></g>',
     card: '<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/>',
     undo: '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5h10a5 5 0 1 1 0 10h-2.5"/>',
     redo: '<path d="M15 14l4.5-4.5L15 5"/><path d="M19.5 9.5h-10a5 5 0 1 0 0 10H12"/>',
@@ -30,12 +37,12 @@
   // 拟物立体笔盒：每支笔默认笔尖朝上（竖排工具栏时旋转 90° 朝右），笔身带圆柱明暗渐变与金属/橡胶质感，色环与笔尖跟随 --mkc-pen。
   const PEN = 'var(--mkc-pen)';
   // 每种笔自己的笔身颜色，一眼能认出是哪支；色环和笔尖仍跟随当前颜色。
-  const PEN_BODY = { fountain: '#1E2A44', dynamic: '#0EA5E9', ballpoint: '#2563EB', fineliner: '#272B33', pencil: '#FACC15', brush: '#B88B58', calligraphy: '#9F1239', marker: '#CBD5E1', crayon: '#F1EEE6', highlighter: '#FDE047', eraser: '#E2E8F0' };
+  const PEN_BODY = { underline: '#0D9488', laser: '#454D61', fountain: '#1E2A44', dynamic: '#0EA5E9', ballpoint: '#2563EB', fineliner: '#272B33', pencil: '#FACC15', brush: '#B88B58', calligraphy: '#9F1239', marker: '#CBD5E1', crayon: '#F1EEE6', highlighter: '#FDE047', eraser: '#E2E8F0' };
   const shade = (hex, k) => {
     const n = parseInt(hex.slice(1), 16), f = c => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
     return `#${[n >> 16, (n >> 8) & 255, n & 255].map(c => f(c).toString(16).padStart(2, '0')).join('')}`;
   };
-  const penDefs = id => { const c = PEN_BODY[id] || '#F3F5F8'; return `<defs>
+  const penDefs = (key, id) => { const c = PEN_BODY[key] || '#F3F5F8'; return `<defs>
     <linearGradient id="mkc-body-${id}" x1="0" y1="0" x2="1" y2="0">
       <stop class="mkc-b0" offset="0%" stop-color="${shade(c, -0.24)}"/><stop class="mkc-b1" offset="32%" stop-color="${shade(c, 0.36)}"/><stop class="mkc-b2" offset="72%" stop-color="${c}"/><stop class="mkc-b3" offset="100%" stop-color="${shade(c, -0.32)}"/>
     </linearGradient>
@@ -49,8 +56,8 @@
       <stop offset="0%" stop-color="#f9a8d4"/><stop offset="35%" stop-color="#f472b6"/><stop offset="100%" stop-color="#be185d"/>
     </linearGradient>
   </defs>`; };
-  function penArt(key) {
-    const b = `url(#mkc-body-${key})`, g = `url(#mkc-gold-${key})`, m = `url(#mkc-metal-${key})`, r = `url(#mkc-rubber-${key})`;
+  function penArt(key, id = key) {
+    const b = `url(#mkc-body-${id})`, g = `url(#mkc-gold-${id})`, m = `url(#mkc-metal-${id})`, r = `url(#mkc-rubber-${id})`;
     const arts = {
       // 钢笔：深色漆杆 + 金色双环 + 经典分叉金属尖与气孔
       fountain: `<rect x="4" y="32" width="18" height="32" rx="2" fill="${b}"/>
@@ -113,11 +120,17 @@
         <rect x="4" y="54" width="18" height="2.8" fill="#1b1f27"/>
         <path d="M7 45 Q10 41 13 45 T19 45" fill="none" stroke="#1b1f27" stroke-width="1.8" stroke-linecap="round"/>
         <path d="M5 26 L10.5 7 Q13 4.5 15.5 7 L21 26 Z" fill="${PEN}"/>`,
+      underline: `<rect x="4" y="25" width="18" height="39" rx="2" fill="${b}"/>
+        <path d="M5 25L10 10H16L21 25" fill="${r}"/><path d="M10 11V5H16V11Z" fill="${PEN}"/>
+        <path d="M6 36q3 -6 7 0t7 0" stroke="white" stroke-width="2" fill="none"/>`,
+      laser: `<rect x="5" y="16" width="16" height="48" rx="2" fill="${b}"/>
+        <path d="M7 16V11H19V16Z" fill="${r}"/><circle cx="13" cy="6" r="4" fill="${PEN}"/>
+        <circle cx="13" cy="27" r="4" stroke="#fff" fill="${PEN}"/>`,
       // 荧光笔：加粗亮黄厚杆 + 白色反光环 + 斜切荧光头
       highlighter: `<rect x="3" y="28" width="20" height="36" rx="2" fill="${b}"/>
         <rect x="3" y="34" width="20" height="5.5" fill="#fff" opacity=".55"/>
         <path d="M4.5 28 L7.5 17 L18.5 17 L21.5 28 Z" fill="#fef9c3"/>
-        <path d="M8 17 L9.5 5.5 L17.5 8.5 L18 17 Z" fill="#facc15" stroke="#eab308" stroke-width=".8"/>`,
+        <path d="M8 17 L9.5 5.5 L17.5 8.5 L18 17 Z" fill="${PEN}" stroke="${PEN}" stroke-width=".8"/>`,
       // 橡皮擦：经典粉蓝双色纸套橡皮块
       eraser: `<rect x="4" y="28" width="18" height="36" rx="2" fill="${b}"/>
         <rect x="4" y="22" width="18" height="8" fill="#3b82f6"/>
@@ -126,13 +139,22 @@
     };
     // 笔杆（第一个带 rx="2" 的矩形）向尾部加长 60，竖排笔套里尾巴藏进工具栏左边；横排时按 slice 裁掉尾部，样子不变。
     const art = (arts[key] || arts.fountain).replace(/height="(\d+)" rx="2"/, (_, h) => `height="${+h + 60}" rx="2"`);
-    return `<svg class="mkc-pen-art" viewBox="0 0 26 124" preserveAspectRatio="xMidYMin slice" aria-hidden="true">${penDefs(key)}${art}</svg>`;
+    return `<svg class="mkc-pen-art" viewBox="0 0 26 124" preserveAspectRatio="xMidYMin slice" aria-hidden="true">${penDefs(key, id)}${art}</svg>`;
+  }
+
+  function penButton(t, id = t.key) {
+    const name = t.name + (id === t.key ? '' : ' · 副本');
+    const art = penArt(t.key, id);
+    return `<button type="button" class="mkc-tool mkc-pen" data-tool="${toolOf(t)}" data-type="${t.key}" data-slot="${id}" title="${name}（再点一次调整参数）" aria-label="${name}">${art}</button>`;
   }
 
   // 推荐参数：每种笔几组调好的组合，点一下整组套用。size 为粗细，sens 为压力灵敏度，stab 为稳定性，ink 为浓度。
   const PRESETS = {
-    fountain: [['细字', ['批注'], { size: 1.6, sens: 0.35, stab: 0.35, ink: 1 }], ['工整', ['楷书'], { size: 2.4, sens: 0.55, stab: 0.4, ink: 1 }], ['行书', ['笔锋'], { size: 3.4, sens: 0.85, stab: 0.3, ink: 0.95 }]],
-    dynamic: [['灵动', ['日常'], { size: 2.8, sens: 0.82, stab: 0.24, speed: 0.65, ink: 1 }], ['飘逸', ['连笔'], { size: 3.4, sens: 0.92, stab: 0.2, speed: 0.9, ink: 0.96 }], ['细锋', ['笔记'], { size: 2.0, sens: 0.72, stab: 0.28, speed: 0.4, ink: 1 }]],
+    underline: [['波浪线', ['重点'], {}], ['双直线', ['标题'], { pattern: 5 }], ['锯齿线', ['纠错'], { pattern: 4 }]],
+    laser: [['光点', ['指示'], {}], ['拖尾', ['演示'], { trail: true }]],
+    highlighter: [['标记', ['正文'], {}], ['重点', ['直线'], { size: 18, ink: 0.5, straight: true }], ['点线', ['标注'], { size: 6, ink: 0.65, pattern: 1 }]],
+    fountain: [['细字', ['批注'], { size: 1.6, sharpness: 0.25, sens: 0.35, stab: 0.35, ink: 1 }], ['工整', ['楷书'], { size: 2.4, sharpness: 0.5, sens: 0.55, stab: 0.4, ink: 1 }], ['行书', ['笔锋'], { size: 3.4, sharpness: 0.9, sens: 0.85, stab: 0.3, ink: 0.95 }]],
+    dynamic: [['灵动', ['日常'], { size: 2.8, sens: 0.82, stab: 0.24, speed: 0.65, ink: 1 }], ['飘逸', ['连笔'], { size: 3.4, sharpness: 0.85, sens: 0.92, stab: 0.2, speed: 0.9, ink: 0.96 }], ['细锋', ['笔记'], { size: 2.0, sharpness: 0.27, sens: 0.72, stab: 0.28, speed: 0.4, ink: 1 }]],
     ballpoint: [['0.35', ['细字'], { size: 1.6, sens: 0.1, stab: 0.4, ink: 1 }], ['0.5', ['标准'], { size: 2.0, sens: 0.15, stab: 0.35, ink: 1 }], ['淡墨', ['草稿'], { size: 2.0, sens: 0.15, stab: 0.3, ink: 0.7 }]],
     fineliner: [['0.3', ['工整'], { size: 1.0, sens: 0, stab: 0.3, ink: 1 }], ['0.5', ['日常'], { size: 1.6, sens: 0, stab: 0.3, ink: 1 }], ['0.8', ['标题'], { size: 2.6, sens: 0, stab: 0.35, ink: 1 }]],
     pencil: [['素描', ['草稿'], { size: 1.6, sens: 0.8, stab: 0.05, ink: 0.75 }], ['标准', ['日常'], { size: 2.2, sens: 0.6, stab: 0.2, ink: 1 }], ['粗', ['涂色'], { size: 3.6, sens: 0.5, stab: 0.2, ink: 1 }]],
@@ -141,7 +163,20 @@
     marker: [['细', ['批注'], { size: 4, sens: 0.1, stab: 0.3, ink: 1 }], ['标准', ['日常'], { size: 6, sens: 0.1, stab: 0.3, ink: 1 }], ['粗', ['标题'], { size: 10, sens: 0.1, stab: 0.35, ink: 1 }]],
     crayon: [['细', ['可爱'], { size: 3.5, sens: 0.3, stab: 0.2, ink: 1 }], ['标准', ['手账'], { size: 5, sens: 0.3, stab: 0.2, ink: 1 }], ['涂色', ['涂鸦'], { size: 9, sens: 0.3, stab: 0.15, ink: 0.85 }]],
   };
-  const PRESET_KEYS = ['size', 'sens', 'stab', 'ink', 'speed'];
+  // 设备卡片放在原有推荐之后，旧的自定义预设索引在读取时顺延。
+  const devicePresets = {
+    fountain: [['原装笔', ['压感'], { size: 1.2, sens: 0.35, sharpness: 0.58, stab: 0.25, streamline: 0.12 }],
+      ['平替笔', ['等压'], { size: 1.5, sens: 0, sharpness: 0.3, stab: 0.5, streamline: 0.32 }]],
+    dynamic: [['原装笔', ['压感'], { size: 1.5, sens: 0.4, sharpness: 0.6, speed: 0.45, stab: 0.125, streamline: 0.1 }],
+      ['平替笔', ['无压感'], { size: 1.8, sens: 0.45, sharpness: 0.27, speed: 0.8, stab: 0.375, streamline: 0.25 }]],
+    calligraphy: [['原装笔', ['压感'], { size: 4, angle: 30, contrast: 0.8, flat: 0.55, sens: 0.4 }],
+      ['平替笔', ['等压'], { size: 4, angle: 15, contrast: 0.55, flat: 0.5, sens: 0 }]],
+  };
+  // 从笔型默认值补全所有参数，匹配、预览、应用与重置使用同一组字段。
+  function presetSettings(t, values) {
+    const defaults = { ink: 1, ...(!['underline', 'laser'].includes(t.key) ? { streamline: 0 } : {}), ...t.def };
+    return Object.fromEntries(Object.keys(defaults).map(k => [k, values[k] ?? defaults[k]]));
+  }
   const WORD_LANGUAGES = { auto: '简体中文/English', en: 'English', zh: '简体中文' };
 
   /** 工具栏和工具栏弹窗的 HTML，由编辑器放进页面。 */
@@ -150,15 +185,19 @@
       <div class="mkc-zone" data-zone="left"></div><div class="mkc-zone" data-zone="right"></div>
       <div class="mkc-toolbar mkc-glass">
         <span class="mkc-grip" title="拖动工具栏，吸附到四边">${GRIP}</span>
-        <button class="mkc-tool mkc-note-btn" data-act="note" title="便利贴">${svg(ICON.note)}</button>
-        <button class="mkc-tool" data-tool="lasso" title="套索选择笔迹">${svg(ICON.lasso)}</button>
-        <button class="mkc-tool" data-tool="shape" title="图形与手绘规整">${svg(ICON.shape)}</button>
-        <button class="mkc-tool" data-tool="text" title="插入文本框"><svg class="mkc-ico" viewBox="0 0 24 24"><path d="M5 7V4H19V7M12 4V20M8 20H16"/></svg></button>
-        <button class="mkc-tool mkc-image-btn" data-act="image" title="图片：导入，或点选画布上的图片缩放、翻转">${svg(ICON.image)}</button>
+        <span class="mkc-group mkc-actions">
+          <button class="mkc-tool mkc-note-btn" data-act="note" title="便利贴">${svg(ICON.note)}<span class="mk-tb-lbl">便签</span></button>
+          <button class="mkc-tool" data-tool="lasso" title="套索选择笔迹">${svg(ICON.lasso)}<span class="mk-tb-lbl">套索</span></button>
+          <button type="button" class="mkc-tool" data-tool="tape" title="胶带自测" aria-label="胶带自测">${svg(ICON.tape)}<span class="mk-tb-lbl">胶带</span></button>
+          <button class="mkc-tool" data-tool="mindmap" title="手写脑图" aria-label="手写脑图">${svg(ICON.mindmap)}<span class="mk-tb-lbl">脑图</span></button>
+          <button class="mkc-tool" data-tool="shape" title="图形与手绘规整">${svg(ICON.shape)}<span class="mk-tb-lbl">图形</span></button>
+          <button type="button" class="mkc-tool" data-act="ruler" title="直尺" aria-label="直尺" aria-pressed="false">${svg(ICON.ruler)}<span class="mk-tb-lbl">直尺</span></button>
+          <button class="mkc-tool" data-tool="text" title="插入文本框"><svg class="mkc-ico" viewBox="0 0 24 24"><path d="M5 7V4H19V7M12 4V20M8 20H16"/></svg><span class="mk-tb-lbl">文字</span></button>
+          <button class="mkc-tool mkc-image-btn" data-act="image" title="图片：导入，或点选画布上的图片缩放、翻转">${svg(ICON.image)}<span class="mk-tb-lbl">图片</span></button>
+        </span>
         <span class="mkc-sep"></span>
         <span class="mkc-group mkc-tray">
-          ${PEN_TYPES.map(t => `<button class="mkc-tool mkc-pen" data-tool="pen" data-type="${t.key}" title="${t.name}（再点一次调整粗细等）" aria-label="${t.name}">${penArt(t.key)}</button>`).join('')}
-          <button class="mkc-tool mkc-pen" data-tool="highlighter" title="荧光笔" aria-label="荧光笔">${penArt('highlighter')}</button>
+          ${brushes.map(t => penButton(t)).join('')}
         </span>
         <button class="mkc-tool mkc-pen mkc-eraser-btn" data-tool="eraser" title="橡皮擦（再点一次调整大小和擦除方式）" aria-label="橡皮擦">${penArt('eraser')}</button>
         <span class="mkc-sep"></span>
@@ -168,7 +207,9 @@
         <button class="mkc-tool mkc-cur" data-act="cur" title="颜色和粗细"><i></i><b></b></button>
       </div>
       <div class="mkc-pop mkc-cur-pop">
-        <h4>颜色</h4><div class="mkc-cur-colors"></div>
+        <h4>预设颜色</h4><div class="mkc-cur-colors"></div>
+        <div class="mkc-custom-head"><h4>自定义颜色 <em class="mkc-custom-count"></em></h4><button type="button" class="mkc-custom-edit" data-act="color-edit">编辑</button></div>
+        <div class="mkc-cur-colors mkc-custom-colors"></div>
         <h4>粗细</h4><div class="mkc-cur-sizes"></div>
       </div>`;
   const popsMarkup = () => `
@@ -178,21 +219,44 @@
         <canvas class="mkc-preview"></canvas>
         <div class="mkc-rec-head"><span>推荐与自定义参数</span><button data-act="rec-fold" title="收起或展开">⌃</button></div>
         <div class="mkc-presets"></div>
+        <div class="mkc-zoom-rec" hidden><span>推荐书写缩放</span><button type="button" data-act="preset-zoom"></button></div>
         <div class="mkc-preset-naming" hidden>
           <input type="text" class="mkc-preset-input" placeholder="输入配置名称，如：笔记 2.0" maxlength="20">
           <button type="button" class="mkc-preset-ok" data-act="preset-save">保存</button>
           <button type="button" class="mkc-preset-cancel" data-act="preset-cancel">取消</button>
         </div>
         <div class="mkc-sliders">
-          <label class="mkc-row"><span>稳定性<em data-v="stab"></em></span><input type="range" data-s="stab" min="0" max="1" step="0.125"></label>
+          <label class="mkc-row" data-row="stab"><span>稳定性<em data-v="stab"></em></span><input type="range" data-s="stab" min="0" max="1" step="0.125"></label>
+          <label class="mkc-row" data-row="streamline" hidden><span>流线<em data-v="streamline"></em></span><input type="range" data-s="streamline" min="0" max="1" step="0.01"></label>
+          <label class="mkc-row" data-row="contrast" hidden><span>笔画反差<em data-v="contrast"></em></span><input type="range" data-s="contrast" min="0" max="1" step="0.01"></label>
+          <label class="mkc-switch-row" data-row="laser" hidden>激光拖尾<input type="checkbox" class="mkc-switch" data-s="trail"></label>
+          <label class="mkc-row" data-row="sharpness" hidden><span>笔头尖度<em data-v="sharpness"></em></span><input type="range" data-s="sharpness" min="0" max="1" step="0.01"></label>
+          <div class="mkc-row" data-row="highlight" hidden>
+            <div class="mkc-seg mkc-pattern" role="group" aria-label="线型">
+              <button data-pattern="0">实线</button><button data-pattern="1">点线</button><button data-pattern="2">虚线</button>
+              <button data-pattern="3" hidden>波浪</button><button data-pattern="4" hidden>锯齿</button><button data-pattern="5" hidden>双线</button>
+            </div>
+            <label class="mkc-switch-row" data-row="straight">直线绘制<input type="checkbox" class="mkc-switch" data-s="straight"></label>
+            <label class="mkc-switch-row" data-row="horizontal" hidden>水平绘制<input type="checkbox" class="mkc-switch" data-s="horizontal"></label>
+          </div>
+          <label class="mkc-row" data-row="waveHeight" hidden><span><span class="mkc-wave-label">波高</span><em data-v="waveHeight"></em></span><input type="range" data-s="waveHeight" min="0.5" max="16" step="0.5"></label>
+          <label class="mkc-row" data-row="waveWidth" hidden><span>波宽<em data-v="waveWidth"></em></span><input type="range" data-s="waveWidth" min="1" max="32" step="0.5"></label>
           <label class="mkc-row" data-row="speed" hidden title="慢写饱满，快写纤细。压力灵敏度为零时保持等压"><span>速度响应<em data-v="speed"></em></span><input type="range" data-s="speed" min="0" max="1" step="0.01"></label>
           <label class="mkc-row" data-row="sens"><span>压力灵敏度<em data-v="sens"></em></span><input type="range" data-s="sens" min="0" max="1" step="0.01"></label>
           <div class="mkc-row"><span>粗细<span class="mkc-step"><button data-step="-0.1" aria-label="变细"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button><em data-v="size"></em><button data-step="0.1" aria-label="变粗"><svg viewBox="0 0 16 16"><path d="M4 8h8M8 4v8"/></svg></button></span></span><input type="range" data-s="sizePos" min="0" max="1" step="0.001"></div>
-          <label class="mkc-row"><span>浓度<em data-v="ink"></em></span><input type="range" data-s="ink" min="0.2" max="1" step="0.01"></label>
+          <label class="mkc-row" data-row="ink"><span>浓度<em data-v="ink"></em></span><input type="range" data-s="ink" min="0.2" max="1" step="0.01"></label>
           <label class="mkc-row" data-row="adv"><span>笔尖扁平度<em data-v="flat"></em></span><input type="range" data-s="flat" min="0" max="1" step="0.01"></label>
           <label class="mkc-row" data-row="angle"><span>笔尖角度<em data-v="angle"></em></span><input type="range" data-s="angle" min="0" max="180" step="1"></label>
         </div>
-        <div class="mkc-pop-colors"><span>颜色</span><div class="mkc-pop-swatches"></div></div>
+        <div class="mkc-pop-colors">
+          <span>预设颜色</span><div class="mkc-pop-swatches"></div>
+          <div class="mkc-custom-head"><span>自定义颜色 <em class="mkc-custom-count"></em></span><button type="button" class="mkc-custom-edit" data-act="color-edit">编辑</button></div>
+          <div class="mkc-pop-swatches mkc-pop-custom"></div>
+        </div>
+        <div class="mkc-slot-actions">
+          <button type="button" data-act="pen-copy">＋ 复制到笔盒</button>
+          <button type="button" data-act="pen-remove" hidden>移除副本</button>
+        </div>
       </div>
       <div class="mkc-pop mkc-eraser-pop">
         <div class="mkc-pop-head"><button data-act="eraser-reset">重置</button><h3 class="mkc-pop-title">橡皮擦</h3><span></span></div>
@@ -214,6 +278,8 @@
           <div class="mkc-row"><span>粗细<span class="mkc-step"><button type="button" data-estep="-2" aria-label="变细"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button><em data-v="esize"></em><button type="button" data-estep="2" aria-label="变粗"><svg viewBox="0 0 16 16"><path d="M4 8h8M8 4v8"/></svg></button></span></span><input type="range" data-s="esize" min="4" max="60" step="1"></div>
         </div>
         <div class="mkc-er-toggles">
+          <label class="mkc-switch-row" data-row="pressure"><span>压感橡皮</span><input type="checkbox" class="mkc-switch" data-s="pressure"></label>
+          <label class="mkc-switch-row"><span>同时擦除胶带</span><input type="checkbox" class="mkc-switch" data-s="eraseTape"></label>
           <label class="mkc-switch-row"><span>自动取消选择</span><input type="checkbox" class="mkc-switch" data-s="autoDeselect"></label>
           <label class="mkc-switch-row"><span>仅擦除荧光笔笔迹</span><input type="checkbox" class="mkc-switch" data-s="hlOnly"></label>
         </div>
@@ -232,48 +298,160 @@
     const savedNatural = savedPens.natural || {};
     const natural = {
       auto: savedNatural.auto === true, autoShape: savedNatural.autoShape === true, strength: 50,
-      font: typeof savedNatural.font === 'string' && savedNatural.font || 'hand',
-      dynamicBold: savedNatural.dynamicBold === true, uniform: savedNatural.uniform === true,
+      font: typeof savedNatural.font === 'string' && savedNatural.font || 'wenkai-lite',
+      dynamicBold: savedNatural.dynamicBold === true, uniform: savedNatural.uniform !== false,
+      snapPaper: savedNatural.snapPaper !== false,
+      fixedSize: Number.isInteger(savedNatural.fixedSize) && savedNatural.fixedSize >= 0 && savedNatural.fixedSize <= 64 ? savedNatural.fixedSize : 0,
+      letterSpacing: Number.isInteger(savedNatural.letterSpacing) && savedNatural.letterSpacing >= -2 && savedNatural.letterSpacing <= 8 ? savedNatural.letterSpacing : 0,
       language: Object.keys(WORD_LANGUAGES).includes(savedNatural.language) ? savedNatural.language : 'auto',
-      snap: Number.isInteger(savedNatural.snap) && savedNatural.snap >= 0 && savedNatural.snap <= 100 ? savedNatural.snap : 50,
+      snap: Number.isInteger(savedNatural.snap) && savedNatural.snap >= 0 && savedNatural.snap <= 100 ? savedNatural.snap : 80,
     };
     const savedStrength = savedNatural.strength;
     if (Number.isInteger(savedStrength) && savedStrength >= 1 && savedStrength <= 100) natural.strength = savedStrength;
-    const pens = Object.fromEntries(PEN_TYPES.map(t => [t.key, { ...t.def, ...(savedPens[t.key] || {}) }]));
+    // 原笔位仍使用笔型名，副本只保存自己的参数和来源笔型。旧版全局颜色仅作首次回填。
+    const legacyColor = Number.isInteger(savedPens.color) && savedPens.color > 0 ? savedPens.color >>> 0 : COLORS[0];
+    const highlightYellow = (NS.HIGHLIGHTER.color | 255) >>> 0;
+    const slots = new Map(brushes.map(t => [t.key, t]));
+    for (const [id, key] of Object.entries(savedPens.copies || {})) {
+      const t = brushes.find(item => item.key === key);
+      if (t && /^pen_[a-z0-9-]+$/.test(id)) slots.set(id, t);
+    }
+    const pens = Object.fromEntries(Array.from(slots, ([id, t]) => {
+      const saved = savedPens[id] || {};
+      const base = t.key === 'highlighter' ? highlightYellow : t === laser ? COLORS[8] : legacyColor;
+      let preset = saved.preset;
+      if (!savedPens.deviceCards && devicePresets[t.key] && preset >= PRESETS[t.key].length) preset += devicePresets[t.key].length;
+      return [id, { ...presetSettings(t, saved), preset, color: saved.color ?? base }];
+    }));
     const customPresets = (savedPens.customPresets && typeof savedPens.customPresets === 'object') ? savedPens.customPresets : {};
-    let penKey = PEN_TYPES.some(t => t.key === savedPens.current) ? savedPens.current : 'fountain';
-    let color = COLORS.includes(savedPens.color) ? savedPens.color : COLORS[0];
-    const eraser = { mode: 'stroke', size: 24, hlOnly: false, autoDeselect: false };
+    const MAX_CUSTOM_COLORS = 6;
+    const customColors = Array.isArray(savedPens.customColors)
+      ? savedPens.customColors.map(c => Number(c) >>> 0).filter((c, i, a) => c > 0 && !COLORS.includes(c) && a.indexOf(c) === i).slice(0, MAX_CUSTOM_COLORS)
+      : [];
+    let editingColors = false;
+    let penKey = slots.has(savedPens.current) ? savedPens.current : 'fountain';
+    const type = () => slots.get(penKey);
+    const isHighlight = () => type().key === 'highlighter';
+    let lastPen = isHighlight() || type() === laser ? 'fountain' : penKey;
+    let lastHighlight = isHighlight() ? penKey : 'highlighter';
+    tool = toolOf(type());
+    let color = pens[penKey].color;
+    const eraserDefaults = { mode: 'stroke', size: 24, hlOnly: false, autoDeselect: false, pressure: false, eraseTape: false };
+    const eraser = { ...eraserDefaults, ...savedPens.eraser };
+    if (!['stroke', 'partial', 'lasso'].includes(eraser.mode)) eraser.mode = 'stroke';
+    if (!Number.isFinite(eraser.size) || eraser.size < 4 || eraser.size > 60) eraser.size = 24;
+    if (eraser.hlOnly) eraser.eraseTape = false;
     let dock = ctx.readJson(DOCK_KEY, 'top');
     let advanced = false, recFold = savedPens.recFold === true, namingPreset = false, autoSavedFlag = false;
-    const type = () => PEN_TYPES.find(t => t.key === penKey);
-    const savePens = () => ctx.writeJson(PENS_KEY, {
-      ...pens, customPresets, current: penKey, color, recFold,
-      // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
-      natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, autoShape: natural.autoShape, strength: natural.strength },
-    });
+    const savePens = () => {
+      pens[penKey].color = color;
+      const copies = Object.fromEntries(Array.from(slots, ([id, t]) => [id, t.key]).filter(([id, key]) => id !== key));
+      ctx.writeJson(PENS_KEY, {
+        ...pens, copies, customPresets, customColors, deviceCards: true, eraser, current: penKey, color, recFold,
+        // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
+        natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, autoShape: natural.autoShape, strength: natural.strength },
+      });
+    };
     // 浓度乘在颜色的透明度上（颜色本身带透明度，存储格式不变）。
     const inked = () => { const c = color >>> 0, a = Math.round((c & 255) * Math.min(1, Math.max(0.2, pens[penKey].ink ?? 1))); return ((c & ~255) | a) >>> 0; };
 
+    const hexOf = c => '#' + ((c >>> 8) & 0xffffff).toString(16).padStart(6, '0');
+    const parseHexColor = hex => {
+      const m = String(hex || '').trim().match(/^#?([0-9a-fA-F]{6})$/);
+      return m ? ((parseInt(m[1], 16) << 8) | 0xff) >>> 0 : null;
+    };
+    const baseSwatches = attr => COLORS.map(c => isHighlight() && c === 0xd97706ff ? highlightYellow : c).map(c =>
+      `<button type="button" class="mkc-swatch" data-${attr}="${c}" style="--mkc-sw:${rgba(c)}"><i style="background:${rgba(c)}"></i></button>`
+    ).join('');
+    const customSwatches = attr => customColors.map(c =>
+      `<button type="button" class="mkc-swatch mkc-swatch-user" data-${attr}="${c}" style="--mkc-sw:${rgba(c)}"><i style="background:${rgba(c)}"></i><span class="mkc-swatch-del" data-del-color="${c}" aria-label="删除颜色">×</span></button>`
+    ).join('') + (customColors.length < MAX_CUSTOM_COLORS
+      ? `<label class="mkc-swatch mkc-swatch-custom" title="添加自定义颜色"><input type="color" class="mkc-color-picker" value="${hexOf(color)}" aria-label="自定义颜色"><i>+</i></label>`
+      : '');
+    const sizes = SIZE_STEPS.map((_, i) => `<button class="mkc-size"><i style="height:${2 + i * 2}px"></i></button>`).join('');
+    function rebuildSwatches() {
+      if (!customColors.length) editingColors = false;
+      $('.mkc-colors').innerHTML = baseSwatches('color');
+      $('.mkc-cur-colors').innerHTML = baseSwatches('color');
+      $('.mkc-custom-colors').innerHTML = customSwatches('color');
+      $('.mkc-pop-swatches').innerHTML = baseSwatches('pop-color');
+      $('.mkc-pop-custom').innerHTML = customSwatches('pop-color');
+      for (const el of $$('.mkc-custom-count')) el.textContent = `(${customColors.length}/${MAX_CUSTOM_COLORS})`;
+      for (const btn of $$('.mkc-custom-edit')) {
+        btn.hidden = !customColors.length;
+        btn.textContent = editingColors ? '完成' : '编辑';
+      }
+      for (const pop of [$('.mkc-cur-pop'), $('.mkc-pen-pop')]) pop?.classList.toggle('mkc-color-editing', editingColors);
+      renderSwatches();
+    }
+    $('.mkc-sizes').innerHTML = $('.mkc-cur-sizes').innerHTML = sizes;
+    function renderTray() {
+      $('.mkc-tray').innerHTML = Array.from(slots, ([id, t]) => penButton(t, id)).join('');
+    }
+    if (slots.size > brushes.length) renderTray();
+    rebuildSwatches();
+    function removeCustomColor(target) {
+      const idx = customColors.indexOf(target >>> 0);
+      if (idx < 0) return;
+      customColors.splice(idx, 1);
+      if (color === (target >>> 0)) color = COLORS[0];
+      rebuildSwatches();
+      savePens();
+      syncPenPop();
+    }
+    function applyCustomHex(hex, saveToPalette = true) {
+      const c = parseHexColor(hex);
+      if (!c) return;
+      color = c;
+      if (saveToPalette && !COLORS.includes(c) && !customColors.includes(c) && customColors.length < MAX_CUSTOM_COLORS) {
+        customColors.push(c);
+        rebuildSwatches();
+      } else {
+        renderSwatches();
+      }
+      savePens();
+      syncPenPop();
+    }
     function renderSwatches() {
+      for (const button of $$('.mkc-tray [data-slot]')) {
+        const id = button.dataset.slot;
+        button.style.setProperty('--mkc-pen', rgba(id === penKey ? color : pens[id].color));
+        button.title = `${slots.get(id).name} · ${pens[id].size} pt · ${hexOf(id === penKey ? color : pens[id].color)}`;
+      }
       toolbar.style.setProperty('--mkc-pen', rgba(color));
       root.style.setProperty('--mkc-pen', rgba(color));
-      const swatches = COLORS.map(c => `<button class="mkc-swatch${c === color ? ' on' : ''}" data-color="${c}" style="--mkc-sw:${rgba(c)}"><i style="background:${rgba(c)}"></i></button>`).join('');
+      for (const b of $$('.mkc-swatch[data-color], .mkc-swatch[data-pop-color]')) b.classList.toggle('on', Number(b.dataset.color || b.dataset.popColor) === color);
+      for (const inp of $$('.mkc-color-picker')) inp.value = hexOf(color);
+      renderSizes();
+    }
+    function renderSizes() {
       const base = type().def.size;
-      const sizes = SIZE_STEPS.map((m, i) => {
-        const v = +(base * m).toFixed(1);
-        return `<button class="mkc-size${Math.abs(pens[penKey].size - v) < 0.05 ? ' on' : ''}" data-size="${v}"><i style="height:${2 + i * 2}px"></i></button>`;
-      }).join('');
-      $('.mkc-colors').innerHTML = swatches;
-      $('.mkc-sizes').innerHTML = sizes;
-      $('.mkc-cur-colors').innerHTML = swatches;
-      $('.mkc-cur-sizes').innerHTML = sizes;
+      for (const group of [$('.mkc-sizes'), $('.mkc-cur-sizes')]) {
+        SIZE_STEPS.forEach((m, i) => {
+          const b = group.children[i], size = +(base * m).toFixed(1);
+          if (Number(b.dataset.size) !== size) b.dataset.size = size;
+          b.classList.toggle('on', Math.abs(pens[penKey].size - size) < 0.05);
+        });
+      }
       $('.mkc-cur b').textContent = String(pens[penKey].size);
     }
-    function selectTool(name) {
+    function selectTool(name, slot) {
+      // 切到图形和脑图后使用上次的普通笔，避免继承荧光笔的颜色和线型。
+      if (['shape', 'mindmap', 'lasso'].includes(name) && (isHighlight() || type() === laser)) slot = lastPen;
+      if (slot || name === 'pen' || name === 'highlighter') {
+        const next = slot || (name === 'pen' ? lastPen : lastHighlight);
+        if (penKey !== next) {
+          penKey = next;
+          if (isHighlight()) lastHighlight = next; else if (type() !== laser) lastPen = next;
+          color = pens[next].color;
+          namingPreset = autoSavedFlag = editingColors = false;
+          savePens();
+          rebuildSwatches();
+        }
+      }
       if (name === 'eraser' && tool !== 'eraser') prevTool = tool;
       tool = name;
-      $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === name && (!b.dataset.type || b.dataset.type === penKey)));
+      $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === name && (!b.dataset.slot || b.dataset.slot === penKey)));
       ctx.onToolChange();
     }
     /** 收起所有弹窗；返回刚才有没有弹窗开着。 */
@@ -305,17 +483,20 @@
       pop.style.left = `${Math.min(Math.max(12, ctx.width - pw - 12), Math.max(12, x))}px`;
       pop.style.top = `${Math.min(Math.max(12, ctx.height - ph - 12), Math.max(12, y))}px`;
     }
-    // 当前参数和哪组推荐参数一致；都不一致返回 -1（显示「已修改」）。
     // 粗细滑块按对数刻度：常用的细笔（1–4）占滑块大半，不会全挤在最左边。范围随笔型：0.5 到默认粗细的 4 倍。
     const sizeRange = () => [0.5, Math.max(6, type().def.size * 4)];
     const sizeToPos = v => { const [a, b] = sizeRange(); return Math.log(Math.min(b, Math.max(a, v)) / a) / Math.log(b / a); };
     const posToSize = t => { const [a, b] = sizeRange(); return +(a * Math.pow(b / a, t)).toFixed(1); };
     const customOf = () => Array.isArray(customPresets[penKey]) ? customPresets[penKey] : [];
     const presetsOf = () => [
-      ...(PRESETS[penKey] || []).map(([name, tags, p]) => ({ name, tag: tags[0] || '', custom: false, p })),
-      ...customOf().map(c => ({ id: c.id, name: c.name, tag: '自定义', custom: true, p: c })),
+      ...[...PRESETS[type().key], ...(devicePresets[type().key] || [])].map(([name, tags, p]) => ({ name, tag: tags.join(' · '), custom: false, zoom: devicePresets[type().key] ? 3 : null, p: presetSettings(type(), p) })),
+      ...customOf().map(c => ({ id: c.id, name: c.name, tag: '自定义', custom: true, p: presetSettings(type(), c) })),
     ];
-    const matchPreset = () => presetsOf().findIndex(item => PRESET_KEYS.every(k => Math.abs((pens[penKey][k] ?? 1) - (item.p[k] ?? type().def[k] ?? 1)) < 0.005));
+    function matchPreset(presets) {
+      const s = pens[penKey];
+      const matches = item => item && Object.entries(item.p).every(([k, v]) => s[k] === v);
+      return matches(presets[s.preset]) ? s.preset : presets.findIndex(matches);
+    }
     const escHtml = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     // 书写设置始终跟随顶栏的加号，不随笔盒的停靠方向移动。
     const writingPop = $('.mkc-writing-pop');
@@ -354,6 +535,18 @@
             <span class="mkc-writing-row-label">${sparkleShape}实时图形美化</span>
             <input type="checkbox" class="mkc-switch" data-writing-shape>
           </label>
+          <label class="mkc-switch-row mkc-writing-shape-row">
+            <span class="mkc-writing-row-label">显示菜单名称</span>
+            <input type="checkbox" class="mkc-switch" data-writing-labels>
+          </label>
+          <label class="mkc-switch-row mkc-writing-shape-row">
+            <span class="mkc-writing-row-label">画布显示番茄钟</span>
+            <input type="checkbox" class="mkc-switch" data-writing-pomo>
+          </label>
+          <label class="mkc-switch-row mkc-writing-shape-row">
+            <span class="mkc-writing-row-label">画布显示屏幕宠物</span>
+            <input type="checkbox" class="mkc-switch" data-writing-pet>
+          </label>
         </div>
         <div class="mkc-natural-pages" hidden>
           <div class="mkc-natural-head"><button type="button" data-act="natural-back" aria-label="返回上一级">${svg('<path d="M16 3l-9 9 9 9"/>')}</button><h3></h3></div>
@@ -364,9 +557,11 @@
               <div class="mkc-setting-card">${link('word-language', '书写语言')}
                 ${models.map(m => `<button type="button" class="mkc-setting-link" data-act="${m.act}" disabled>${m.name}模型<span aria-live="polite">检查中…</span></button>`).join('')}
               </div>
-              <div class="mkc-setting-card">${row('uniform', '统一字号及行间距')}</div>
+              <div class="mkc-setting-card">${row('uniform', '统一字号及行间距')}${row('snapPaper', '吸附纸张横线/网格')}</div>
               <div class="mkc-setting-card">
-                <label class="mkc-row"><span>吸附强度</span><input type="range" data-natural="snap" min="0" max="100" step="1"></label>
+                <label class="mkc-row"><span>吸附强度<em data-v="snap"></em></span><input type="range" data-natural="snap" min="0" max="100" step="5"></label>
+                <label class="mkc-row"><span>固定字号<em data-v="fixedSize"></em></span><input type="range" data-natural="fixedSize" min="0" max="56" step="2"></label>
+                <label class="mkc-row"><span>字间距<em data-v="letterSpacing"></em></span><input type="range" data-natural="letterSpacing" min="-2" max="8" step="1"></label>
                 ${scale}
               </div>
             ` : `
@@ -394,7 +589,12 @@
           </div>
           ` : ''}
         </div>`;
-      const menu = $('.mkc-writing-menu'), entry = $('[data-act="pen-natural"]'), shapeToggle = $('[data-writing-shape]'), pages = $('.mkc-natural-pages');
+      const menu = $('.mkc-writing-menu'), entry = $('[data-act="pen-natural"]'), shapeToggle = $('[data-writing-shape]'), labelsToggle = $('[data-writing-labels]'), pomoToggle = $('[data-writing-pomo]'), petToggle = $('[data-writing-pet]'), pages = $('.mkc-natural-pages');
+      const boardHost = ctx.root.closest('.mk-canvas-board') || ctx.root;
+      const readShowLabels = () => ctx.readJson('memokeep.canvas.showLabels', true) !== false;
+      const readShowPomo = () => ctx.readJson('memokeep.canvas.showPomodoro', true) !== false;
+      const readShowPet = () => ctx.readJson('memokeep.canvas.showPet', true) !== false;
+      boardHost.classList.toggle('mkc-hide-labels', !readShowLabels());
       const file = $('[data-word-import]'), importBtn = $('[data-act="import-word-font"]');
       for (const m of models) m.button = $(`[data-act="${m.act}"]`);
       const visibleModel = m => natural.language === 'auto' || natural.language === m.language;
@@ -423,6 +623,9 @@
         $('[data-act="pen-natural"] span').textContent = natural.auto ? '已开启' : '已关闭';
         $('[data-natural="auto"]').checked = natural.auto;
         if (shapeToggle) shapeToggle.checked = natural.autoShape;
+        if (labelsToggle) labelsToggle.checked = readShowLabels();
+        if (pomoToggle) pomoToggle.checked = readShowPomo();
+        if (petToggle) petToggle.checked = readShowPet();
         if (!canRecognize) {
           $('[data-natural="strength"]').value = natural.strength;
           $('[data-v="natural"]').textContent = natural.strength + '%';
@@ -436,8 +639,13 @@
             sync();
           });
         }
-        for (const key of ['dynamicBold', 'uniform']) $(`[data-natural="${key}"]`).checked = natural[key];
+        for (const key of ['dynamicBold', 'uniform', 'snapPaper']) $(`[data-natural="${key}"]`).checked = natural[key];
         $('[data-natural="snap"]').value = natural.snap;
+        $('[data-v="snap"]').textContent = natural.snap + '%';
+        $('[data-natural="fixedSize"]').value = natural.fixedSize;
+        $('[data-v="fixedSize"]').textContent = natural.fixedSize ? natural.fixedSize + 'px' : '自动';
+        $('[data-natural="letterSpacing"]').value = natural.letterSpacing;
+        $('[data-v="letterSpacing"]').textContent = natural.letterSpacing ? natural.letterSpacing + 'px' : '标准';
         $('[data-act="word-language"] span').textContent = WORD_LANGUAGES[natural.language];
         for (const m of models) m.button.hidden = !visibleModel(m);
         const font = NS.wordFonts().find(f => f.id === natural.font) || { id: 'hand', name: '手写体' };
@@ -501,6 +709,26 @@
         natural.autoShape = shapeToggle.checked;
         savePens();
       });
+      labelsToggle?.addEventListener('change', () => {
+        const show = labelsToggle.checked;
+        try { global.localStorage?.setItem('memokeep.canvas.showLabels', JSON.stringify(show)); } catch {}
+        boardHost.classList.toggle('mkc-hide-labels', !show);
+        global.dispatchEvent?.(new CustomEvent('memokeep:canvas-labels', { detail: { show } }));
+      });
+      global.addEventListener?.('memokeep:canvas-labels', ev => {
+        if (labelsToggle && typeof ev.detail?.show === 'boolean') labelsToggle.checked = ev.detail.show;
+        if (!ctx.disposed && !drag) layoutToolbar();
+      });
+      pomoToggle?.addEventListener('change', () => {
+        const show = pomoToggle.checked;
+        try { global.localStorage?.setItem('memokeep.canvas.showPomodoro', JSON.stringify(show)); } catch {}
+        global.dispatchEvent?.(new CustomEvent('memokeep:canvas-pomodoro', { detail: { show } }));
+      });
+      petToggle?.addEventListener('change', () => {
+        const show = petToggle.checked;
+        try { global.localStorage?.setItem('memokeep.canvas.showPet', JSON.stringify(show)); } catch {}
+        global.dispatchEvent?.(new CustomEvent('memokeep:canvas-pet', { detail: { show } }));
+      });
       pages.addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b || ctx.readOnly) return;
@@ -525,9 +753,12 @@
         if (ctx.readOnly) return;
         const key = e.target.dataset.natural;
         if (key === 'strength') return setStrength(Number(e.target.value));
-        if (key === 'snap') natural.snap = Number(e.target.value);
-        else if (key === 'auto' || key === 'dynamicBold' || key === 'uniform') natural[key] = e.target.checked;
-        else return;
+        if (key === 'snap' || key === 'fixedSize' || key === 'letterSpacing') {
+          natural[key] = Number(e.target.value);
+          sync();
+        } else if (key === 'auto' || key === 'dynamicBold' || key === 'uniform' || key === 'snapPaper') {
+          natural[key] = e.target.checked;
+        } else return;
         savePens();
         if (key === 'auto') { warmup(); sync(); }
       });
@@ -554,14 +785,58 @@
     function syncPenPop() {
       const t = type(), s = pens[penKey], pop = $('.mkc-pen-pop');
       if (s.ink == null) s.ink = 1;
-      if (s.preset == null) s.preset = Math.max(0, matchPreset());
-      const hit = matchPreset();
-      const activeItem = presetsOf()[s.preset];
+      const presets = presetsOf(), hit = matchPreset(presets);
+      if (s.preset == null || s.preset >= presets.length) s.preset = hit;
+      const activeItem = presets[s.preset];
       const badge = autoSavedFlag && activeItem?.custom
         ? '<small class="mkc-saved-pill">已自动保存</small>'
         : (hit < 0 ? '<small>已修改</small>' : '');
       pop.querySelector('.mkc-pop-title').innerHTML = `${t.name}${badge}`;
-      pop.querySelector('[data-act="pen-reset"]').disabled = hit === s.preset;
+      const target = activeItem?.p || presetSettings(t, {});
+      pop.querySelector('[data-act="pen-reset"]').disabled = Object.entries(target).every(([k, v]) => s[k] === v);
+      pop.querySelector('[data-act="pen-remove"]').hidden = t.key === penKey;
+      pop.querySelector('.mkc-slot-actions').hidden = !!ctx.readOnly;
+      pop.querySelector('[data-row="sharpness"]').hidden = t.def.sharpness == null;
+      if (t.def.sharpness != null) {
+        pop.querySelector('[data-s="sharpness"]').value = s.sharpness;
+        pop.querySelector('[data-v="sharpness"]').textContent = Math.round(s.sharpness * 100) + '%';
+      }
+      const line = t.key === 'underline', pointer = t === laser;
+      const zoom = presets[hit]?.zoom;
+      const zoomButton = pop.querySelector('[data-act="preset-zoom"]');
+      pop.querySelector('.mkc-zoom-rec').hidden = recFold || !zoom;
+      if (zoom) {
+        zoomButton.disabled = Math.abs(ctx.view.z - zoom) < 0.005;
+        zoomButton.textContent = (zoomButton.disabled ? '当前 ' : '调整至 ') + (zoom * 100) + '%';
+      }
+      pop.querySelector('[data-act="pen-adv"]').hidden = line || pointer;
+      pop.querySelector('[data-row="stab"]').hidden = line || pointer;
+      pop.querySelector('[data-row="ink"]').hidden = pointer;
+      pop.querySelector('[data-row="laser"]').hidden = !pointer;
+      pop.querySelector('[data-s="trail"]').checked = !!s.trail;
+      for (const key of ['streamline', 'contrast', 'waveHeight', 'waveWidth']) {
+        const show = key === 'streamline' ? advanced && s.streamline != null : key === 'contrast' ? s.contrast != null
+          : line && s.pattern >= 3 && (key !== 'waveWidth' || s.pattern !== 5);
+        pop.querySelector(`[data-row="${key}"]`).hidden = !show;
+        if (!show) continue;
+        pop.querySelector(`[data-s="${key}"]`).value = s[key];
+        pop.querySelector(`[data-v="${key}"]`).textContent = key.startsWith('wave') ? s[key].toFixed(1) : Math.round(s[key] * 100) + '%';
+      }
+      pop.querySelector('.mkc-wave-label').textContent = s.pattern === 5 ? '双线间距' : '波高';
+      pop.querySelector('[data-row="highlight"]').hidden = s.pattern == null;
+      if (line && s.pattern === 5) pop.querySelector('[data-v="waveHeight"]').textContent = (2 * Math.max(s.size, s.waveHeight)).toFixed(1);
+      if (s.pattern != null) {
+        pop.querySelector('[data-row="straight"]').hidden = !isHighlight();
+        pop.querySelector('[data-row="horizontal"]').hidden = !line;
+        pop.querySelector('[data-s="horizontal"]').checked = !!s.horizontal;
+        pop.querySelector('[data-s="straight"]').checked = s.straight;
+        for (const button of pop.querySelectorAll('[data-pattern]')) {
+          button.hidden = line ? button.dataset.pattern === '1' : Number(button.dataset.pattern) > 2;
+          const active = Number(button.dataset.pattern) === s.pattern;
+          button.classList.toggle('on', active);
+          button.setAttribute('aria-pressed', String(active));
+        }
+      }
       pop.querySelector('[data-act="pen-adv"]').classList.toggle('on', advanced);
       for (const key of ['sens', 'flat', 'angle', 'stab', 'ink']) pop.querySelector(`[data-s="${key}"]`).value = s[key];
       const sizeInput = pop.querySelector('[data-s="sizePos"]');
@@ -580,75 +855,125 @@
         pop.querySelector('[data-v="speed"]').textContent = s.sens ? `${Math.round(s.speed * 100)}%` : '等压';
       }
       pop.querySelector('[data-row="sens"]').hidden = !!t.fixed;
-      pop.querySelector('[data-row="adv"]').hidden = !advanced;
-      pop.querySelector('[data-row="angle"]').hidden = !advanced || s.flat < 0.02;
+      pop.querySelector('[data-row="adv"]').hidden = !advanced || line || pointer;
+      pop.querySelector('[data-row="angle"]').hidden = t.key !== 'calligraphy' && (!advanced || s.flat < 0.02);
       pop.querySelector('[data-act="rec-fold"]').classList.toggle('folded', recFold);
       const list = pop.querySelector('.mkc-presets');
       list.hidden = recFold;
-      list.innerHTML = presetsOf().map((item, i) => `
-        <div class="mkc-preset${i === hit ? ' on' : ''}" role="button" tabindex="0" data-preset="${i}">
-          ${item.custom ? `<button type="button" class="mkc-preset-del" data-preset-del="${escHtml(item.id)}" aria-label="删除预设">×</button>` : ''}
-          <canvas></canvas>
-          <div class="mkc-preset-name" title="${escHtml(item.name)}">${escHtml(item.name)}</div>
-          <div class="mkc-preset-meta"><i class="${item.custom ? 'is-custom' : ''}">${escHtml(item.tag)}</i><em>${Number(item.p.size).toFixed(1)}pt</em></div>
-        </div>`).join('')
-        + `<button type="button" class="mkc-preset mkc-preset-add" data-act="preset-add"><span>＋</span><b>另存为</b></button>`;
+      // 拖动参数时保留已有样字和焦点，只在切换笔型或增删预设时重建列表。
+      if (list.dataset.pen !== penKey || list.childElementCount !== presets.length + 1) {
+        list.dataset.pen = penKey;
+        list.scrollLeft = 0;
+        list.innerHTML = presets.map((item, i) => `
+          <div class="mkc-preset${i === hit ? ' on' : ''}" role="button" tabindex="0" data-preset="${i}">
+            ${item.custom ? `<button type="button" class="mkc-preset-del" data-preset-del="${escHtml(item.id)}" aria-label="删除预设">×</button>` : ''}
+            <canvas></canvas>
+            <div class="mkc-preset-name" title="${escHtml(item.name)}">${escHtml(item.name)}</div>
+            <div class="mkc-preset-meta"><i class="${item.custom ? 'is-custom' : ''}">${escHtml(item.tag)}</i><em>${Number(item.p.size).toFixed(1)}pt</em></div>
+          </div>`).join('')
+          + `<button type="button" class="mkc-preset mkc-preset-add" data-act="preset-add"><span>＋</span><b>另存为</b></button>`;
+      } else {
+        presets.forEach((item, i) => {
+          const card = list.children[i];
+          card.classList.toggle('on', i === hit);
+          if (item.custom && i === s.preset) card.querySelector('em').textContent = Number(item.p.size).toFixed(1) + 'pt';
+        });
+      }
       const namingBox = pop.querySelector('.mkc-preset-naming');
       if (namingBox) namingBox.hidden = !namingPreset || recFold;
-      pop.querySelector('.mkc-pop-swatches').innerHTML = COLORS.map(c => `<button class="mkc-swatch${c === color ? ' on' : ''}" data-pop-color="${c}" style="--mkc-sw:${rgba(c)}"><i style="background:${rgba(c)}"></i></button>`).join('');
-      drawPreview();
-      if (!recFold) drawPresetSamples();
+      if (previewFrame === null) previewFrame = requestAnimationFrame(() => {
+        previewFrame = null;
+        if (ctx.disposed || !pop.classList.contains('on')) return;
+        drawPreview();
+        if (!recFold) drawPresetSamples(list);
+      });
       clampPop(pop);
     }
-    // 推荐参数卡片上的样字：同一段手写轨迹，用各组参数经笔迹核心画出来。
-    const SAMPLE = (() => {
-      const pts = [], segs = [[0, 0.6, 0.2, 0.15], [0.22, 0.25, 0.3, 0.85], [0.36, 0.2, 0.5, 0.75], [0.55, 0.7, 0.66, 0.2], [0.7, 0.3, 0.95, 0.55]];
-      let t = 0;
-      for (const [x0, y0, x1, y1] of segs) for (let i = 0; i <= 14; i++) {
-        const u = i / 14; pts.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u + Math.sin(u * Math.PI) * 0.06, 0.25 + 0.7 * Math.sin(u * Math.PI), (t += 8)]);
+    // 手写样字的分笔轨迹，坐标基于 40 × 40 的字格。每条轨迹独立处理压感和提笔。
+    const letters = {
+      山: [[[19,4],[20,7],[19,20],[19,30]], [[5,15],[6,18],[6,33],[11,32],[24,30],[33,30]], [[34,12],[35,15],[34,27],[33,34]]],
+      水: [[[18,3],[20,5],[20,19],[19,34],[18,37],[13,33]], [[4,16],[14,14],[12,19],[8,26],[2,31]],
+        [[33,9],[31,13],[24,18]], [[21,12],[24,19],[31,27],[38,31]]],
+      日: [[[9,6],[10,12],[10,35]], [[10,8],[23,6],[30,6],[30,16],[29,35]],
+        [[11,20],[18,19],[25,18]], [[10,32],[20,31],[29,31]]],
+      月: [[[12,5],[12,15],[11,23],[8,31],[3,37]], [[12,6],[24,4],[31,4],[31,23],[30,36],[24,32]],
+        [[12,16],[21,15],[26,14]], [[11,25],[19,24],[26,23]]],
+      大: [[[5,17],[12,16],[26,14],[35,13]], [[21,4],[21,8],[19,18],[16,25],[11,31],[3,36]],
+        [[20,16],[23,22],[29,29],[37,34]]],
+      小: [[[19,4],[21,7],[21,24],[20,35],[15,32]], [[11,15],[10,19],[4,27]], [[28,14],[34,20],[36,25]]],
+    };
+    function sampleGlyphs(text, w, h) {
+      const scale = Math.min((w - 10) / 84, (h - 5) / 40);
+      return Array.from(text).flatMap((letter, index) => letters[letter].map(path => {
+        const points = [];
+        for (let j = 0; j < path.length - 1; j++) {
+          const [x, y] = path[j], [dx, dy] = path[j + 1];
+          const steps = Math.ceil(Math.hypot(dx - x, dy - y) / 2);
+          for (let i = j ? 1 : 0; i <= steps; i++) {
+            const k = i / steps, u = (j + k) / (path.length - 1);
+            const pressure = 0.28 + 0.49 * Math.sin(u * Math.PI) + 0.13 * Math.cos(u * 2 * Math.PI + j);
+            points.push(w / 2 + (index * 44 - 42 + x + k * (dx - x)) * scale,
+              h / 2 + (y + k * (dy - y) - 20) * scale, pressure, 0, 0, points.length);
+          }
+        }
+        return Float64Array.from(points);
+      }));
+    }
+    let previewFrame = null;
+    const previews = new WeakMap();
+    // 同一个画布只请求有变化的样字。每张卡片独立判断，主预览刷新不会丢掉其他样字的回包。
+    function paintPreview(c, { style, gain, stabilization }, points, text = null) {
+      const w = c.clientWidth, h = c.clientHeight, dpr = ctx.dpr;
+      if (!w || !h) return;
+      if (type() === laser) {
+        const settings = c.closest('[data-preset]');
+        const p = settings ? presetsOf()[Number(settings.dataset.preset)].p : pens[penKey];
+        previews.delete(c);
+        c.width = w * dpr; c.height = h * dpr;
+        const g = c.getContext('2d');
+        g.scale(dpr, dpr);
+        g.shadowBlur = 6 * dpr;
+        g.shadowColor = g.fillStyle = g.strokeStyle = rgba(color);
+        const x = p.trail ? w * 0.8 : w / 2;
+        if (p.trail) {
+          const fade = g.createLinearGradient(w * 0.2, 0, x, 0);
+          fade.addColorStop(0, rgba(color, 0)); fade.addColorStop(1, rgba(color));
+          g.strokeStyle = fade; g.lineWidth = p.size;
+          g.beginPath(); g.moveTo(w * 0.2, h * 0.65);
+          g.bezierCurveTo(w * 0.5, -h * 0.2, w * 0.55, h, x, h / 2); g.stroke();
+        }
+        g.beginPath(); g.arc(x, h / 2, Math.max(2, p.size), 0, Math.PI * 2); g.fill();
+        return;
       }
-      return pts;
-    })();
-    let sampleSeq = 0;
-    function drawPresetSamples() {
-      const seq = ++sampleSeq;
-      $$('.mkc-preset').forEach(btn => {
-        const c = btn.querySelector('canvas');
-        if (!c) return;
-        const w = c.clientWidth, h = c.clientHeight;
-        if (!w) return;
-        const v = presetsOf()[Number(btn.dataset.preset)]?.p;
-        if (!v) return;
-        const pts = [];
-        for (const [x, y, p, t] of SAMPLE) pts.push(10 + x * (w - 20), 8 + y * (h - 16), p, 0, 0, t);
-        const { style, gain, stabilization } = penStyle(type(), { ...pens[penKey], ...v, size: Math.min(v.size, 10) }, color);
-        style.color = ((style.color & ~255) | Math.round((style.color & 255) * v.ink)) >>> 0;
-        ctx.ink.preview(style, Float64Array.from(pts), gain, stabilization).then(polygon => {
-          if (seq !== sampleSeq) return;
-          c.width = w * ctx.dpr; c.height = h * ctx.dpr;
-          const g = c.getContext('2d');
-          g.setTransform(ctx.dpr, 0, 0, ctx.dpr, 0, 0);
-          paintStroke(g, polygonPath(polygon), style.tool, style.color);
-        }, () => {});
+      const key = JSON.stringify([w, h, dpr, style, gain, stabilization, text]);
+      if (previews.get(c) === key) return;
+      previews.set(c, key);
+      const sample = text ? sampleGlyphs(text, w, h) : Float64Array.from(points(w, h));
+      ctx.ink.preview(style, sample, gain, stabilization).then(polygon => {
+        if (ctx.disposed || !c.isConnected || previews.get(c) !== key) return;
+        c.width = w * dpr; c.height = h * dpr;
+        const g = c.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        for (const path of text ? polygon : [polygon]) paintStroke(g, polygonPath(path), style.tool, style.color);
+      }, () => { if (previews.get(c) === key) previews.delete(c); });
+    }
+    function drawPresetSamples(list) {
+      presetsOf().forEach(({ p }, i) => {
+        const canvas = list.children[i].querySelector('canvas');
+        const highlight = isHighlight() || type().key === 'underline' || type() === laser || !!p.pattern;
+        const text = highlight ? null : ['山水', '日月', '大小'][i % 3];
+        canvas.setAttribute('aria-label', text || type().name + '线型');
+        const size = highlight ? Math.min(p.size, 24) : Math.min(p.size, 5);
+        const config = penStyle(type(), { ...p, size }, ((color & ~255) | Math.round((color & 255) * p.ink)) >>> 0);
+        paintPreview(canvas, config, (w, h) => [12, h / 2, 0.5, 0, 0, 0, w - 12, h / 2, 0.5, 0, 0, 90], text);
       });
     }
     function applyPreset(i) {
       const item = presetsOf()[i];
       if (!item) return;
       autoSavedFlag = false;
-      const p = item.p;
-      Object.assign(pens[penKey], {
-        size: p.size, sens: p.sens, stab: p.stab, ink: p.ink ?? 1,
-        ...(penKey === 'dynamic' ? { speed: p.speed ?? type().def.speed } : {}),
-        ...(p.flat != null ? { flat: p.flat } : {}),
-        ...(p.angle != null ? { angle: p.angle } : {}),
-        preset: i,
-      });
+      Object.assign(pens[penKey], item.p, { preset: i });
       savePens(); renderSwatches(); syncPenPop();
-    }
-    function customSettings(s) {
-      return { size: s.size, sens: s.sens, stab: s.stab, ink: s.ink ?? 1, flat: s.flat ?? 0, angle: s.angle ?? 45,
-        ...(penKey === 'dynamic' ? { speed: s.speed } : {}) };
     }
     function autoSaveCustomIfActive() {
       const s = pens[penKey];
@@ -656,7 +981,7 @@
       if (!item?.custom) { autoSavedFlag = false; return; }
       const target = customOf().find(c => c.id === item.id);
       if (!target) return;
-      Object.assign(target, customSettings(s));
+      Object.assign(target, presetSettings(type(), s));
       autoSavedFlag = true;
     }
     function saveCurrentCustomPreset() {
@@ -665,7 +990,7 @@
       const s = pens[penKey];
       const name = (input?.value || '').trim() || `${type().name} ${s.size.toFixed(1)}`;
       if (!Array.isArray(customPresets[penKey])) customPresets[penKey] = [];
-      const entry = { id: `cp_${Date.now()}`, name, ...customSettings(s) };
+      const entry = { id: `cp_${Date.now()}`, name, ...presetSettings(type(), s) };
       customPresets[penKey].push(entry);
       s.preset = presetsOf().length - 1;
       namingPreset = false;
@@ -673,23 +998,16 @@
       ctx.toast(`已保存预设「${name}」`);
     }
     // 预览曲线用真实的笔迹核心计算，与写出来的完全一样。
-    let previewSeq = 0;
     function drawPreview() {
-      const c = $('.mkc-preview'), w = c.clientWidth, h = c.clientHeight;
-      if (!w) return;
-      const seq = ++previewSeq, pts = [];
-      for (let i = 0; i <= 80; i++) {
-        const t = i / 80;
-        pts.push(30 + t * (w - 60), h / 2 - Math.sin(t * Math.PI * 2) * 20, 0.25 + 0.7 * Math.sin(t * Math.PI), 0, 0, i * 8);
-      }
-      const { style, gain, stabilization } = penStyle(type(), { ...pens[penKey], size: Math.min(pens[penKey].size * 1.6, 18) }, inked());
-      ctx.ink.preview(style, Float64Array.from(pts), gain, stabilization).then(polygon => {
-        if (seq !== previewSeq) return;
-        c.width = w * ctx.dpr; c.height = h * ctx.dpr;
-        const g = c.getContext('2d');
-        g.setTransform(ctx.dpr, 0, 0, ctx.dpr, 0, 0);
-        paintStroke(g, polygonPath(polygon), style.tool, style.color);
-      }, () => {});
+      const config = penStyle(type(), { ...pens[penKey], size: Math.min(pens[penKey].size * 1.6, 18) }, inked());
+      paintPreview($('.mkc-preview'), config, (w, h) => {
+        const pts = [];
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          pts.push(30 + t * (w - 60), h / 2 - Math.sin(t * Math.PI * 2) * (config.style.straight ? 0 : 20), 0.25 + 0.7 * Math.sin(t * Math.PI), 0, 0, i * 8);
+        }
+        return pts;
+      });
     }
     function syncEraserPop() {
       const pop = $('.mkc-eraser-pop');
@@ -698,18 +1016,48 @@
       if (sizeWrap) sizeWrap.hidden = eraser.mode === 'lasso';
       pop.querySelector('[data-s="esize"]').value = eraser.size;
       pop.querySelector('[data-v="esize"]').textContent = `${eraser.size.toFixed(1)}`;
-      pop.querySelector('[data-s="hlOnly"]').checked = !!eraser.hlOnly;
-      pop.querySelector('[data-s="autoDeselect"]').checked = !!eraser.autoDeselect;
+      pop.querySelector('[data-row="pressure"]').hidden = eraser.mode === 'lasso';
+      for (const key of ['hlOnly', 'autoDeselect', 'pressure', 'eraseTape']) {
+        pop.querySelector(`[data-s="${key}"]`).checked = !!eraser[key];
+      }
       clampPop(pop);
+    }
+
+    function changeSlot(copy) {
+      const t = type();
+      let id = t.key;
+      if (copy) {
+        id = 'pen_' + ctx.newId();
+        slots.set(id, t);
+        pens[id] = { ...pens[penKey] };
+        customPresets[id] = customOf().map(item => ({ ...item }));
+      } else {
+        if (id === penKey) return;
+        slots.delete(penKey);
+        delete pens[penKey];
+        delete customPresets[penKey];
+      }
+      closePops();
+      renderTray();
+      selectTool(toolOf(t), id);
+      layoutToolbar();
+      const button = $('.mkc-tray .on');
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (copy) {
+        const pop = $('.mkc-pen-pop');
+        openPop(pop, button);
+        syncPenPop();
+        pop.scrollTop = 0;
+      }
     }
 
     let suppressClick = false;
     toolbar.addEventListener('click', e => {
       if (suppressClick) { suppressClick = false; return; }
       const b = e.target.closest('button');
-      if (!b || (ctx.readOnly && !(ctx.cards && b.dataset.tool === 'lasso'))) return;
+      if (!b || (ctx.readOnly && !['tape', 'laser'].includes(b.dataset.tool) && !(ctx.cards && b.dataset.tool === 'lasso'))) return;
       if (b.dataset.color) { color = Number(b.dataset.color) >>> 0; savePens(); renderSwatches(); return; }
-      if (b.dataset.size) { pens[penKey].size = Number(b.dataset.size); savePens(); renderSwatches(); return; }
+      if (b.dataset.size) { pens[penKey].size = Number(b.dataset.size); autoSaveCustomIfActive(); savePens(); renderSwatches(); return; }
       if (b.dataset.act === 'cur') {
         const pop = $('.mkc-cur-pop');
         if (pop.classList.contains('on')) pop.classList.remove('on'); else openPop(pop, b);
@@ -719,25 +1067,32 @@
       if (!name) return;
       ctx.onPick();
       // 笔盒里换一种笔：直接切过去；再点同一支才打开设置。
-      if (b.dataset.type && b.dataset.type !== penKey) {
-        penKey = b.dataset.type; savePens(); renderSwatches(); closePops(); selectTool('pen');
+      if (b.dataset.slot && b.dataset.slot !== penKey) {
+        closePops(); selectTool(name, b.dataset.slot);
         return;
       }
-      const pops = { pen: ['.mkc-pen-pop', syncPenPop], eraser: ['.mkc-eraser-pop', syncEraserPop] };
+      const pops = { laser: ['.mkc-pen-pop', syncPenPop], pen: ['.mkc-pen-pop', syncPenPop], highlighter: ['.mkc-pen-pop', syncPenPop], eraser: ['.mkc-eraser-pop', syncEraserPop] };
       if (tool === name && pops[name]) {
         const pop = $(pops[name][0]);
         if (pop.classList.contains('on')) { pop.classList.remove('on'); return; }
-        openPop(pop, b); pops[name][1](); clampPop(pop);
+        openPop(pop, b); pop.scrollTop = 0; pops[name][1](); clampPop(pop);
         return;
       }
       closePops();
       selectTool(name);
     });
     $('.mkc-pen-pop').addEventListener('click', e => {
+      const delColor = e.target.closest('[data-del-color]');
+      if (delColor) { e.stopPropagation(); removeCustomColor(Number(delColor.dataset.delColor)); return; }
       const del = e.target.closest('[data-preset-del]');
       if (del) {
         e.stopPropagation();
         const id = del.dataset.presetDel;
+        const s = pens[penKey], removed = presetsOf().findIndex(item => item.id === id);
+        if (removed < 0) return;
+        if (s.preset === removed) s.preset = -1;
+        else if (s.preset > removed) s.preset--;
+        autoSavedFlag = false;
         customPresets[penKey] = customOf().filter(c => c.id !== id);
         savePens(); syncPenPop();
         return;
@@ -747,9 +1102,24 @@
       const b = e.target.closest('button');
       if (!b) return;
       const act = b.dataset.act, s = pens[penKey];
-      if (b.dataset.popColor) { color = Number(b.dataset.popColor) >>> 0; savePens(); renderSwatches(); syncPenPop(); }
+      if (act === 'color-edit') { editingColors = !editingColors; rebuildSwatches(); return; }
+      if (act === 'preset-zoom') {
+        const presets = presetsOf(), zoom = presets[matchPreset(presets)]?.zoom;
+        if (zoom && ctx.zoomWriting(zoom)) closePops();
+        return;
+      }
+      if (act === 'pen-copy' || act === 'pen-remove') return changeSlot(act === 'pen-copy');
+      if (b.dataset.pattern != null) {
+        s.pattern = Number(b.dataset.pattern);
+        autoSaveCustomIfActive(); savePens(); syncPenPop();
+      }
+      else if (b.dataset.popColor) { if (editingColors) return; color = Number(b.dataset.popColor) >>> 0; savePens(); renderSwatches(); syncPenPop(); }
       else if (b.dataset.step) { const [lo, hi] = sizeRange(); s.size = Math.min(hi, Math.max(lo, +(s.size + Number(b.dataset.step)).toFixed(1))); autoSaveCustomIfActive(); savePens(); renderSwatches(); syncPenPop(); }
-      else if (act === 'pen-reset') { autoSavedFlag = false; const item = presetsOf()[s.preset ?? 0]; if (item) applyPreset(s.preset ?? 0); else { Object.assign(s, type().def, { ink: 1 }); savePens(); renderSwatches(); syncPenPop(); } }
+      else if (act === 'pen-reset') {
+        if (presetsOf()[s.preset]) return applyPreset(s.preset);
+        Object.assign(s, presetSettings(type(), {}), { preset: -1 });
+        savePens(); renderSwatches(); syncPenPop();
+      }
       else if (act === 'pen-adv') { advanced = !advanced; syncPenPop(); }
       else if (act === 'rec-fold') { recFold = !recFold; savePens(); syncPenPop(); }
       else if (act === 'preset-add') {
@@ -765,19 +1135,35 @@
       if (e.key === 'Enter') { e.preventDefault(); saveCurrentCustomPreset(); }
       else if (e.key === 'Escape') { namingPreset = false; syncPenPop(); }
     });
+    $('.mkc-cur-pop').addEventListener('input', e => {
+      if (e.target.classList.contains('mkc-color-picker')) applyCustomHex(e.target.value, false);
+    });
+    $('.mkc-cur-pop').addEventListener('change', e => {
+      if (e.target.classList.contains('mkc-color-picker')) applyCustomHex(e.target.value, true);
+    });
+    $('.mkc-pen-pop').addEventListener('change', e => {
+      if (e.target.classList.contains('mkc-color-picker')) applyCustomHex(e.target.value, true);
+    });
     $('.mkc-pen-pop').addEventListener('input', e => {
+      if (e.target.classList.contains('mkc-color-picker')) { applyCustomHex(e.target.value, false); return; }
       const key = e.target.dataset.s;
       if (!key) return;
-      if (key === 'sizePos') pens[penKey].size = posToSize(Number(e.target.value));
+      if (key === 'sizePos') {
+        pens[penKey].size = posToSize(Number(e.target.value));
+        renderSizes();
+      } else if (e.target.type === 'checkbox') pens[penKey][key] = e.target.checked;
       else pens[penKey][key] = Number(e.target.value);
       autoSaveCustomIfActive();
-      savePens(); renderSwatches(); syncPenPop();
+      savePens(); syncPenPop();
     });
     $('.mkc-cur-pop').addEventListener('click', e => {
+      const delColor = e.target.closest('[data-del-color]');
+      if (delColor) { e.stopPropagation(); removeCustomColor(Number(delColor.dataset.delColor)); return; }
       const b = e.target.closest('button');
       if (!b || ctx.readOnly) return;
-      if (b.dataset.color) color = Number(b.dataset.color) >>> 0;
-      else if (b.dataset.size) pens[penKey].size = Number(b.dataset.size);
+      if (b.dataset.act === 'color-edit') { editingColors = !editingColors; rebuildSwatches(); return; }
+      if (b.dataset.color) { if (editingColors) return; color = Number(b.dataset.color) >>> 0; }
+      else if (b.dataset.size) { pens[penKey].size = Number(b.dataset.size); autoSaveCustomIfActive(); }
       else return;
       savePens(); renderSwatches();
     });
@@ -786,14 +1172,17 @@
       if (!b) return;
       if (b.dataset.mode) { eraser.mode = b.dataset.mode; syncEraserPop(); }
       else if (b.dataset.estep) { eraser.size = Math.min(60, Math.max(4, eraser.size + Number(b.dataset.estep))); syncEraserPop(); }
-      else if (b.dataset.act === 'eraser-reset') { Object.assign(eraser, { mode: 'stroke', size: 24, hlOnly: false, autoDeselect: false }); syncEraserPop(); }
-      else if (b.dataset.act === 'eraser-clear') { closePops(); ctx.onClearPage?.(); }
+      else if (b.dataset.act === 'eraser-reset') { Object.assign(eraser, eraserDefaults); syncEraserPop(); }
+      else if (b.dataset.act === 'eraser-clear') { closePops(); ctx.onClearPage?.(); return; }
+      savePens();
     });
     $('.mkc-eraser-pop').addEventListener('input', e => {
       if (e.target.dataset.s === 'esize') eraser.size = Number(e.target.value);
-      if (e.target.dataset.s === 'hlOnly') eraser.hlOnly = e.target.checked;
-      if (e.target.dataset.s === 'autoDeselect') eraser.autoDeselect = e.target.checked;
-      syncEraserPop();
+      const key = e.target.dataset.s;
+      if (e.target.type === 'checkbox') eraser[key] = e.target.checked;
+      if (key === 'hlOnly' && eraser.hlOnly) eraser.eraseTape = false;
+      if (key === 'eraseTape' && eraser.eraseTape) eraser.hlOnly = false;
+      savePens(); syncEraserPop();
     });
     // ---------- 工具栏拖动与吸附 ----------
     let drag = null;
@@ -801,31 +1190,46 @@
       const d = { top: p.y / ctx.height, bottom: (ctx.height - p.y) / ctx.height, left: (p.x / ctx.width) * 1.4, right: ((ctx.width - p.x) / ctx.width) * 1.4 };
       return Object.entries(d).sort((a, b) => a[1] - b[1])[0][0];
     }
+    function orientToolbar(edge) {
+      const vertical = edge === 'left' || edge === 'right';
+      toolbar.classList.toggle('vertical', vertical);
+      // 分屏时以画布可用空间为准，放不下完整的一支笔时让笔盒独占一排。
+      toolbar.classList.toggle('compact', !vertical && ctx.width <= 900);
+      toolbar.classList.toggle('wrapped', vertical ? ctx.height < 580 : ctx.width < 500);
+    }
     function layoutToolbar(snap = false) {
       if (!ctx.width) return;
       // 只在松手吸附时播放动画，分屏调整宽度时要和顶栏同步就位。
       toolbar.style.transition = snap ? '' : 'none';
-      toolbar.classList.toggle('vertical', dock === 'left' || dock === 'right');
+      orientToolbar(dock);
       const w = toolbar.offsetWidth, h = toolbar.offsetHeight;
+      const bar = ctx.slotted ? ctx.writingBtn.closest('.mk-canvas-bar') : $('.mkc-corner-right');
+      const bounds = bar?.getBoundingClientRect(), area = root.getBoundingClientRect();
       let x, y;
       if (dock === 'top' || dock === 'bottom') {
         x = (ctx.width - w) / 2;
         y = dock === 'top' ? 18 : ctx.height - 18 - h;
         if (dock === 'top') {
           // 按钮移入宿主顶栏后，按整个顶栏的实际边界避让，包含标题和安全区。
-          const bar = ctx.slotted ? ctx.writingBtn.closest('.mk-canvas-bar') : $('.mkc-corner-right');
-          const bounds = bar?.getBoundingClientRect(), area = root.getBoundingClientRect();
           const left = Math.max(0, Number(ctx.topLeftInset?.()) || 0) + 12;
           const right = (bounds ? bounds.left - area.left : ctx.width) - w - 12;
           if (left <= right) x = Math.min(Math.max(x, left), right);
           else if (bounds) y = Math.max(y, bounds.bottom - area.top + 12);
+        } else {
+          const anchors = $('.mkc-anchors');
+          if (x + w + 12 > anchors.offsetLeft) y = Math.min(y, anchors.offsetTop - h - 12);
         }
       } else {
         x = dock === 'left' ? 18 : ctx.width - 18 - w;
         y = Math.max(ctx.slotted ? 14 : 76, (ctx.height - h) / 2);
+        if (bounds && x + w + 12 > bounds.left - area.left) y = Math.max(y, bounds.bottom - area.top + 12);
       }
+      // 右侧笔盒过长时，定位点和缩放控件往左让出一列。
+      root.style.setProperty('--mkc-zoom-inset', dock === 'right' && y + h > ctx.height - 64 ? `${w + 12}px` : '0px');
       toolbar.style.left = `${Math.max(12, x)}px`;
       toolbar.style.top = `${Math.max(12, y)}px`;
+      ctx.outline?.position();
+      ctx.tapes?.position();
       $$('.mkc-pop.on').forEach(pop => pop === writingPop ? positionWriting() : clampPop(pop));
     }
     const grip = $('.mkc-grip');
@@ -846,7 +1250,7 @@
       if (hot !== drag.hot) {
         drag.hot = hot;
         // 靠近左右两侧时就切成竖排，松手前就能看到吸附后的样子。
-        toolbar.classList.toggle('vertical', hot === 'left' || hot === 'right');
+        orientToolbar(hot);
         drag.ox = grip.offsetLeft + grip.offsetWidth / 2;
         drag.oy = grip.offsetTop + grip.offsetHeight / 2;
       }
@@ -868,6 +1272,7 @@
 
     return {
       get tool() { return tool; },
+      get laser() { return tool === 'laser' ? { size: pens[penKey].size, trail: pens[penKey].trail, color: rgba(color) } : null; },
       eraser, natural, setStrength,
       /** 当前笔写一笔用的样式；input 说明这支笔有没有倾角、方位角。 */
       strokeStyle: input => penStyle(type(), pens[penKey], inked(), input),

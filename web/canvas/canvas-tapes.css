@@ -1,0 +1,43 @@
+/* 胶带始终在纸面内容上方，命中检测仍通过已有的画布输入面进行。 */
+.mkc-tape-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; z-index: 3; pointer-events: none; }
+/* 手势中让 WebKit 整层平移，避免纸页边缘移入视口时重新绘制每条胶带的纹理。 */
+.mkc-gesturing .mkc-tape-world:not(:empty) { will-change: transform; }
+.mkc-tape-world[hidden] { display: none; }
+.mkc-tape {
+  position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  background: repeating-linear-gradient(-55deg, #ffffff38 0 5px, transparent 5px 17px), var(--tape);
+  box-shadow: inset 0 2px #ffffff47, inset 0 -2px #00000009;
+  line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.mkc-tape:not(.revealed)::before { content: attr(data-number); overflow: hidden; }
+.mkc-tape.revealed { background: transparent; border: 1.5px dashed currentColor; box-shadow: none; }
+.mkc-tape-original { position: absolute; outline: 2px dashed #087d73; outline-offset: 3px; }
+.mkc-tape.picked, .mkc-tape.located { outline: 2px solid #087d73; outline-offset: 3px; }
+.mkc-tape.picked::after, .mkc-tape.starred::after {
+  content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%; right: -9px;
+  background: #efa624; border: 3px solid #fff; top: -9px;
+}
+.mkc-tape.picked::after { top: auto; bottom: -9px; background: #087d73; }
+.mkc-taping .mkc-notes *, .mkc-taping .mkc-card-marks * { pointer-events: none !important; }
+.mkc-taping .mkc-card-marks { visibility: hidden; }
+.mkc-tape-layer { display: flex; flex: none; padding: 0 0 3px 6px; border-bottom: 1px solid var(--mkc-line); }
+.mkc .mkc-tape-layer button { width: 42px; }
+.mkc .mkc-tape-layer button:first-child { display: flex; flex: 1; gap: 12px; justify-content: flex-start; }
+.mkc .mkc-tape-layer button:first-child svg { color: #087d73; }
+
+.mk-canvas-export-menu button[hidden] { display: none; }
+.mkc-tape-quickbar {
+  position: absolute; z-index: 22; display: flex; align-items: center; gap: 4px;
+  padding: 4px 6px; border-radius: 999px; background: rgba(255,255,255,.96);
+  border: 1px solid rgba(15,23,42,.10); box-shadow: 0 8px 24px rgba(15,23,42,.14);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  transform: translate(-50%, -100%); pointer-events: auto;
+}
+.mkc-tape-quickbar[hidden] { display: none; }
+.mkc-tape-quickbar button {
+  border: 0; background: none; padding: 5px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 500; color: #1e293b; cursor: pointer; white-space: nowrap;
+}
+.mkc-tape-quickbar button:hover { background: rgba(15,23,42,.06); }
+.mkc-tape-quickbar button.danger { color: #dc2626; }
+.mkc-tape-quickbar button.danger:hover { background: rgba(220,38,38,.09); }

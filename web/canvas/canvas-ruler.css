@@ -1,0 +1,52 @@
+.mkc-ruler {
+  position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none;
+  border-radius: 5px; transform-origin: center;
+  background: linear-gradient(180deg, #e5f8fbdf 0%, #d5eef1c9 34%, #b7dce19c 39%, #d0e9ebc7 76%, #ebffffe0 100%);
+  box-shadow: 0 4px 12px #143c481c, inset 0 0 0 1px #416d7799, inset 0 3px 0 #ffffff82, inset 0 -4px 0 #63969a33;
+}
+.mkc-ruler[hidden], .mkc-ruler-menu[hidden] { display: none !important; }
+.mkc-ruler canvas { display: block; width: 100%; height: 100%; }
+.mkc-ruler-body {
+  position: absolute; inset: 12px 0; pointer-events: auto; touch-action: none;
+  display: flex; align-items: center; justify-content: space-between; padding: 10px 9px 0;
+  color: #15525b; cursor: grab;
+}
+.mkc-ruler-body:active { cursor: grabbing; }
+.mkc .mkc-ruler-body button {
+  min-height: 0; min-width: 0; width: 40px; height: 38px; border-radius: 20px;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  color: #15525b; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.mkc .mkc-ruler-body [data-ruler-action=angle] {
+  position: relative; width: 92px; height: 32px; background: #fbffffeb;
+  box-shadow: 0 1px 3px #14465326, inset 0 0 0 1px #37616c38;
+}
+.mkc-ruler-body [data-ruler-action=angle]::before, .mkc-ruler-body [data-ruler-action=angle]::after {
+  content: ""; position: absolute; left: -25px; width: 12px; height: 18px;
+  background: radial-gradient(circle, #5a858a 1px, transparent 1.5px) 0 0 / 6px 6px;
+  pointer-events: none;
+}
+.mkc-ruler-body [data-ruler-action=angle]::after { left: auto; right: -25px; }
+.mkc .mkc-ruler-body [data-ruler-action=rotate] {
+  background: radial-gradient(circle, #ffffffbf 0 15px, #48777d6b 15px 16px, transparent 16px); cursor: grab;
+}
+.mkc-ruler-body .mkc-ico { width: 18px; height: 18px; }
+.mkc .mkc-ruler-menu {
+  position: absolute; z-index: 5; width: min(268px, calc(100% - 12px)); max-height: calc(100% - 12px);
+  box-sizing: border-box; overflow: auto; padding: 10px; border-radius: 17px;
+  color: #234551; background: #fcfffff7; font-size: 13px;
+}
+.mkc-ruler-menu > div, .mkc-ruler-menu label { display: flex; align-items: center; gap: 5px; }
+.mkc-ruler-menu > div + div { margin-top: 7px; }
+.mkc-ruler-menu label { padding: 0 6px; }
+.mkc .mkc-ruler-menu input {
+  width: 80px; min-width: 0; height: 36px; padding: 0 5px; margin: 0;
+  border-radius: 9px; border: 1px solid #c8dde0; font-size: 16px; text-align: center;
+  background: white; color: inherit; -webkit-user-select: text; user-select: text;
+}
+.mkc .mkc-ruler-menu button {
+  flex: 1; min-width: 0; min-height: 38px; background: #eef5f6; border-radius: 10px;
+  color: #16555d; white-space: nowrap;
+}
+.mkc .mkc-ruler-menu button:hover { background: #deeeef; }
+.mkc .mkc-ruler-menu button[type=submit] { background: #087d79; color: white; }

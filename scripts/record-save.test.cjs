@@ -83,6 +83,81 @@ test('concurrent writes merge on current record data, invalidate the full token 
   assert.equal(h.calls.filter(row => row.name === 'write_records').length, 2);
 });
 
+test('a stale note insert adopts the full response so a later settings save cannot undo another window’s changes', async () => {
+  let injected = false;
+  const h = recordFixture({ count: 2, beforeRead({ remote, bump }) {
+    if (injected) return;
+    injected = true;
+    remote.documents[0].title = 'remote edit';
+    remote.documents.splice(1, 1, { id: 'remote', title: 'remote insert' });
+    remote.cardDocuments.push({ id: 'card-note', title: 'remote notebook' });
+    remote.settings.theme = 'dark';
+    bump();
+  } });
+  await h.saving.transactNote(data => { data.documents.push({ id: 'local', title: 'local insert' }); });
+  assert.deepEqual(h.state.data.documents.map(note => note.id), ['note-0', 'remote', 'local']);
+  assert.deepEqual(h.state.data, h.remote());
+  assert.deepEqual(h.state.baseline, h.remote());
+  assert.equal(h.state.token, h.revision());
+
+  await h.saving.transact(data => { data.settings.voice = 'test'; });
+  assert.deepEqual(Object.keys(h.calls.at(-1).args.updated), ['settings']);
+  assert.deepEqual(h.remote().documents.map(note => note.title), ['remote edit', 'remote insert', 'local insert']);
+  assert.equal(h.remote().cardDocuments[0].id, 'card-note');
+  assert.deepEqual(h.remote().settings, { theme: 'dark', voice: 'test' });
+});
+
+test('a full note response retains unsent edits and later typing without changing the committed baseline', async () => {
+  const gate = deferred(), entered = deferred();
+  const h = recordFixture({ count: 3, enabled: false, async beforeWrite() { entered.resolve(); await gate.promise; } });
+  h.state.token = null;
+  h.remote().documents[1].title = 'remote title';
+  h.remote().documents.push({ id: 'remote', title: 'remote insert' });
+  h.state.data.documents[2].title = 'unsent';
+  const pending = h.saving.transactNote(data => { data.documents[0].title = 'submitted'; });
+  await entered.promise;
+  h.state.data.documents[0].content = 'newer input';
+  h.state.data.documents[1].content = 'other note input';
+  gate.resolve(); await pending;
+
+  const notes = h.state.data.documents;
+  assert.equal(notes[0].title, 'submitted');
+  assert.equal(notes[0].content, 'newer input');
+  assert.equal(notes[1].title, 'remote title');
+  assert.equal(notes[1].content, 'other note input');
+  assert.equal(notes[2].title, 'unsent');
+  assert.equal(notes[3].id, 'remote');
+  notes[3].title = 'next edit';
+  assert.deepEqual(h.state.baseline, h.remote());
+  assert.equal(h.state.baseline.documents[3].title, 'remote insert');
+  assert.notEqual(h.state.baseline.documents[0].content, 'newer input');
+  assert.notEqual(h.state.baseline.documents[2].title, 'unsent');
+});
+
+test('editing a just-saved record cannot silently change its patch baseline', async () => {
+  const h = recordFixture({ count: 1 });
+  await h.saving.transactNote(data => { data.documents[0].title = 'saved'; });
+  const committed = structuredClone(h.remote());
+  h.state.data.documents[0].metadata.noteContent = '<p>later input</p>';
+  assert.deepEqual(h.state.baseline, committed);
+  await h.saving.transactNote(data => { data.documents[0].metadata.noteContent = '<p>later input</p>'; });
+  assert.equal(h.remote().documents[0].metadata.noteContent, '<p>later input</p>');
+});
+
+for (const removed of [false, true]) test(`an unsent edit cannot overwrite a remote ${removed ? 'deletion' : 'edit'} after a full note response`, async () => {
+  const h = recordFixture({ count: 2 });
+  h.state.token = null;
+  h.state.data.documents[1].title = 'unsent';
+  if (removed) h.remote().documents.pop();
+  else h.remote().documents[1].title = 'remote';
+  await h.saving.transactNote(data => { data.documents.push({ id: 'local', title: 'added' }); });
+  assert.equal(h.state.data.documents.find(row => row.id === 'note-1').title, 'unsent');
+  assert.equal(h.state.token, null);
+  assert.ok(h.remote().documents.some(row => row.id === 'local'));
+  await assert.rejects(h.saving.transact(data => { data.settings.voice = 'test'; }), /其他窗口/);
+  assert.equal(h.remote().documents.find(row => row.id === 'note-1')?.title, removed ? undefined : 'remote');
+});
+
 test('edits made while awaiting persistence stay unsaved and a same-value next request persists them', async () => {
   const gate = deferred(), entered = deferred(); let wait = true;
   const h = recordFixture({ count: 2, async beforeWrite() { if (wait) { entered.resolve(); await gate.promise; } } });

@@ -32,8 +32,8 @@
       state.refreshPending = true;
       // Preserve an unsaved draft and its original conflict baseline.
       if (state.saving) return;
+      const baseline = state.baseline;
       if (isDirty() && storage.supportsEditingPreferences) {
-        const baseline = state.baseline;
         const preferences = await storage.readEditingPreferences();
         if (state.saving || state.baseline !== baseline) return;
         state.data.settings.selectionCardPopupEnabled = preferences.selectionCardPopupEnabled;
@@ -42,9 +42,11 @@
         return;
       }
       const response = storage.supportsReadChanges ? await storage.readChanges(state.token) : null;
-      const raw = response ? response.data || patches.applyDataPatch(state.baseline, response.patch) : storage.isDesktop ? await storage.read() : storage.read();
-      if (state.saving) return;
+      const snapshot = response ? response.data : storage.isDesktop ? await storage.read() : storage.read();
+      // The save may have started and finished while this read was in flight.
+      if (state.saving || state.baseline !== baseline) return;
       if (response?.patch && !response.patch.fields.length) { state.token = response.token; state.refreshPending = false; return; }
+      const raw = response?.patch ? patches.applyDataPatch(baseline, response.patch) : snapshot;
       if (isDirty()) {
         const enabled = raw?.settings?.selectionCardPopupEnabled !== false;
         state.data.settings.selectionCardPopupEnabled = enabled;

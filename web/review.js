@@ -40,6 +40,10 @@ function dayKey(timestamp = Date.now()) {
 }
 
 function sourceLabel(card) {
+  if (card.canvasSource?.canvasId) {
+    const type = card.canvasSource.tapes ? '图片遮挡 · ' : '';
+    return type + '画布 · ' + (card.canvasSource.title || '未命名画布');
+  }
   const note = sourceDocument(card);
   if (note?.title) return note.title;
   const library = data.knowledgeBases.find(candidate => candidate.id === card.knowledgeBaseId);

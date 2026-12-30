@@ -258,7 +258,7 @@
           requestNew: (...args) => actions.quickNewNote ? actions.quickNewNote(...args) : env.requestNewNoteFile(...args), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) } } },
       storage: { desktop: config.desktop, localStorage: env.localStorage, storageKey: config.STORAGE_KEY, eventTarget: env.window },
       patches: { createDataPatch: (...args) => env.createDataPatch(...args), applyDataPatch: (...args) => env.applyDataPatch(...args), mergeWindowData: (...args) => env.mergeWindowData(...args) },
-      normalize: input => actions.normalize(input),
+      normalize: (input, options) => actions.normalize(input, options),
       sync: { isDirty: () => state.editor.activeNoteEditorHasChanges?.(),
         onPreferences: () => {
           actions.renderNoteEditingSettings();

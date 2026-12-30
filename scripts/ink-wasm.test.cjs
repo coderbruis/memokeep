@@ -95,6 +95,28 @@ test('Worker 消息处理：预览、提交、渲染、命中与橡皮擦', asyn
   assert.match(handle({ op: 'commit', style: PEN, points: new Float64Array([1]), minDistance: 0 }).result.error, /截断|数据/);
 });
 
+test('整笔拖擦每笔只调用一次 WASM，坏笔画不影响后面的命中和顺序', async () => {
+  const { createInkCore } = await import(path.join(__dirname, '../web/canvas/ink-core.js'));
+  const wasm = await load();
+  let calls = 0;
+  const handle = createInkCore({
+    ...wasm,
+    hitPath(...args) { calls++; return wasm.hitPath(...args); },
+  });
+  const stored = n => handle({ op: 'commit', style: PEN, points: line(n) }).result.strokes[0].bytes;
+  const items = [
+    { id: 'long', bytes: stored(100) }, { id: 'broken', bytes: new Uint8Array([9]) },
+    { id: 'short', bytes: stored(10) }, { id: 'dot', bytes: stored(1) },
+  ];
+  const hit = circles => handle({ op: 'hit', items, circles, tolerance: 1 }).result.ids;
+  assert.deepEqual(hit([]), []);
+  assert.equal(calls, 0);
+  assert.deepEqual(hit(new Float64Array([200, 200, 60, 0, 7, 0])), ['long', 'short']);
+  assert.equal(calls, items.length);
+  assert.deepEqual(hit([0, 0]), ['long', 'short', 'dot'], '保留点选单个坐标的用法');
+  assert.deepEqual(hit([200, 200, 7, 0, 9]), ['long', 'short'], '忽略不完整的末尾圆心');
+});
+
 test('页面客户端按 id 对应回复，出错时拒绝而不是挂起', async () => {
   const handle = await core();
   const context = vm.createContext({ URL });
@@ -192,6 +214,9 @@ test('美化只影响显示轨迹，重调、移动、换色与部分擦除后�
   assert.deepEqual(style(transform(bytes).bytes, 0), transform(raw));
   const items = [{ id: 'styled', bytes }], circles = new Float64Array([32, 0]);
   assert.deepEqual(run({ op: 'hit', items, circles, tolerance: 0 }).ids, ['styled']);
+  const edge = new Float64Array([200, 200, 32, -1.1]);
+  assert.deepEqual(run({ op: 'hit', items: [...items, { id: 'raw', bytes: raw }], circles: edge, tolerance: 0 }).ids,
+    ['raw'], '整笔拖擦按美化后的显示轨迹命中');
   const [cut] = run({ op: 'erase', items, circles, r: 4 }).changes;
   assert.equal(cut.pieces.length, 2);
   const kept = cut.pieces.map(piece => style(piece.bytes, 0));
@@ -226,4 +251,76 @@ test('细圆珠笔开启书写防抖后，美化仍能减弱连续波浪，保�
   assert.ok(deviation(strong.bytes) < deviation(medium.bytes) * .8);
   assert.deepEqual(style(strong.bytes, 0), raw);
   assert.deepEqual(preview(), live);
+});
+
+test('独立笔锋在等压时也生效，预览、提交及回放一致，单点不收尖', async () => {
+  const handle = await core();
+  const draw = (sharpness, count) => {
+    const request = { style: { ...PEN, sharpness }, gain: 0, points: line(count) };
+    const { polygon } = handle({ op: 'preview', ...request }).result;
+    const { strokes } = handle({ op: 'commit', ...request }).result;
+    const saved = handle({ op: 'render', payloads: [strokes[0].bytes] }).result.strokes[0].polygon;
+    assert.equal(saved.length, polygon.length);
+    assert.ok(saved.every((v, i) => Math.abs(v - polygon[i]) < .01));
+    return polygon;
+  };
+  const blunt = draw(0, 30), fine = draw(1, 30);
+  assert.ok(Math.abs(blunt[1]) > Math.abs(fine[1]) * 2);
+  assert.equal(blunt[21], fine[21]);
+  assert.deepEqual(draw(0, 1), draw(1, 1));
+});
+
+test('荧光笔点线和虚线跨越稀疏样点，间距一致，保留工具类型', async () => {
+  const handle = await core();
+  for (const pattern of [1, 2]) {
+    const style = { ...PEN, tool: 2, width: 5, pattern };
+    const points = new Float64Array([0, 0, .5, 0, 0, 0, 80, 0, .5, 0, 0, 20]);
+    const { strokes } = handle({ op: 'commit', style, points }).result;
+    const payloads = strokes.map(s => s.bytes);
+    const paths = handle({ op: 'recognitionStrokes', payloads, maxPoints: 100 }).result.strokes;
+    assert.equal(paths.length, pattern === 1 ? 9 : 5);
+    assert.equal(paths[1][0], pattern === 1 ? 9 : 19);
+    assert.equal(paths[0].at(-2), pattern === 1 ? 0 : 10);
+    assert.ok(handle({ op: 'render', payloads }).result.strokes.every(s => s.tool === 2));
+  }
+});
+
+test('流线独立于稳定性，保留起止坐标，书法反差受笔尖方向控制', async () => {
+  const handle = await core();
+  const draw = (style, points) => {
+    const { strokes } = handle({ op: 'commit', points, style: { ...PEN, ...style }, stabilization: 0 }).result;
+    const decoded = ink.decodeStroke(strokes[0].bytes);
+    try { return decoded.points; } finally { decoded.free(); }
+  };
+  const points = flat([{ x: 0, y: 0, pressure: .45 }, { x: 10, y: 10, pressure: .7 }, { x: 20, y: 0, pressure: .4 }]);
+  const raw = draw({ tool: 3 }, points), smooth = draw({ tool: 3, streamline: 1 }, points);
+  assert.deepEqual(raw, draw({ tool: 3, streamline: 0 }, points));
+  assert.deepEqual(smooth.slice(0, 6), raw.slice(0, 6));
+  assert.deepEqual(smooth.slice(-6), raw.slice(-6));
+  assert.ok(smooth[7] < raw[7] && smooth[8] === raw[8]);
+  const pressure = (contrast, nibAngle) => draw({ tool: 6, contrast, nibAngle }, line(30))[8];
+  assert.ok(pressure(1, 0) < pressure(0, 0) && pressure(1, Math.PI / 2) > pressure(0, 0));
+});
+
+test('圆珠笔点线、虚线及划线笔波浪、锯齿、双线共用现有编码与回放', async () => {
+  const handle = await core();
+  const points = new Float64Array([0, 0, .5, 0, 0, 0, 120, 0, .5, 0, 0, 40]);
+  const paths = (pattern, waveHeight = 3, waveWidth = 6) => {
+    const style = { ...PEN, tool: pattern < 3 ? 3 : 4, pattern, underline: pattern >= 3, waveHeight, waveWidth };
+    const { strokes } = handle({ op: 'commit', style, points }).result;
+    const payloads = strokes.map(s => s.bytes);
+    assert.ok(handle({ op: 'render', payloads }).result.strokes.every(s => s.tool === style.tool));
+    const preview = handle({ op: 'preview', style, points }).result.polygon;
+    assert.ok(preview.length && preview.every(Number.isFinite));
+    return handle({ op: 'recognitionStrokes', payloads, maxPoints: 2000 }).result.strokes;
+  };
+  assert.ok(paths(1).length > paths(2).length && paths(2).length > 1);
+  const [wave] = paths(3), [zig] = paths(4);
+  assert.equal(Math.max(...wave.filter((_, i) => i % 2)), 3);
+  assert.equal(Math.min(...paths(3, 6)[0].filter((_, i) => i % 2)), -6);
+  assert.ok(wave.length > zig.length && paths(4, 3, 10)[0].length < zig.length);
+  const double = paths(5);
+  assert.equal(double.length, 2);
+  assert.equal(double[0][1], -3);
+  assert.equal(double[1][1], 3);
 });

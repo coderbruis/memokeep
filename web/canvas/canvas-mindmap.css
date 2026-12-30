@@ -1,0 +1,104 @@
+/* 脑图编辑层与便签共用世界坐标；退出工具后由画布干墨层绘制。 */
+.mkc-mm-world, .mkc-mm-controls {
+  display: none; --mm-accent: #a63a2b; --mm-soft: rgba(166,58,43,.11);
+  pointer-events: none; position: absolute; inset: 0; color: #1e2430;
+}
+.mkc-mm-on .mkc-mm-world, .mkc-mm-on .mkc-mm-controls { display: block; }
+/* 保持普通工具栏与缩放栏常驻，脑图菜单作为上下文工具栏配合使用，避免割裂感。 */
+.mkc-mm-on .mkc-anchors { visibility: hidden; }
+.mkc-mm-on .mkc-notes .mkc-note, .mkc-mm-on .mkc-notes .mkc-note * { pointer-events: none !important; }
+.mkc-mm-world { z-index: 1; transform-origin: 0 0; }
+.mkc-mm-world > svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: none; stroke-width: 2.2; opacity: .68; stroke-linecap: round; }
+.mkc-mm-controls { z-index: 4; }
+.mkc-mm-controls.teal, .mkc-mm-world.teal { --mm-accent: #0f766e; --mm-soft: rgba(15,118,110,.11); }
+.mkc .mkc-mm-top [data-mm=theme] { padding: 0 4px; width: 22px; }
+.mkc-mm-top [data-mm=theme] i { padding: 0; width: 13px; height: 13px; background: linear-gradient(135deg, #0f766e 49%, #a63a2b 51%); }
+.mkc-mm-controls > .mkc-glass {
+  position: absolute; display: flex; align-items: center; gap: 4px; padding: 6px;
+  pointer-events: auto; white-space: nowrap; background: rgba(255,255,255,.91); border: 1px solid #e5e7eb;
+  border-radius: 30px; box-shadow: 0 8px 26px rgba(15,23,42,.1); max-width: calc(100% - 20px);
+  box-sizing: border-box; overflow-x: auto; scrollbar-width: none;
+}
+.mkc-mm-controls .mkc-glass::-webkit-scrollbar { display: none; }
+.mkc .mkc-mm-controls button {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; height: 34px;
+  padding: 0 11px; border-radius: 20px; font-size: 13px; line-height: 1.25; font-weight: 600; touch-action: manipulation;
+}
+.mkc-mm-controls svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mkc .mkc-mm-controls button:is(:hover,.on) { background: var(--mm-soft); color: var(--mm-accent); }
+.mkc-mm-controls .mkc-mm-left { left: 16px; top: 50%; transform: translateY(-50%); flex-direction: column; border-radius: 26px; }
+.mkc .mkc-mm-left button { width: 48px; padding: 0; height: 54px; flex-direction: column; font-size: 10px; border-radius: 17px; }
+.mkc-mm-left svg { height: 22px; width: 22px; }
+.mkc-mm-top { top: max(12px, var(--mm-inset, 0px)); right: 14px; }
+.mkc .mkc-mm-top [data-mm=exit] { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; max-width: 200px; min-width: 40px; }
+.mkc-mm-top i { padding: 2px 6px; color: white; background: var(--mm-accent); border-radius: 12px; font: 700 10px sans-serif; }
+/* 方案 1：隐藏冗余的脑图独立左栏与顶栏，完全复用画布固定工具栏，仅保留底部单条上下文胶囊。 */
+.mkc-mm-controls .mkc-mm-left,
+.mkc-mm-controls .mkc-mm-top { display: none !important; }
+.mkc-mm-bottom {
+  left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom));
+  background: rgba(255, 253, 249, 0.96) !important;
+  border: 1px solid rgba(15, 118, 110, 0.14) !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12) !important;
+  padding: 6px 10px !important; gap: 5px !important;
+}
+.mkc .mkc-mm-bottom .mkc-mm-done { background: var(--mm-soft); color: var(--mm-accent); margin-left: 2px; }
+.mkc .mkc-mm-bottom [data-mm=child], .mkc .mkc-mm-bottom [data-mm=root], .mkc .mkc-mm-bottom [data-mm=finish] { background: var(--mm-accent); color: white; }
+.mkc .mkc-mm-bar { padding: 4px 7px; gap: 2px; }
+.mkc .mkc-mm-bar button { padding: 0 7px; height: 30px; font-size: 12px; }
+.mkc .mkc-mm-bar button:has(i) { padding: 0 4px; }
+.mkc-mm-bar i { display: block; height: 15px; width: 15px; border-radius: 50%; }
+.mkc .mkc-mm-bar [data-mm=delete] { color: #bd3642; }
+.mkc-gesturing .mkc-mm-bar { visibility: hidden; }
+.mkc-mm-controls.narrow .mkc-mm-top { left: 10px; right: auto; }
+.mkc-mm-controls.narrow .mkc-mm-left { left: 6px; }
+.mkc .mkc-mm-controls.narrow button { padding: 0 7px; font-size: 12px; }
+.mkc .mkc-mm-controls.narrow .mkc-mm-left button { width: 38px; height: 46px; padding: 0; font-size: 10px; }
+.mkc .mkc-mm-controls.narrow .mkc-mm-bar button { padding: 0 4px; }
+/* 竖屏把两侧工具移到上下边缘，给节点和连线留下连续的书写区。 */
+.mkc-mm-controls.compact .mkc-mm-left { top: calc(var(--mm-inset) + 56px); left: 10px; transform: none; flex-direction: row; }
+.mkc .mkc-mm-controls.compact .mkc-mm-left button { width: auto; height: 30px; padding: 0 9px; font-size: 12px; flex-direction: row; }
+.mkc-mm-controls.compact .mkc-mm-left svg { width: 16px; height: 16px; }
+.mkc-mm-controls.compact .mkc-mm-bottom { width: max-content; flex-wrap: wrap; justify-content: center; gap: 1px; border-radius: 20px; }
+.mkc-mm-controls.compact .mkc-mm-bar { left: 50%; bottom: calc(max(14px,env(safe-area-inset-bottom)) + 90px); transform: translateX(-50%); }
+.mkc .mkc-mm-controls.compact .mkc-mm-bar button { padding: 0 3px; font-size: 11px; }
+.mkc .mkc-mm-controls [hidden], .mkc-mm-world [hidden] { display: none; }
+
+.mkc-mm-node, .mkc-mm-guide {
+  position: absolute; display: flex; flex-direction: column; justify-content: center;
+  box-sizing: border-box; padding: 10px 14px; border: 1.6px solid var(--nc); border-radius: 15px;
+  background: rgba(255,255,255,.96); box-shadow: 0 6px 16px rgba(15,23,42,.08);
+  touch-action: none; cursor: grab; text-align: left; user-select: none; -webkit-user-select: none;
+  transition: box-shadow .14s, transform .14s;
+}
+.mkc-mm-world:not(.writing) .mkc-mm-node { pointer-events: auto; }
+.mkc-mm-node:active { cursor: grabbing; }
+.mkc-mm-node.mkc-mm-hand { background: #fffdf7; }
+.mkc-mm-node.mkc-mm-solid { color: white; background: var(--nc); }
+.mkc-mm-node.selected { border-color: var(--mm-accent); box-shadow: 0 0 0 3px var(--mm-soft),0 12px 26px rgba(15,23,42,.13); }
+.mkc-mm-node.target { transform: scale(1.04); box-shadow: 0 0 0 4px #0f766e59,0 12px 28px #0f766e40; }
+.mkc-mm-title, .mkc-mm-sub { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; }
+.mkc-mm-title { font: 800 14px/1.35 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+.mkc-mm-hand .mkc-mm-title { font: 800 17px/1.35 "Kaiti SC","STKaiti",Georgia,serif; }
+.mkc-mm-sub:not(:empty) { font-size: 11.5px; line-height: 15px; color: #64748b; margin-top: 3px; }
+.mkc-mm-solid .mkc-mm-sub { color: rgba(255,255,255,.85); }
+.mkc-mm-node.has-ink { background: #fffdf7; }
+.mkc-mm-node.has-ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mkc-mm-node.has-ink .mkc-mm-title {
+  position: absolute; inset: 0 0 auto; padding: 0 14px; line-height: 30px; border-radius: 13px 13px 0 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mkc-mm-solid.has-ink .mkc-mm-title:not(:empty) { background: var(--nc); }
+.mkc .mkc-mm-node button {
+  position: absolute; display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 12px;
+  border: 1.5px solid var(--nc); color: var(--nc); background: white; padding: 0 4px;
+  font: 800 14px/1 sans-serif; cursor: pointer; box-shadow: 0 3px 8px #0f172a20;
+}
+.mkc-mm-node [data-mm=add] { right: -13px; top: 50%; transform: translateY(-50%); }
+.mkc-mm-node [data-mm=fold] { right: 7px; bottom: -13px; }
+.mkc-mm-node:not(.selected,:hover) [data-mm=add], .mkc-mm-world.writing .mkc-mm-node button { visibility: hidden; }
+.mkc-mm-node.loose { background: #fff9e9; border: 2px dashed #d97706; }
+.mkc-mm-node small { position: absolute; left: 0; top: calc(100% + 9px); color: #985411; background: #fffbeb; padding: 4px 9px; border-radius: 10px; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.mkc-mm-guide { border: 2px dashed var(--mm-accent); background: var(--mm-soft); color: var(--mm-accent); font-size: 12px; justify-content: flex-start; padding: 4px 10px; }
+.mkc-mm-fields { position: absolute; inset: 0; display: grid; padding: 5px; gap: 3px; background: white; border-radius: 13px; }
+.mkc .mkc-mm-fields input { padding: 2px 5px; min-width: 0; width: 100%; border: 0; background: #f5f6f8; border-radius: 7px; font-size: 16px; color: #1e2430; box-sizing: border-box; user-select: text; -webkit-user-select: text; }

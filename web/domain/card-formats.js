@@ -18,6 +18,20 @@
     const x = clamp(value.x, .15, 0, .97), y = clamp(value.y, .2, 0, .97);
     return { reference: String(value.reference), x, y, w: clamp(value.w, .35, .03, 1 - x), h: clamp(value.h, .2, .03, 1 - y) };
   }
+  // 胶带坐标相对于快照。整组校验，丢弃单个异常矩形会提前露出该处答案。
+  function validTapeMasks(tapes) {
+    if (!Array.isArray(tapes) || !tapes.length) return false;
+    const ids = new Set();
+    for (const tape of tapes) {
+      const { id, x, y, w, h, index, color } = tape || {};
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || ids.has(id) ||
+          !Number.isSafeInteger(index) || index < 1 || !Number.isInteger(color) || color < 0 || color > 3 ||
+          ![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || x >= 1 || y >= 1 ||
+          w <= 0 || h <= 0 || x + w > 1.000001 || y + h > 1.000001) return false;
+      ids.add(id);
+    }
+    return true;
+  }
   function normalizeCardFormat(card = {}) {
     const occlusion = normalizeOcclusion(card.imageOcclusion);
     const cardType = card.cardType === 'cloze' ? 'cloze' : card.cardType === 'image-occlusion' && occlusion ? 'image-occlusion' : 'qa';
@@ -43,7 +57,7 @@
     if (Number(card.lapseCount || 0) >= 3) issues.push('这张卡曾多次重学，可以检查问题是否足够具体。');
     return issues;
   }
-  const api = { clozeParts, clozeAnswer, normalizeOcclusion, normalizeCardFormat, validateCardFormat, formatLabel, cardQualityIssues, sameCardPrompt };
+  const api = { clozeParts, clozeAnswer, normalizeOcclusion, validTapeMasks, normalizeCardFormat, validateCardFormat, formatLabel, cardQualityIssues, sameCardPrompt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MemoKeepCardFormats = api;
 })(globalThis);

@@ -9,7 +9,8 @@
       const info = root.MemoKeepCanvas?.cardCanvasInfo?.(source.canvasId);
       const missing = info === null || (info?.generation != null && source.generation != null && info.generation !== source.generation);
       const title = (!missing && info?.title) || source.title || '未命名画布';
-      return { missing, title, label: `画布 · ${title}${missing ? '（已删除）' : ''}` };
+      return { missing, title, label: `画布 · ${title}${missing ? '（已删除）' : ''}`,
+        locateLabel: source.tapes ? '回到原题' : source.nodeId ? '定位原节点' : '定位原图' };
     }
 
     async function snapshot(card) {
@@ -19,7 +20,7 @@
     }
 
     function offerComparison(card, host, compare) {
-      if (!root.MemoKeepCanvas?.cardChanged) return;
+      if (card.canvasSource.nodeId || card.canvasSource.tapes || !root.MemoKeepCanvas?.cardChanged) return;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'secondary';
@@ -33,15 +34,23 @@
       }).catch(() => {}); // 原图暂不可用时仍可正常看答案和评分。
     }
 
-    async function save({ question, dataUrl, canvasSource, topic, cardId }) {
+    async function saveImage(dataUrl) {
       if (!desktop?.saveNoteImage) throw new Error('当前环境不支持保存快照，请使用桌面客户端');
-      if (!cardId && !question?.trim()) throw new Error('请填写卡片标题');
-      if (!canvasSource?.canvasId || !dataUrl?.startsWith('data:image/png;base64,')) throw new Error('选区快照无效，请重新圈选');
       const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), char => char.charCodeAt(0));
       const image = await desktop.saveNoteImage({ bytes, name: '画布快照.png', mimeType: 'image/png' });
-      let oldId, savedId;
+      if (!image?.id) throw new Error('快照文件保存失败，请重试');
+      return image.id;
+    }
+
+    async function saveBatch(inputs) {
+      domain.validateBatch(inputs);
+      if (inputs[0].cardId) domain.assertReplaceable(state.cards.byId(inputs[0].cardId));
+      const imageIds = [], savedIds = [];
+      let oldId;
       try {
+        for (const { dataUrl } of inputs) imageIds.push(dataUrl ? await saveImage(dataUrl) : null);
         await persistence.transact(data => {
+          const { canvasSource, cardId } = inputs[0];
           if (cardId) {
             const card = data.cards.find(item => item.id === cardId);
             if (card?.canvasSource?.canvasId !== canvasSource.canvasId ||
@@ -51,24 +60,27 @@
             oldId = domain.snapshotId(card);
             if (!oldId) throw new Error('原快照已移除，请重新制卡');
             // 保留用户补充的答案、图片宽度和学习记录。
-            card.answer = domain.replaceSnapshot(card, image.id);
+            card.answer = domain.replaceSnapshot(card, imageIds[0]);
             card.canvasSource = canvasSource;
             card.updatedAt = new Date(config.now()).toISOString();
-            savedId = card.id;
+            savedIds.push(card.id);
           } else {
-            const fields = domain.topicFields(topic, data);
-            const card = actions.createCard({ ...fields, question: question.trim(), answer: domain.snapshotAnswer(image.id) });
-            data.cards.unshift({ ...card, cardType: 'qa', canvasSource });
-            savedId = card.id;
+            const rows = inputs.map((input, index) => {
+              const card = actions.createCard(domain.cardFields(input, imageIds[index], data));
+              savedIds.push(card.id);
+              return { ...card, ...domain.snapshotFields(input.canvasSource, imageIds[index]) };
+            });
+            data.cards.unshift(...rows);
           }
         });
       } catch (error) {
-        await actions.deleteUnreferencedNoteImageFiles([image.id]).catch(() => {});
+        const staged = imageIds.filter(Boolean);
+        if (staged.length) await actions.deleteUnreferencedNoteImageFiles(staged).catch(() => {});
         throw error;
       }
       if (oldId) await actions.deleteUnreferencedNoteImageFiles([oldId]).catch(() => {});
       actions.renderAll();
-      return state.cards.byId(savedId);
+      return savedIds.map(id => state.cards.byId(id));
     }
 
     async function open(card) {
@@ -77,7 +89,8 @@
       actions.showView('cards');
       application.views.cardDetail.openCardDetail(current);
     }
-    return { list: () => state.cards.all, topics: info => domain.topicOptions(state.read(), info), save, snapshot, open, describe, offerComparison };
+    return { list: () => state.cards.all, topics: info => domain.topicOptions(state.read(), info),
+      save: async input => (await saveBatch([input]))[0], saveBatch, snapshot, open, describe, offerComparison };
   }
   const api = { createDesktopCanvasCards };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

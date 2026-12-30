@@ -2,8 +2,9 @@
 (function (global) {
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
-  const PAUSE = 480, SLOW_PAUSE = 600, BUSY_RETRY = 60;
-  const TIMEOUT = 4000, MAX_WORDS = 8, MAX_STROKES = 64, MAX_POINTS = 16384;
+  const PAUSE = 480, SLOW_PAUSE = 620, BUSY_RETRY = 60;
+  // 识别请求与 iOS 轨迹解码、可还原的原迹格式保持一致，超限不截断。
+  const TIMEOUT = 4000, MAX_WORDS = 12, MAX_STROKES = NS.MAX_WORD_STROKES, MAX_POINTS = 16384;
   const ENGLISH = /^[A-Za-z]+(?:['’-][A-Za-z]+)*$/;
   const HAN = /^\p{Script=Han}{1,32}$/u;
   const entryFor = (ctx, e) => ctx.cache.get(e.elementId) || ctx.overview?.get(e.elementId, e.version);
@@ -44,7 +45,7 @@
       while (end < limit) left = Math.max(left, source[end++].bounds.maxX);
       if (end === source.length || source[end - 1].z === source[end].z) continue;
       const gap = (right[end] - left) / box.h;
-      if (gap > 1.5) return [];
+      if (gap > 2.4) return [];
       // 中文优先保留连续笔画的上下文，仅按原先会整批拒绝的明显空白分段。
       if (language === 'zh' && gap <= .65) continue;
       // 明显词距不要求停顿。小词距需同时有抬笔间隔，套索不推算时间。
@@ -113,25 +114,43 @@
     }
     return { png: canvas.toDataURL('image/png').split(',')[1], bold };
   }
-  // 仅吸附相邻的识别词。恢复时使用每一笔原来的世界坐标，不受排版影响。
+  // 统一行基线与纸张横线/网格吸附。恢复时使用每一笔原来的世界坐标，不受排版影响。
   function align(ctx, box, settings, previous) {
+    const fixedH = Number(settings.fixedSize) > 0 ? Number(settings.fixedSize) : 0;
     let distance = Infinity, target;
     for (const { note, element } of previous ? [previous] : ctx.cache.values()) {
-      if (!note?.handwriting || note.h < box.h * .6 || note.h > box.h * 1.6 || (ctx.layers && !ctx.layers.canEdit(element))) continue;
-      const b = element.bounds, dx = box.x - b.maxX, dy = box.y - b.minY;
-      const sameLine = dx >= 0 && dx < note.h * 3 && Math.abs(dy) < note.h * .55;
-      const nextLine = settings.uniform && Math.abs(box.x - b.minX) < note.h && dy > note.h && dy < note.h * 2.1;
+      if (!note?.handwriting || note.h < box.h * .5 || note.h > box.h * 2.0 || (ctx.layers && !ctx.layers.canEdit(element))) continue;
+      const b = element.bounds, dx = box.x - b.maxX, dy = (box.y + box.h) - b.maxY;
+      const refH = note.size || note.h;
+      const sameLine = dx >= -refH * .5 && dx < refH * 4 && Math.abs(dy) < refH * .65;
+      const nextLine = settings.uniform && Math.abs(box.x - b.minX) < refH * 1.5 && dy > refH * .8 && dy < refH * 2.4;
       if (!sameLine && !nextLine) continue;
-      const d = sameLine ? dx : dy;
+      const d = sameLine ? Math.abs(dx) : Math.abs(dy);
       if (d >= distance) continue;
       distance = d;
-      target = { h: note.h, y: sameLine ? b.maxY : b.maxY + note.h * 1.5 };
+      target = { h: refH, y: sameLine ? b.maxY : b.maxY + refH * 1.45 };
     }
-    if (!target) return;
-    const h = settings.uniform ? target.h : box.h;
-    const y = box.y + box.h + (target.y - box.y - box.h) * settings.snap / 100;
-    box.y = y - h;
-    box.h = h;
+    const snapRatio = (Number.isFinite(settings.snap) ? settings.snap : 80) / 100;
+    if (target) {
+      const h = fixedH || (settings.uniform ? target.h : box.h);
+      const y = box.y + box.h + (target.y - box.y - box.h) * snapRatio;
+      box.y = y - h;
+      box.h = h;
+      return;
+    }
+    const paper = ctx.paper;
+    const step = paper?.spacing > 8 ? paper.spacing : 0;
+    if (settings.snapPaper !== false && step && paper?.kind && paper.kind !== 'blank') {
+      const baseline = Math.round((box.y + box.h) / step) * step;
+      const h = fixedH || (settings.uniform ? Math.max(18, Math.min(step * .82, box.h)) : box.h);
+      const y = box.y + box.h + (baseline - box.y - box.h) * snapRatio;
+      box.y = y - h;
+      box.h = h;
+    } else if (fixedH) {
+      const bottom = box.y + box.h;
+      box.h = fixedH;
+      box.y = bottom - fixedH;
+    }
   }
   async function readWord(ctx, { source, samples, box }, png, language, valid) {
     let result;
@@ -171,7 +190,7 @@
       if (chinese && HAN.test(text)) return text;
       return;
     }
-    if (!Number.isFinite(result?.confidence) || result.confidence < .9 || result.confidence > 1 ||
+    if (!Number.isFinite(result?.confidence) || result.confidence < .72 || result.confidence > 1 ||
         typeof text !== 'string' || (language === 'en' && !/^[A-Za-z]/.test(text)) ||
         (language === 'zh' && !/^\p{Script=Han}/u.test(text))) return;
     return text;
@@ -218,7 +237,11 @@
         // 轨迹和识图可能只读出行中的一个字。不能用该字覆盖整行或横线。
         if (HAN.test(text) && b.w > b.h * 1.9 * [...text].length) continue;
         align(ctx, b, settings, previous);
-        const entry = NS.makeWordEntry(part, b, { text, bold, color: entries[0].color, font: settings.font });
+        const entry = NS.makeWordEntry(part, b, {
+          text, bold: settings.dynamicBold === true && bold, color: entries[0].color, font: settings.font,
+          size: Number(settings.fixedSize) > 0 ? Number(settings.fixedSize) : b.h,
+          spacing: Number(settings.letterSpacing) || 0,
+        });
         if (!entry) continue;
         previous = entry;
         removed.push(...part);
@@ -316,7 +339,7 @@
         clearTimeout(timer);
         if (manual.size) await Promise.all(Array.from(manual, job => job.done));
         if (running) await running;
-        if (waiting.length) await run(true);
+        if (waiting.length || overflow) await run(true);
       },
       dispose() { disposed = true; clear(); manual.clear(); },
     };

@@ -7,7 +7,7 @@
 // - render   { payloads: [Uint8Array] }                       → { strokes: [{ tool, color, polygon } | null] }  损坏的为 null
 // - erase    { items: [{ id, bytes }], circles, r }           → { changes: [{ id, pieces: [{ bytes, bounds }] }] }  只返回擦到的
 // - hit      { items: [{ id, bytes }], circles, tolerance }   → { ids }       整笔擦除：碰到任一圆的笔画
-// style：{ tool, color, width, flags, nibFlatness, nibAngle, zoom, speed }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
+// style：{ tool, color, width, flags, nibFlatness, nibAngle, zoom, speed, sharpness, pattern, streamline, contrast, waveHeight, waveWidth }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
 // circles：Float64Array，圆心 x0, y0, x1, y1, …；gain：压力灵敏度（1 为不变）；stabilization：防抖 0–1。
 
 import init, * as wasm from '../vendor/memokeep-ink/memokeep_ink_wasm.js';
@@ -23,7 +23,17 @@ export async function loadInkCore() {
 export function createInkCore(ink) {
   const withStyle = (style, use) => {
     const s = new ink.StrokeStyle(style.tool, style.color >>> 0, style.width, style.flags | 0, style.nibFlatness || 0, style.nibAngle || 0);
-    try { return use(s); } finally { s.free(); }
+    try {
+      if (Number.isFinite(style.sharpness)) s.sharpness = style.sharpness;
+      if (style.pattern) s.pattern = style.pattern;
+      if (style.streamline) s.streamline = style.streamline;
+      if (style.contrast) s.contrast = style.contrast;
+      if (style.underline) {
+        s.waveHeight = style.waveHeight;
+        s.waveWidth = style.waveWidth;
+      }
+      return use(s);
+    } finally { s.free(); }
   };
   // wasm-bindgen 对象要手动释放；读出数据后立刻 free。
   const take = list => list.map(item => {
@@ -39,6 +49,11 @@ export function createInkCore(ink) {
 
   const ops = {
     preview: request => {
+      // 一张样字卡片只发一次消息，每一笔独立收锋，字间不连线。
+      if (Array.isArray(request.points)) {
+        const polygon = request.points.map(points => writing(ink.previewWriting, { ...request, points }));
+        return { result: { polygon }, transfer: polygon.map(path => path.buffer) };
+      }
       const polygon = writing(ink.previewWriting, request);
       return { result: { polygon }, transfer: [polygon.buffer] };
     },
@@ -115,11 +130,13 @@ export function createInkCore(ink) {
       return { result: { changes }, transfer: changes.flatMap(c => buffers(c.pieces)) };
     },
     hit: ({ items, circles, tolerance }) => {
+      if (circles.length < 2) return { result: { ids: [] }, transfer: [] };
+      // 仍只处理成对的圆心。点选时直接传坐标，拖擦时每笔只跨一次 WASM 边界。
+      if (circles.length % 2) circles = circles.slice(0, -1);
       const ids = items.filter(({ bytes }) => {
-        for (let i = 0; i + 1 < circles.length; i += 2) {
-          try { if (ink.hitTest(bytes, circles[i], circles[i + 1], tolerance)) return true; } catch { return false; }
-        }
-        return false;
+        try {
+          return circles.length === 2 ? ink.hitTest(bytes, circles[0], circles[1], tolerance) : ink.hitPath(bytes, circles, tolerance);
+        } catch { return false; }
       }).map(i => i.id);
       return { result: { ids }, transfer: [] };
     },

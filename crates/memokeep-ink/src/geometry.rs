@@ -51,8 +51,11 @@ pub fn max_radius(stroke: &Stroke) -> f64 {
 
 /// 包围盒：采样点的范围向外扩展最大半径。渲染轮廓一定落在其中。
 pub fn bounds(stroke: &Stroke) -> Option<Rect> {
+    bounds_with_radius(stroke, max_radius(stroke))
+}
+
+fn bounds_with_radius(stroke: &Stroke, r: f64) -> Option<Rect> {
     let first = stroke.points.first()?;
-    let r = max_radius(stroke);
     let mut rect = Rect { min_x: first.x, min_y: first.y, max_x: first.x, max_y: first.y };
     for p in &stroke.points {
         rect.min_x = rect.min_x.min(p.x);
@@ -133,17 +136,23 @@ fn segment_distance(px: f64, py: f64, a: &InkPoint, b: &InkPoint) -> f64 {
 
 /// 命中测试：点 (x, y) 是否落在笔画上（允许 `tolerance` 的误差）。
 pub fn hit_test(stroke: &Stroke, x: f64, y: f64, tolerance: f64) -> bool {
-    let reach = max_radius(stroke) + tolerance;
-    if let Some(b) = bounds(stroke) {
+    hit_path(stroke, &[[x, y]], tolerance)
+}
+
+/// 整笔擦除：各圆共用笔画半径和包围盒，命中任一圆即停止。
+pub fn hit_path(stroke: &Stroke, centers: &[[f64; 2]], tolerance: f64) -> bool {
+    let r = max_radius(stroke);
+    let Some(b) = bounds_with_radius(stroke, r) else { return false };
+    let reach = r + tolerance;
+    centers.iter().any(|&[x, y]| {
         if x < b.min_x - tolerance || x > b.max_x + tolerance || y < b.min_y - tolerance || y > b.max_y + tolerance {
             return false;
         }
-    }
-    match stroke.points.as_slice() {
-        [] => false,
-        [only] => distance(x, y, only.x, only.y) <= reach,
-        pts => pts.windows(2).any(|w| segment_distance(x, y, &w[0], &w[1]) <= reach),
-    }
+        match stroke.points.as_slice() {
+            [only] => distance(x, y, only.x, only.y) <= reach,
+            pts => pts.windows(2).any(|w| segment_distance(x, y, &w[0], &w[1]) <= reach),
+        }
+    })
 }
 
 /// 像素橡皮擦：用圆心 (cx, cy)、半径 r 的圆擦这一笔，在圆的边界上精确切断。
@@ -218,6 +227,72 @@ fn inside_interval(a: &InkPoint, b: &InkPoint, cx: f64, cy: f64, r: f64) -> Opti
     let (t1, t2) = ((-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa));
     if t2 < 0.0 || t1 > 1.0 { return None; }
     Some((t1.max(0.0), t2.min(1.0)))
+}
+
+/// 圆珠笔、划线笔和荧光笔的点线和虚线按弧长切分，分段与普通笔画共用回放、导出和擦除。
+pub fn highlight_segments(stroke: &Stroke, dots: bool) -> Result<Vec<Stroke>, InkError> {
+    let Some(&first) = stroke.points.first() else { return Err(InkError::Empty) };
+    let width = stroke.width.max(1.0);
+    let dash = if dots { 0.0 } else { 2.0 * width };
+    let period = dash + 1.8 * width;
+    let segment = |point| Stroke { points: vec![point], ..*stroke };
+    let mut pieces = vec![segment(first)];
+    let mut run = 0.0;
+    let mut next = if dots { period } else { dash };
+    let mut drawing = !dots;
+    for pair in stroke.points.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let length = distance(a.x, a.y, b.x, b.y);
+        if !length.is_finite() { return Err(InkError::NotFinite); }
+        if length < 1e-9 { continue; }
+        while next <= run + length {
+            let point = lerp(a, b, (next - run) / length);
+            if drawing {
+                if let Some(piece) = pieces.last_mut() { piece.points.push(point); }
+                next += period - dash;
+                drawing = false;
+            } else {
+                if pieces.len() >= MAX_POINTS { return Err(InkError::TooManyPoints(pieces.len() + 1)); }
+                pieces.push(segment(point));
+                next += if dots { period } else { dash };
+                drawing = !dots;
+            }
+        }
+        run += length;
+        if drawing && next - run < dash {
+            if let Some(piece) = pieces.last_mut() { piece.points.push(*b); }
+        }
+    }
+    Ok(pieces)
+}
+
+/// 按起止点和法向量构造波浪线、锯齿线或双线，结果仍为普通 v1 笔画。
+pub fn underline(stroke: &Stroke, pattern: u8, height: f64, width: f64) -> Result<Vec<Stroke>, InkError> {
+    let Some((&a, &b)) = stroke.points.first().zip(stroke.points.last()) else { return Err(InkError::Empty) };
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.hypot(dy);
+    if !len.is_finite() || !height.is_finite() || !width.is_finite() { return Err(InkError::NotFinite); }
+    if len < 1e-6 { return Ok(vec![stroke.clone()]); }
+    let offset = |t, h: f64| {
+        let mut p = lerp(&a, &b, t);
+        p.x -= dy / len * h;
+        p.y += dx / len * h;
+        p
+    };
+    let amp = height.clamp(0.5, 16.0);
+    if pattern == 5 {
+        let gap = amp.max(stroke.width);
+        return Ok([-gap, gap].map(|h| Stroke { points: vec![offset(0.0, h), offset(1.0, h)], ..*stroke }).into());
+    }
+    let steps = if pattern == 3 { 16 } else { 4 };
+    let cycles = (len / (width.clamp(1.0, 32.0) * 2.0)).round().clamp(1.0, (MAX_POINTS / steps) as f64) as usize;
+    let n = cycles * steps;
+    let points = (0..=n).map(|i| {
+        let phase = (i % steps) as f64 / steps as f64;
+        let h = (std::f64::consts::TAU * phase).sin() * amp.min(len / 2.0);
+        offset(i as f64 / n as f64, h)
+    }).collect();
+    Ok(vec![Stroke { points, ..*stroke }])
 }
 
 fn lerp(a: &InkPoint, b: &InkPoint, t: f64) -> InkPoint {

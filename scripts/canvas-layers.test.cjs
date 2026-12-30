@@ -6,6 +6,25 @@ for (const name of ['tools', 'canvas-pages', 'canvas-library', 'memory-store', '
 const C = globalThis.MemoKeepCanvas;
 const element = (elementId, z) => ({ elementId, z });
 
+test('脑图批注在本层节点上方，换层、隐藏、锁定保留笔迹归属', () => {
+  const layers = C.createCanvasLayers();
+  const root = { kind: 'mindmap', z: layers.stamp('z') };
+  const ink = { kind: 'stroke', z: layers.stamp('a', true) };
+  assert.ok(C.isMindAnnotation(ink));
+  assert.ok(layers.compare(root, ink) < 0);
+  layers.select('fix');
+  const fix = { kind: 'stroke', z: layers.stamp('a', true) };
+  assert.equal(layers.idOf(fix), 'fix');
+  assert.ok(C.isMindAnnotation(fix));
+  assert.ok(!layers.canEdit(ink));
+  assert.ok(layers.compare(ink, fix) < 0);
+  layers.toggleLock('fix');
+  assert.ok(!layers.canEdit(fix));
+  layers.toggleVisible('fix');
+  assert.ok(!layers.isVisible(fix));
+  assert.ok(layers.isVisible(ink));
+});
+
 test('旧元素和未知图层标记归作答层，排序兼容旧 z 和元素 ID', () => {
   const layers = C.createCanvasLayers(null);
   assert.deepEqual(layers.list.map(l => l.name), ['订正', '作答', '底图']);

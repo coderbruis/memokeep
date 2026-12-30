@@ -438,9 +438,9 @@ test('轨迹明确拒绝、无效英文及低分不二次识图，自动语言�
     ['auto', { accepted: true, text: 'a' }],
     ['auto', { accepted: true, text: 'good早' }],
     ['en', { accepted: true, text: 're-read' }, 're-read'],
-    ['auto', { text: '你好', confidence: .9 }, '你好'],
+    ['auto', { text: '你好', confidence: .72 }, '你好'],
     ['en', { text: '你好', confidence: 1 }],
-    ['auto', { text: '你好', confidence: .89 }],
+    ['auto', { text: '你好', confidence: .719 }],
     ['zh', null, '中文'],
   ]) {
     const b = board();
@@ -462,7 +462,8 @@ test('套索按层级解码保存的原迹，不推算时间；解码失败、�
     b.settings.auto = false;
     const first = b.add(), second = b.add(30);
     let decoded;
-    b.ctx.ink = { recognitionStrokes(payloads) {
+    b.ctx.ink = { recognitionStrokes(payloads, limit) {
+      assert.equal(limit, 16384);
       decoded = payloads.map(p => p[0]);
       if (mode === 'decode') throw Error();
       if (mode === 'partial') return [[1, 2]];
@@ -484,12 +485,47 @@ test('套索按层级解码保存的原迹，不推算时间；解码失败、�
   }
 });
 
+test('64 笔、16384 点仍可识别并重开恢复，超限套索不提交部分原迹', async () => {
+  const b = board();
+  b.settings.letterSpacing = 3;
+  const requests = [];
+  b.ctx.recognizeInk = ({ strokes }) => {
+    requests.push([strokes.length, strokes.reduce((n, path) => n + path.length / 3, 0)]);
+    return { accepted: true, text: 'Good' };
+  };
+  const input = Array.from({ length: 64 }, (_, i) => b.add(10, 10, new Float64Array(256 * 6), i));
+  await b.queue.flush();
+  assert.deepEqual(requests, [[64, 16384]]);
+  const word = b.history[0].added[0], note = b.api.readNote(word);
+  assert.equal(note.handwriting.strokes.length, 64);
+  assert.equal(note.spacing, 3);
+  await b.edits.restoreWord({ element: word, note });
+  assert.deepEqual([...b.cache.values()].map(e => [...e.element.payload]), input.map(e => [...e.payload]));
+  b.settings.auto = false;
+  const extra = b.add();
+  await b.queue.convert([...b.cache.values()].map(en => en.element));
+  assert.equal(b.calls, 0);
+  assert.equal(b.cache.size, 65);
+  assert.equal(b.cache.get(extra.elementId).element, extra);
+});
+
+test('图片识别保留 72% 阈值，达到阈值可转换，低于阈值保留原迹', async () => {
+  for (const confidence of [.719, .72, .89]) {
+    const b = board();
+    b.setReply({ text: 'Good', confidence });
+    const source = b.add();
+    await b.queue.flush();
+    assert.equal(b.writes.length, confidence >= .72 ? 1 : 0);
+    assert.equal(b.cache.has(source.elementId), confidence < .72);
+  }
+});
+
 test('原始采样缺失或累计超限，整词回退并沿用图片置信度，下一词重新计数', async () => {
   for (const raw of [undefined, [NaN, 0, 0, 0, 0, 0], new Float64Array(16383 * 6)]) {
     const b = board();
     let calls = 0;
     b.ctx.recognizeInk = () => { calls++; return { accepted: true, text: 'good' }; };
-    b.setReply({ text: 'good', confidence: .89 });
+    b.setReply({ text: 'good', confidence: .719 });
     b.add(10, 10, pen, 10);
     b.add(30, 10, raw, 30);
     await b.queue.flush();
@@ -620,7 +656,7 @@ test('原迹数据不完整时，即使识别可信也不写入无法还原的�
 
 test('低置信、空词、错语言、多个单词和混色均保留手写', async () => {
   for (const [text, confidence, language, mixed] of [
-    ['Good', .89], ['good', NaN], ['', 1], ['A', 1], ['two words', 1], ['OK!', 1],
+    ['Good', .719], ['good', NaN], ['', 1], ['A', 1], ['two words', 1], ['OK!', 1],
     ['good', 1, 'zh'], ['你好', 1, 'en'], ['Good', 1, 'auto', true],
   ]) {
     const b = board();
@@ -687,7 +723,7 @@ test('邻近词启用统一行距和加粗，原笔位置仍独立保存', async
   const next = b.add(10, 45);
   await b.queue.flush();
   const word = b.history[1].added[0], n = b.api.readNote(word);
-  assert.equal(word.bounds.minY, 40);
+  assert.equal(word.bounds.minY, 10 + 20 * 1.45);
   assert.equal(n.bold, true);
   assert.equal(n.handwriting.strokes[0].bounds.minY, next.bounds.minY);
 });

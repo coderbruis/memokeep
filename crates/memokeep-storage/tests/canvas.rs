@@ -140,6 +140,40 @@ fn viewport_query_uses_the_spatial_index_and_orders_by_layer() {
 }
 
 #[test]
+fn viewport_queries_agree_across_sparse_and_overlapping_canvases() -> Result<(), CanvasError> {
+    let (_dir, mut s) = store();
+    s.create_canvas("large", "large", 0, &FreeQuota)?;
+    let edge = Element { z: "a".into(), ..stroke("edge", -10.0, -10.0) };
+    let corner = Element { z: "a".into(), ..stroke("corner", 100.0, 100.0) };
+    let mut ops = vec![
+        ElementOp::Add { element: edge.clone() },
+        ElementOp::Add { element: corner.clone() },
+        ElementOp::Add { element: stroke("gone", 1.0, 1.0) },
+        ElementOp::Delete { element_id: "gone".into(), version: "2@ipad".into() },
+    ];
+    for i in 0..2500 {
+        ops.push(ElementOp::Add { element: stroke(&format!("off{i}"), f64::from(i), 200.0) });
+    }
+    s.apply_ops("large", &ops, 1, &FreeQuota)?;
+    let view = Bounds { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 };
+    let expected = vec![corner, edge];
+    assert_eq!(s.query_viewport("large", view)?, expected);
+    let full = s.query_viewport("large", ALL)?;
+    assert_eq!(full.len(), 2502);
+
+    // 同一视口从稀疏变为跨画布密集。切换查询顺序不能截断结果、混入其他画布或改变同层排序。
+    s.create_canvas("other", "other", 2, &FreeQuota)?;
+    s.apply_ops("other", &[ElementOp::Add { element: stroke("edge", 0.0, 0.0) }], 3, &FreeQuota)?;
+    assert_eq!(s.query_viewport("large", view)?, expected);
+    let overlap: Vec<_> = (0..2100).map(|i| ElementOp::Add { element: stroke(&format!("inside{i}"), 5.0, 5.0) }).collect();
+    s.apply_ops("other", &overlap, 4, &FreeQuota)?;
+    assert_eq!(s.query_viewport("large", view)?, expected);
+    assert_eq!(s.query_viewport("large", ALL)?, full);
+    assert_eq!(s.query_viewport("other", view)?.len(), 2101);
+    Ok(())
+}
+
+#[test]
 fn strokes_are_immutable_but_other_elements_can_move() {
     let (_dir, mut s) = store();
     assert!(s.create_canvas("c", "c", 0, &FreeQuota).is_ok());

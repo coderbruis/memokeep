@@ -51,7 +51,7 @@ test('内置字体无需等待本机导入库，首屏先用后备字体时会�
   assert.equal(await pending, true);
 });
 
-test('识别词导出和缩略图按字形视觉边界居中，不折行、不绘制原始笔画', async () => {
+test('识别词导出和缩略图按指定字号左下对齐，不折行、不绘制原始笔画', async () => {
   const painted = [];
   const ctx = {
     measureText: () => ({ actualBoundingBoxLeft: 5, actualBoundingBoxRight: 195, actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20 }),
@@ -67,11 +67,44 @@ test('识别词导出和缩略图按字形视觉边界居中，不折行、不�
   assert.deepEqual([png.width, png.height], [48, 12]);
   api.drawThumbnail(canvas, data);
   assert.equal(painted.length, 2);
-  assert.deepEqual(painted[0], ["don't", '700 100px "A B", serif', '#254080', [2.6, 44.6], [.12, .12]]);
+  assert.deepEqual(painted[0], ["don't", '600 100px "A B", serif', '#254080', [-9.6, 45.4], [.08, .08]]);
   assert.deepEqual(painted[1], painted[0]);
   const svg = api.toSvg(data, { margin: 0 });
-  assert.match(svg, /translate\(12.6 9.6\) scale\(0.12\).*font-family="&quot;A B&quot;, serif".*font-weight="700".*#254080.*>don't<\/text>/);
+  assert.match(svg, /translate\(0.4 10.4\) scale\(0.08\).*font-family="&quot;A B&quot;, serif".*font-weight="600".*#254080.*>don't<\/text>/);
   assert.doesNotMatch(svg, /stroke1|AQAA|<path/);
+});
+
+test('字间距按画布单位保存，缩略图、PNG 和 SVG 使用相同字形位置，超宽不裁字', async () => {
+  const positions = [];
+  const ctx = {
+    measureText: () => ({ width: 60, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 60,
+      actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20 }),
+    fillText: (ch, x) => positions.push([ch, x]),
+    translate() {}, scale() {}, save() {}, restore() {}, setTransform() {}, fillRect() {},
+  };
+  const canvas = { getContext: () => ctx, toBlob: cb => cb({}) };
+  const api = load(() => canvas);
+  for (const spacing of [-2, 4, 8]) {
+    const word = wordElement({ text: '学习', size: 10, spacing });
+    const note = api.readNote(word), t = api.wordLayout(note);
+    assert.equal(note.spacing, spacing);
+    assert.equal(t.width, 12 + spacing);
+    const data = await api.collectStrokes({ queryViewport: async () => [word] });
+    positions.length = 0;
+    await api.toPng(data, { margin: 0, scale: 1 });
+    api.drawThumbnail(canvas, data);
+    const pair = [['学', 0], ['习', 60 + spacing * 10]];
+    assert.deepEqual(positions, pair.concat(pair));
+    assert.ok(api.toSvg(data).includes(' x="0 ' + pair[1][1] + '"'));
+  }
+  for (const spacing of [undefined, -3, 9, '4']) {
+    const note = api.readNote(wordElement({ spacing }));
+    assert.equal(note.spacing, 0);
+    assert.equal(api.wordLayout(note).offsets, null);
+  }
+  const wide = wordElement({ text: '学习', size: 10, spacing: 8, w: 15 });
+  const data = await api.collectStrokes({ queryViewport: async () => [wide] });
+  assert.equal(data.bounds.maxX - data.bounds.minX, 20);
 });
 
 function wordFixture() {
@@ -110,11 +143,11 @@ test('跨屏折返复用识别词排版，切换字体后重新测量一次', as
   }
   await new Promise(setImmediate);
   await revisit();
-  assert.deepEqual(measured, ['700 100px sans-serif']);
+  assert.deepEqual(measured, ['600 100px sans-serif']);
   api.wordFont = () => 'serif';
   await revisit();
   await revisit();
-  assert.deepEqual(measured, ['700 100px sans-serif', '700 100px serif']);
+  assert.deepEqual(measured, ['600 100px sans-serif', '600 100px serif']);
   notes.destroy();
 });
 
@@ -128,7 +161,7 @@ test('字体就绪前折返且视口接管同版识别词，只量一次后备�
   api.wordFont = () => 'serif';
   await new Promise(setImmediate);
   assert.equal(layer.child.text['font-family'], 'serif');
-  assert.deepEqual(measured, ['700 100px sans-serif', '700 100px serif']);
+  assert.deepEqual(measured, ['600 100px sans-serif', '600 100px serif']);
   notes.destroy();
 });
 

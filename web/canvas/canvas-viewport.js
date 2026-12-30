@@ -57,8 +57,9 @@
       s.stepY = (s.y - view.y) / 2;
       s.remaining = 1;
     } else {
+      // 同一显示帧内不重复消耗补偿，但新到的触点仍要跟手。
+      if (now - s.paintedAt < FRAME_MS * .45) now = s.paintedAt;
       const dt = (now - s.paintedAt) / FRAME_MS;
-      if (dt < .45) return true;
       // 只在原运动方向上保留余量，转弯时横向直接跟手，折返时立即归零。
       // 静止时一帧到位，持续快拖也在 50ms 内追上，不延长整段拖动的延迟。
       const along = (s.x - view.x) * s.stepX + (s.y - view.y) * s.stepY;
@@ -88,19 +89,25 @@
     const span = (a, b) => Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
     let base = span(first, second);
     let paired = false, waitingSince, zooming = false, fullScale = false;
+    let prevA = first, prevB = second;
     return (a, b, now, ending = false) => {
       const d = span(a, b);
       if (fullScale) return d / base;
+      // 预览刷新和起步补帧会再次读到已经判过的触点，不能因此进入单边捏合等待。
+      if (!zooming && a === first && b === second) return 1;
       const slop = Math.max(16, Math.min(32, base * .08));
       const delta = d - base, change = Math.abs(delta);
+      // 加速时两指速度可能相差很大。若一指刚好追上另一指上一帧的位置，仍是错帧平移。
+      const caughtUp = change > slop && (Math.abs(span(prevA, b) - base) <= slop || Math.abs(span(a, prevB) - base) <= slop);
+      prevA = a; prevB = b;
       // 每次 pointermove 都产生一个新坐标对象。两指分帧上报时，先到的一指只带动中心，
       // 短暂等待另一指跟上；若另一指一直固定，仍允许单边捏合。
       if (!zooming && a !== first && b !== second) {
         const ax = a.x - first.x, ay = a.y - first.y, bx = b.x - second.x, by = b.y - second.y;
         const travel = Math.hypot(ax + bx, ay + by) / 2;
         first = a; second = b; paired = true; waitingSince = undefined;
-        // 两指同向且速度相近时优先平移。跟随缓慢漂移，但不把快拖时错开一帧的距离当成新基准。
-        if (Math.hypot(ax - bx, ay - by) < travel * .8) {
+        // 同向且速度相近或相差一帧时优先平移。跟随缓慢漂移，不把错帧指距当作新基准。
+        if (Math.hypot(ax - bx, ay - by) < travel * .8 || (caughtUp && ax * bx + ay * by > 0)) {
           if (change <= slop) base = d;
           return 1;
         }
@@ -238,6 +245,35 @@
       cancelAll() { for (const s of [...open]) s.cancel(); },
     };
   }
+
+  // 入口沿用纸面的抬笔保护。已打开的面板可立即操作，但触点中途变宽也要拒绝。
+  function guardCanvasControl(host, ctx, isPalm, inPanel = false) {
+    const blocked = new Set();
+    let blockClick = false;
+    function sample(e) {
+      if (e.type === 'pointermove' && e.pointerType !== 'touch') return;
+      const id = e.pointerId;
+      if (e.type === 'pointerdown') blocked.delete(id);
+      // 抬起时接触面常已缩回 1px，合成的 click 在 WebKit 中也可能没有 pointerId。
+      blockClick = blocked.has(id) || !!ctx.active || !!isPalm?.(e, inPanel);
+      if (e.type === 'pointerup' || e.type === 'pointercancel') blocked.delete(id);
+      else if (blockClick) {
+        blocked.add(id);
+        if (e.type === 'pointerdown') e.preventDefault();
+      }
+    }
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      host.addEventListener(type, sample);
+    }
+    host.addEventListener('click', e => {
+      if (ctx.active || (blockClick && e.detail)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      blockClick = false;
+    }, true);
+  }
+  NS.guardCanvasControl = guardCanvasControl;
 
   // 只移动预览副本，避免手势取消前的临时坐标被其他布局写入带走。
   function createAnchorDrag({ sessions, draw, save }) {

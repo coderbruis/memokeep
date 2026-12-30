@@ -2,7 +2,7 @@
  * 整板缩略图：把笔迹、图片预先画成一张小图，垫在干墨层下面。
  * 缩放、拖动时用这张图补上露出的内容。横线和网格单独绘制，避免缩略图放大后纸纹错位、变粗。
  *
- * 内容只在打开时从存储整板读一次；之后编辑器每次增删改元素都通知这里（put / remove），
+ * 打开时复用首屏，后台补齐其他区域；之后编辑器每次增删改元素都通知这里（put / remove），
  * 只重画变化的那一块。渲染好的条目也供编辑器加载视口时复用，同一笔不渲染两次。
  */
 (function (global) {
@@ -12,6 +12,18 @@
 
   const union = (a, b) => (!a ? b : !b ? a : { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) });
   const overlaps = (a, b) => a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+
+  // 从纸面矩形扣除首屏预取区。跨过边界的笔迹可能出现在多个结果中，解码前按 ID 去重。
+  function remainingAreas(b, loaded) {
+    if (!loaded || !overlaps(b, loaded)) return [b];
+    const areas = [];
+    if (b.minY < loaded.minY) areas.push({ ...b, maxY: loaded.minY });
+    if (b.maxY > loaded.maxY) areas.push({ ...b, minY: loaded.maxY });
+    const middle = { minY: Math.max(b.minY, loaded.minY), maxY: Math.min(b.maxY, loaded.maxY) };
+    if (b.minX < loaded.minX) areas.push({ ...middle, minX: b.minX, maxX: loaded.minX });
+    if (b.maxX > loaded.maxX) areas.push({ ...middle, minX: loaded.maxX, maxX: b.maxX });
+    return areas;
+  }
 
   /**
    * @param {object} o
@@ -28,8 +40,9 @@
     const preview = o.canvas;
     const entries = new Map(); // elementId -> 条目（与编辑器共用同一个对象）
     // 当前可写层的文字和便签交给 DOM，其余层按遮挡顺序绘入预览。
-    const notes = new Map();
-    const visible = e => !o.layers || o.layers.isVisible(e.element);
+    const notes = new Map(), mindMaps = new Map();
+    const visible = e => (!o.layers || o.layers.isVisible(e.element)) &&
+      !(e.path && o.isMindAnnotationHidden?.(e)) && !(e.map && o.editingMindMap?.(e));
     const staticNote = e => o.layers && !o.layers.canEdit(e.element);
     const compare = (a, b) => (o.layers?.compare || NS.byLayer)(a.element, b.element);
     let coverage = null;
@@ -107,13 +120,14 @@
         if (e.path) NS.paintStroke(c, e.path, e.tool, e.color);
         else if (e.image) NS.drawCanvasImage(c, e.element.bounds, e.image, NS.decodeImage(e.image, () => mark(e.element.bounds), getAsset));
         else if (e.note) NS.paintLayerNote(c, e, o.ink, markAll);
+        else if (e.map) NS.paintLayerMindMap(c, e, o.ink, markAll, world);
       }
       c.restore();
     }
 
     return {
-      /** 从存储整板读一次（打开画布、存储拒绝后重新加载时）。 */
-      async load() {
+      /** 首屏已按本地待保存记录合并。完全覆盖纸面时无需再读取存储。 */
+      async load(seed) {
         if (disposed) return;
         // 读取失败时继续走视口查询。零散的本地修改不能让旧快照重新成为完整预览。
         clearTimeout(timer);
@@ -122,19 +136,48 @@
         frame = coverage = dirty = null;
         entries.clear();
         notes.clear();
+        mindMaps.clear();
         // 只记录读取/解码期间修改过的 ID。迟到的整板快照不得复活删除项或覆盖新笔迹。
-        const changed = new Set();
+        const changed = new Set(seed?.deleted);
         loadingChanges = changed;
-        try {
-          const bounds = o.pages.bounds();
-          const elements = await o.store.queryViewport(o.canvasId, bounds);
-          if (changed !== loadingChanges) return;
-          const rendered = await o.render(elements);
-          if (changed !== loadingChanges) return;
+        async function waitForInput() {
+          while (changed === loadingChanges && o.busy()) await new Promise(r => setTimeout(r, 32));
+        }
+        function install(rendered) {
           for (const e of rendered) {
             if (!e || changed.has(e.element.elementId)) continue;
             if (e.note) notes.set(e.element.elementId, e);
-            else if (e.path || e.image) entries.set(e.element.elementId, e);
+            else if (e.path || e.image || e.map) entries.set(e.element.elementId, e);
+            if (e.map) mindMaps.set(e.element.elementId, e);
+          }
+        }
+        try {
+          const bounds = o.pages.bounds();
+          if (seed) install(seed.entries);
+          for (const area of remainingAreas(bounds, seed?.bounds)) {
+            if (seed) {
+              await new Promise(requestAnimationFrame);
+              await waitForInput();
+            }
+            if (changed !== loadingChanges) return;
+            const elements = await o.store.queryViewport(o.canvasId, area);
+            if (changed !== loadingChanges) return;
+            let started = seed && performance.now();
+            for (let i = 0; i < elements.length; i += 128) {
+              // 便签、图片和缓存命中可能不经过 Worker。连续的微任务也要给输入和绘制留出时间。
+              if (seed && performance.now() - started >= 6) {
+                await new Promise(requestAnimationFrame);
+                started = performance.now();
+              }
+              if (seed && o.busy()) await waitForInput();
+              if (changed !== loadingChanges) return;
+              const batch = elements.slice(i, i + 128).filter(({ elementId: id }) =>
+                !changed.has(id) && !entries.has(id) && !notes.has(id));
+              if (!batch.length) continue;
+              const rendered = await o.render(batch);
+              if (changed !== loadingChanges) return;
+              install(rendered);
+            }
           }
           coverage = bounds;
           // 首张预览一旦解码完成就准备好，只有后续连续编辑才合并重绘。
@@ -155,11 +198,19 @@
         return coverage.minX <= b.minX && coverage.minY <= b.minY && coverage.maxX >= b.maxX && coverage.maxY >= b.maxY;
       },
       get ready() { return !!frame && !full; },
+      get hasNotes() { return notes.size > 0; },
       // 只在横跨预取边界时查文字，不扫描整板笔迹，也不在手势中读取存储。
       notesIn(bounds) {
         if (!coverage) return null;
         const list = [];
         for (const e of notes.values()) if (overlaps(e.element.bounds, bounds) && visible(e) && !staticNote(e)) list.push(e);
+        return list.sort(compare);
+      },
+      // 编辑中的脑图不在缩略图里。快速平移时只查脑图，避免重扫整板笔迹。
+      mindMapsIn(bounds) {
+        if (!coverage) return null;
+        const list = [];
+        for (const e of mindMaps.values()) if (overlaps(e.element.bounds, bounds) && o.editingMindMap?.(e)) list.push(e);
         return list.sort(compare);
       },
       /** 快速拖出预取区时只补缺失的条目；停下后不传 cache，重建预取区。 */
@@ -172,7 +223,7 @@
       },
       put(list) {
         for (const e of list) {
-          if (!e || !(e.note || e.path || e.image)) continue;
+          if (!e || !(e.note || e.path || e.image || e.map)) continue;
           loadingChanges?.add(e.element.elementId);
           if (e.note) {
             const old = notes.get(e.element.elementId);
@@ -182,7 +233,11 @@
           }
           const old = entries.get(e.element.elementId);
           entries.set(e.element.elementId, e);
-          mark(union(old?.element.bounds, e.element.bounds));
+          // 编辑中的脑图由浮层接管，退出工具时统一重画。静态节点的阴影可能超出包围盒。
+          if (e.map) {
+            mindMaps.set(e.element.elementId, e);
+            if (visible(e) || (old && visible(old))) markAll();
+          } else mark(union(old?.element.bounds, e.element.bounds));
         }
       },
       remove(ids) {
@@ -191,7 +246,14 @@
           if (notes.has(id) && staticNote(notes.get(id))) markAll();
           notes.delete(id);
           const old = entries.get(id);
-          if (old) { entries.delete(id); mark(old.element.bounds); }
+          if (old) {
+            entries.delete(id);
+            if (!old.map) mark(old.element.bounds);
+            else {
+              mindMaps.delete(id);
+              if (visible(old)) markAll();
+            }
+          }
         }
       },
       /** 页面或纸张变了：整张重画（不用重新读存储）。 */
@@ -201,8 +263,9 @@
         if (!frame || full || dirty || o.pages.size !== 1 ||
             entries.size < DENSE_PAGE || view.z !== 1 || frame.scale !== dpr || frame.ratio !== dpr) return false;
         const x = (view.x + frame.bounds.minX) * dpr, y = (view.y + frame.bounds.minY) * dpr;
-        // 纸张网格按 CSS 像素取整，即使半个 CSS 像素的偏移也不能直接搬运。
-        if (!Number.isInteger(view.x) || !Number.isInteger(view.y) || !Number.isInteger(x) || !Number.isInteger(y)) return false;
+        // 分离纸纹时，笔迹对齐物理像素即可。预览中带纸纹时还需对齐 CSS 像素。
+        if (!frame.movePaper && (!Number.isInteger(view.x) || !Number.isInteger(view.y))) return false;
+        if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
         let count = 0;
         for (const entry of visible) {
           if (entry.note) continue;
@@ -243,7 +306,7 @@
       hide,
       dispose() {
         disposed = true; clearTimeout(timer); coverage = loadingChanges = frame = null;
-        entries.clear(); notes.clear();
+        entries.clear(); notes.clear(); mindMaps.clear();
         preview.width = preview.height = 0;
       },
     };

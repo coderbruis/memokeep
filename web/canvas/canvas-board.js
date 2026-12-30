@@ -127,16 +127,26 @@
           <div class="mk-canvas-export">
             <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg><span class="mk-tb-lbl">导出</span></button>
             <div class="mk-canvas-export-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-format="screen">当前屏幕截图<small>截取当前可视区域 PNG</small></button>
+              <button type="button" role="menuitem" data-format="quiz" hidden>自测版 PNG<small>盖住全部胶带，合并为图片</small></button>
               <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
               <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
             </div>
           </div>
           <span class="mk-canvas-slot" data-slot="writing"></span>
+          <span class="mk-canvas-bar-sep" aria-hidden="true"></span>
+          <button type="button" class="mk-canvas-labels-toggle" title="收起/展开菜单名称" aria-label="收起/展开菜单名称"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
         </div>
         <div class="mk-canvas-stage"></div>`;
     const $ = sel => container.querySelector(sel);
 
     function setExportMenu(open) {
+      if (open) {
+        const hasTapes = !!editor?.hasTapes;
+        $('[data-format="quiz"]').hidden = !hasTapes;
+        $('[data-format="png"] small').textContent = hasTapes ? '答案版 · 不含胶带' : '适合分享、插入笔记';
+        $('[data-format="svg"] small').textContent = hasTapes ? '答案版 · 不含胶带' : '放大不模糊，可再编辑';
+      }
       $('.mk-canvas-export-menu').hidden = !open;
       $('.mk-canvas-export-btn').setAttribute('aria-expanded', String(open));
     }
@@ -154,6 +164,26 @@
     }
     async function exportCurrent(format) {
       setExportMenu(false);
+      if (format === 'screen') {
+        try {
+          const canvases = Array.from(container.querySelectorAll('.mkc-stage canvas'));
+          const base = canvases.find(c => c.width > 0 && c.height > 0);
+          if (!base) { showToast('当前画面为空'); return; }
+          const out = document.createElement('canvas');
+          out.width = base.width;
+          out.height = base.height;
+          const g = out.getContext('2d');
+          g.fillStyle = '#ffffff';
+          g.fillRect(0, 0, out.width, out.height);
+          for (const c of canvases) { if (c.width > 0 && c.height > 0) g.drawImage(c, 0, 0, out.width, out.height); }
+          const a = document.createElement('a');
+          a.href = out.toDataURL('image/png');
+          a.download = (current?.title || 'canvas') + '-screen.png';
+          a.click();
+          showToast('已保存当前屏幕截图');
+        } catch { showToast('截图失败，请稍后重试'); }
+        return;
+      }
       if (!current || exporting) return;
       exporting = true;
       const btn = $('.mk-canvas-export-btn');
@@ -161,8 +191,14 @@
       try {
         // 先把还在排队的笔画写进存储，导出的是最新内容。
         const target = editor, source = current, request = nav;
+        const withTapes = format === 'quiz';
+        // 回跳自测会临时隐藏答案层，保存期间即使退出自测也应沿用点击时的显隐。
+        const quizLayout = withTapes ? target?.exportLayout : null;
         if (!target || !await saved(target) || request !== nav || target !== editor || target.unsavedCount) return;
-        const { path, scale } = await NS.exportCanvas(store, canvasInk(), { canvasId: source.canvasId, title: source.title, format, paper: NS.paperOf(source), layout: source.layout });
+        const { path, scale } = await NS.exportCanvas(store, canvasInk(), {
+          canvasId: source.canvasId, title: source.title + (withTapes ? ' · 自测' : ''),
+          format: withTapes ? 'png' : format, paper: NS.paperOf(source), layout: withTapes ? quizLayout : source.layout, withTapes,
+        });
         if (path) toast(`已导出：${path}${scale < 1 ? `（画布较大，已缩小到 ${Math.round(scale * 100)}%）` : ''}`);
       } catch (error) {
         toast(error.code === 'EMPTY' ? error.message : `导出失败：${error.message}`, true);
@@ -258,7 +294,7 @@
       $('.mk-canvas-title').textContent = info.title;
       editor = NS.mountCanvasEditor($('.mk-canvas-stage'), {
         store: protectedStore, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
-        // 布局保存后同步到画布信息（和列表共用同一个对象），再次打开时用最新的页面和定位点。
+        // 仅在布局保存成功后更新，离开时再同步给列表。
         onLayout: layout => { info.layout = layout; },
         cards: options.cards, info,
         slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]'), writing: $('[data-slot="writing"]') },
@@ -274,7 +310,7 @@
     }
     async function close(my = ++nav) {
       setExportMenu(false);
-      const leaving = editor;
+      const leaving = editor, info = current;
       if (publishing) await publishing.catch(() => {});
       if (my !== nav || editor !== leaving) return false;
       if (leaving && (!await saved(leaving) || leaving.unsavedCount)) {
@@ -292,7 +328,7 @@
       }
       container.hidden = true;
       if (leaving) {
-        options.onClosed?.();
+        options.onClosed?.(info);
         NS.sessionObserver?.closed();
       }
       return true;
@@ -333,13 +369,30 @@
       renameCanvasInPlace(event.currentTarget, current, { store, toast, onLayout: () => editor?.relayout(), onDone: info => { editor?.relayout(); options.onChange?.(info); } });
     });
     $('.mk-canvas-export-btn').addEventListener('click', () => setExportMenu($('.mk-canvas-export-menu').hidden));
+    const labelsToggleBtn = $('.mk-canvas-labels-toggle');
+    if (labelsToggleBtn) {
+      const syncLabelsState = (show) => {
+        container.classList.toggle('mkc-hide-labels', !show);
+        labelsToggleBtn.setAttribute('aria-pressed', String(!show));
+        labelsToggleBtn.title = show ? '收起菜单名称' : '展开菜单名称';
+      };
+      let initShow = true;
+      try { initShow = JSON.parse(global.localStorage?.getItem('memokeep.canvas.showLabels') ?? 'true') !== false; } catch {}
+      syncLabelsState(initShow);
+      labelsToggleBtn.addEventListener('click', () => {
+        const show = container.classList.contains('mkc-hide-labels');
+        try { global.localStorage?.setItem('memokeep.canvas.showLabels', JSON.stringify(show)); } catch {}
+        syncLabelsState(show);
+        global.dispatchEvent?.(new CustomEvent('memokeep:canvas-labels', { detail: { show } }));
+      });
+    }
     $('.mk-canvas-export-menu').addEventListener('click', event => {
       const format = event.target.closest('[data-format]')?.dataset.format;
       if (format) exportCurrent(format);
     });
     $('.mk-canvas-bar').addEventListener('click', event => {
       const writing = event.target.closest('[data-act="writing"]');
-      if (writing || event.target.closest('[data-act="layers"], [data-act="cards"]')) setExportMenu(false);
+      if (writing || event.target.closest('[data-act="layers"], [data-act="cards"], [data-act="outline"]')) setExportMenu(false);
       const otherPop = writing || event.target.closest('.mk-canvas-export, .mk-canvas-paper-btn, [data-act="cards"]');
       if ((!writing && $('.mkc-writing-pop.on')) || (otherPop && $('[data-act="layers"][aria-expanded="true"]'))) editor?.closePops();
     }, true);

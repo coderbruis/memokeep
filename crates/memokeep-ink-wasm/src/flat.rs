@@ -142,6 +142,12 @@ pub fn hit_bytes(bytes: &[u8], x: f64, y: f64, tolerance: f64) -> Result<bool, I
     Ok(hit_test(&decode(bytes)?, x, y, tolerance))
 }
 
+pub fn hit_path(bytes: &[u8], circles: &[f64], tolerance: f64) -> Result<bool, InkError> {
+    let (centers, rest) = circles.as_chunks::<2>();
+    if !rest.is_empty() { return Err(InkError::Truncated); }
+    Ok(memokeep_ink::geometry::hit_path(&decode(bytes)?, centers, tolerance))
+}
+
 /// 橡皮擦：没擦到返回 `None`；擦到返回剩下的几段（可能为空）。
 pub fn erase_bytes(bytes: &[u8], cx: f64, cy: f64, r: f64) -> Result<Option<Vec<Encoded>>, InkError> {
     erase_path(bytes, &[cx, cy], r)
