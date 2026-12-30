@@ -17,9 +17,14 @@ const point = (x, y) => ({ x, y });
 const a = point(20, 30), b = point(140, 120);
 test('工具栏与社区入口注册编辑工具，普通笔保持默认入口', () => {
   for (const key of ['shape', 'lasso', 'text', 'pen']) assert.ok(ns.toolbarMarkup().includes('data-tool="' + key + '"'));
+  const ruler = ns.toolbarMarkup().match(/<button\b[^>]*data-act="ruler"[^>]*>/)?.[0];
+  assert.match(ruler, /aria-label="直尺"/);
+  assert.match(ruler, /aria-pressed="false"/);
+  assert.doesNotMatch(ruler, /data-tool=/);
   for (const name of ['../index.html', 'playground.html']) {
     const s = fs.readFileSync(path.join(dir, name), 'utf8');
     assert.match(s, /canvas-edit-tools\.js[\s\S]+canvas-editor\.js/);
+    assert.match(s, /canvas-ruler-model\.js[\s\S]+canvas-ruler\.js[\s\S]+canvas-editor\.js/);
   }
 });
 test('图形支持反向拖拽、闭合、等距虚线、箭头和点击取消', () => {
@@ -194,12 +199,17 @@ test('前一笔的美化任务已排队时，后一笔仍须等新的停笔计�
 });
 
 function penEdits() {
+  const dom = { created: 0, replaced: 0, writes: 0 };
   const node = () => ({
     classList: { toggle() {}, remove() {} },
     addEventListener(name, handle) { this[name] = handle; }, querySelector() { return this; },
-    append() {}, setAttribute() {}, replaceChildren() {}, insertAdjacentHTML() {},
+    style: {}, attrs: {}, children: [], get firstChild() { return this.children[0]; },
+    append(...children) { this.children.push(...children); }, insertAdjacentHTML() {},
+    setAttribute(key, value) { dom.writes++; this.attrs[key] = String(value); },
+    replaceChildren(...children) { dom.replaced++; this.children = children; },
   });
-  const context = vm.createContext({ clearTimeout, setTimeout, document: { createElement: node, createElementNS: node } });
+  const context = vm.createContext({ clearTimeout, setTimeout,
+    document: { createElement: node, createElementNS() { dom.created++; return node(); } } });
   for (const file of ['tools', 'canvas-viewport', 'canvas-edit-tools']) {
     vm.runInContext(fs.readFileSync(path.join(dir, file + '.js'), 'utf8'), context);
   }
@@ -209,7 +219,7 @@ function penEdits() {
   const tools = { tool: 'lasso', natural: { auto: true, strength: 50 } };
   let bar, pending = Promise.resolve(), id = 1;
   const ctx = {
-    root: { append(svg, el) { bar = el; } }, sessions: api.createSessions(),
+    root: { append(svg, el) { dom.svg = svg; bar = el; } }, sessions: api.createSessions(),
     view: { x: 0, y: 0, z: 1 }, local: e => e, toWorld: p => p,
     visible: [...cache.values()], cache, overview: { get: (key, version) => full.get(key)?.element.version === version && full.get(key) },
     enqueue: fn => (pending = pending.then(fn)), newId: () => String(++id), nextVersion: () => id,
@@ -224,7 +234,7 @@ function penEdits() {
   const edit = api.mountEditTools(ctx, tools, null, list => list.map(element => ({ element })));
   const click = id => bar.click({ target: { closest: () => ({ dataset: { edit: id } }) } });
   return {
-    ctx, tools, element, full, writes, history, edit, click, wait: () => pending,
+    ctx, tools, element, full, writes, history, edit, click, dom, wait: () => pending,
     select() {
       click('rect');
       edit.down({ pointerId: 1 }, a);
@@ -233,6 +243,51 @@ function penEdits() {
     },
   };
 }
+
+test('套索和图形选框同步更新移动、缩放和旋转，复用 SVG，取消后复位', () => {
+  const { ctx, tools, element, edit, dom } = penEdits();
+  ctx.view = { x: 4, y: 10, z: 2 };
+  ctx.toWorld = p => point((p.x - 4) / 2, (p.y - 10) / 2);
+  element.bounds = { minX: 10, minY: 15, maxX: 110, maxY: 65 };
+  const start = (x, y) => edit.down({ pointerId: 1 }, point(x, y));
+  const move = (x, y) => edit.move({ pointerId: 1, x, y });
+  for (const tool of ['lasso', 'shape']) {
+    tools.tool = tool;
+    edit.selectElements([element]);
+    const { created, replaced, writes } = dom;
+    const center = dom.svg.firstChild, [body, label] = center.children;
+    const rect = body.firstChild;
+    assert.equal(center.attrs.transform, 'translate(124 90)');
+    start(124, 90);
+    for (let i = 1; i <= 30; i++) move(124 + i, 90 + i);
+    assert.equal(center.attrs.transform, 'translate(154 120)');
+    assert.equal(dom.writes - writes, 30, '每次平移只更新一次变换');
+    ctx.sessions.cancelAll();
+    assert.equal(center.attrs.transform, 'translate(124 90)');
+    start(224, 140);
+    move(264, 180);
+    assert.equal(center.attrs.transform, 'translate(144 110)');
+    assert.equal(rect.attrs.width, '240');
+    assert.equal(rect.attrs.height, '140');
+    move(24, 40);
+    assert.equal(rect.attrs.width, '28');
+    assert.equal(rect.attrs.height, '28');
+    ctx.sessions.cancelAll();
+    start(124, 12);
+    move(202, 90);
+    assert.equal(body.attrs.transform, 'rotate(90.00)');
+    assert.equal(label.textContent, '90°');
+    move(46, 90);
+    assert.equal(label.textContent, '-90°');
+    edit.move({ pointerId: 1, type: 'pointercancel', x: 46, y: 90 }, true);
+    assert.equal(body.attrs.transform, 'rotate(0.00)');
+    assert.equal(label.textContent, '');
+    assert.equal(dom.created, created);
+    assert.equal(dom.replaced, replaced);
+    edit.reset();
+    assert.equal(dom.svg.children.length, 0);
+  }
+});
 
 test('停笔前快速平移，整板中仍存在的笔迹可自动美化，撤销和换版的笔迹不复活', async () => {
   for (const state of ['offscreen', 'undone', 'replaced']) {

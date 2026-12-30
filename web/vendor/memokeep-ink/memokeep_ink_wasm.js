@@ -199,6 +199,42 @@ export class StrokeStyle {
         return ret;
     }
     /**
+     * @param {number} value
+     */
+    set contrast(value) {
+        wasm.strokestyle_set_contrast(this.__wbg_ptr, value);
+    }
+    /**
+     * @param {number} value
+     */
+    set pattern(value) {
+        wasm.strokestyle_set_pattern(this.__wbg_ptr, value);
+    }
+    /**
+     * @param {number} value
+     */
+    set sharpness(value) {
+        wasm.strokestyle_set_sharpness(this.__wbg_ptr, value);
+    }
+    /**
+     * @param {number} value
+     */
+    set streamline(value) {
+        wasm.strokestyle_set_streamline(this.__wbg_ptr, value);
+    }
+    /**
+     * @param {number} value
+     */
+    set waveHeight(value) {
+        wasm.strokestyle_set_waveHeight(this.__wbg_ptr, value);
+    }
+    /**
+     * @param {number} value
+     */
+    set waveWidth(value) {
+        wasm.strokestyle_set_waveWidth(this.__wbg_ptr, value);
+    }
+    /**
      * @returns {number}
      */
     get tool() {
@@ -358,6 +394,33 @@ export function eraseStroke(bytes, cx, cy, r) {
 export function formatVersion() {
     const ret = wasm.formatVersion();
     return ret;
+}
+
+/**
+ * 整笔擦除：只解码一次，测试所有圆心 `x0, y0, x1, y1, …`。
+ * @param {Uint8Array | number[]} bytes
+ * @param {Float64Array | number[]} circles
+ * @param {number} tolerance
+ * @returns {boolean}
+ */
+export function hitPath(bytes, circles, tolerance) {
+    const val3 = +tolerance;
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArrayF64ToWasm0(circles, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.hitPath(ptr0, len0, ptr1, len1, val3);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
 }
 
 /**

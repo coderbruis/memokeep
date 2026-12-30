@@ -20,6 +20,8 @@ function toolbar(saved, supported = true, inkModel, readOnly = false) {
   const nodes = new Map(), messages = [];
   const $ = selector => {
     if (!nodes.has(selector)) nodes.set(selector, {
+      style: { setProperty() {} }, classList: { toggle() {} },
+      children: Array.from({ length: 3 }, () => ({ dataset: {}, classList: { toggle() {} } })),
       addEventListener(type, handler) { this[type] = handler; }, querySelectorAll: () => [],
       querySelector(child) { return $(selector + ' ' + child); },
     });
@@ -28,7 +30,7 @@ function toolbar(saved, supported = true, inkModel, readOnly = false) {
   $('[data-font-sample]').firstElementChild = { style: {} };
   let pens = saved, idle = true;
   const tools = api.mountToolbar({
-    root: { querySelector: $ }, recognizeHandwriting: supported ? () => {} : undefined,
+    root: Object.assign($('root'), { querySelector: $, closest: () => null }), recognizeHandwriting: supported ? () => {} : undefined,
     store: { inkModel }, readOnly, idle: () => idle, toast: message => messages.push(message),
     readJson: (key, fallback) => key === 'memokeep.canvas.pens' ? structuredClone(pens) : fallback,
     writeJson(key, value) { assert.equal(key, 'memokeep.canvas.pens'); pens = structuredClone(value); },
@@ -81,7 +83,7 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   const v = toolbar({ ...preset, natural: { auto: false, strength: 77, mode: 'natural' } });
   assert.equal(v.tools.natural.auto, false);
   v.input('auto', true);
-  assert.deepEqual(v.saved().natural, { auto: true, autoShape: false, strength: 77, font: 'hand', dynamicBold: false, uniform: false, language: 'auto', snap: 50 });
+  assert.deepEqual(v.saved().natural, { auto: true, autoShape: false, strength: 77, font: 'wenkai-lite', dynamicBold: false, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, language: 'auto', snap: 80 });
   v.click({ wordFont: 'serif' });
   assert.equal(v.$('[data-font-sample]').firstElementChild.style.fontFamily, 'Georgia');
   v.click({ wordLanguage: 'zh' });
@@ -94,7 +96,7 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   assert.equal(prefs.ballpoint.size, 1.1);
   assert.equal(prefs.current, 'ballpoint');
   const reopened = toolbar(prefs);
-  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, autoShape: false, strength: 77, font: 'serif', dynamicBold: true, uniform: true, language: 'zh', snap: 0 });
+  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, autoShape: false, strength: 77, font: 'serif', dynamicBold: true, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, language: 'zh', snap: 0 });
 });
 
 test('实时图形美化独立于字迹美化，切换后重开保留设置', () => {
@@ -121,7 +123,7 @@ test('没有识别能力时仍可调强度，不覆盖识别偏好', () => {
   const { tools } = toolbar({ natural: { mode: 'invalid', language: 'invalid', snap: 120, strength: 0 } });
   assert.equal(tools.natural.auto, false);
   assert.equal(tools.natural.language, 'auto');
-  assert.equal(tools.natural.snap, 50);
+  assert.equal(tools.natural.snap, 80);
   assert.equal(tools.natural.strength, 50);
 });
 

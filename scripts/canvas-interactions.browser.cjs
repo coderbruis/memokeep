@@ -24,7 +24,7 @@ async function checkToolbarDock(page) {
     return { board, root };
   });
   try {
-    for (const width of [507, 320, 1536, 507]) {
+    for (const width of [507, 320, 428, 490, 1536, 2048, 507]) {
       await page.setViewportSize({ width, height: 768 });
       await board.evaluate(async ({ root }) => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -34,10 +34,27 @@ async function checkToolbarDock(page) {
           if (pen.right > bar.left - 11 || pen.top >= bar.bottom) throw Error('宽屏笔栏未与顶栏并排');
         } else {
           if (pen.top < bar.bottom + 11) throw Error('横向笔栏与顶栏重叠 ' + innerWidth);
-          if (Math.abs(pen.left + pen.right - area.left - area.right) > 1) throw Error('分屏笔栏未居中 ' + innerWidth);
+          const checkCenter = () => {
+            const r = rect('.mkc-toolbar');
+            if (Math.abs(r.left + r.right - area.left - area.right) > 1) throw Error('分屏笔栏未居中 ' + innerWidth);
+          };
+          checkCenter();
+          if (innerWidth === 1536) {
+            const toggle = root.querySelector('.mk-canvas-labels-toggle');
+            for (let i = 0; i < 2; i++) {
+              toggle.click();
+              await new Promise(requestAnimationFrame);
+              checkCenter();
+            }
+          }
         }
         if (pen.left < area.left || pen.right > area.right || rect('.mkc-tray').width < rect('.mkc-tray .mkc-pen').width)
           throw Error('分屏笔栏超出画布或无法选笔 ' + innerWidth);
+        for (const selector of ['[data-act=ruler]', '.mkc-image-btn', '.mkc-eraser-btn', '.mkc-cur']) {
+          const r = rect(selector);
+          if (r.width && (r.left < pen.left || r.right > pen.right || r.top < pen.top || r.bottom > pen.bottom))
+            throw Error('工具超出笔栏 ' + selector + ' ' + innerWidth);
+        }
       });
     }
   } finally {
@@ -200,14 +217,16 @@ for (const engine of [webkit, chromium]) {
     await page.evaluate(async () => {
       const C = window.MemoKeepCanvas, root = document.querySelector('#board'), store = C.createMemoryCanvasStore();
       const bounds = { minX: 100, minY: 100, maxX: 270, maxY: 220 };
-      let revision = 1;
+      let revision = 1, failed = false;
       store.queryViewport = async (id, area) => {
-        if (area.maxX - area.minX === C.PAGE_W) throw Error('snapshot unavailable');
+        if (area.minX > 0) { failed = true; throw Error('snapshot unavailable'); }
         const note = { v: 1, style: 'textbox', text: 'v' + revision, w: 170, h: 120 };
         return [{ elementId: 'label', version: revision + '@remote', z: '1', kind: C.NOTE_KIND,
           bounds, payload: new TextEncoder().encode(JSON.stringify(note)) }];
       };
-      const editor = C.mountCanvasEditor(root, { store, ink: C.canvasInk(), canvasId: 'fallback', readOnly: true });
+      // 单页已被首屏覆盖，不再单独读整板。让第二页的后台补读失败，核对回退路径。
+      const editor = C.mountCanvasEditor(root, { store, ink: C.canvasInk(), canvasId: 'fallback', readOnly: true,
+        layout: { pages: [[0, 0], [1, 0], [2, 0]] } });
       async function expectText(value) {
         const until = performance.now() + 1500;
         while (root.querySelector('.mkc-note textarea')?.value !== value) {
@@ -217,6 +236,8 @@ for (const engine of [webkit, chromium]) {
       }
       try {
         await expectText('v1');
+        await new Promise(requestAnimationFrame);
+        if (!failed) throw Error('没有模拟到后台补读失败');
         revision++;
         editor.locate({ bounds });
         await expectText('v2');
@@ -1037,6 +1058,8 @@ for (const engine of [webkit, chromium]) {
       check(targetAtWord() === get('[data-note=word]'), '正常模式无法点选识别词');
       click('[data-tool=eraser]');
       check(targetAtWord() === get('.mkc-wet'), '美化后的文字挡住了橡皮起笔');
+      // 橡皮模式会跨画布保留，前面的圈擦用例结束后显式切回笔画擦。
+      click('[data-mode=stroke]');
       const eraseWord = async () => {
         pen('down', wx, wy); pen('up', wx, wy);
         await flush(); await frame();
@@ -1066,7 +1089,7 @@ for (const engine of [webkit, chromium]) {
       check(targetAtWord() === get('[data-note=word]'), '切回笔后不能点选识别词');
       click('[data-note=word]'); click('[data-format=restore]'); await flush(); await frame();
       check(bytes(await wordRows()) === bytes(originals) && calls === 1, '重开恢复原迹后字节变化或重复识别');
-      confidence = .75;
+      confidence = .71;
       penPair(600); await flush();
       check(calls === 2 && (await wordRows()).length === 4 && !get('[data-note=word]'), '低置信度处理错误 ' + calls + '/' + (await wordRows()).length);
       confidence = 1;
@@ -1087,6 +1110,7 @@ for (const engine of [webkit, chromium]) {
       for (let i = 0; i < 50 && !get('[data-note=word]'); i++) await pause(10);
       const mixed = bytes(await wordRows());
       click('[data-tool=eraser]');
+      click('[data-mode=stroke]');
       pen('down', 346, 460); pen('move', 346, 640); pen('up', 346, 640);
       await flush();
       check(bytes(await wordRows()) === bytes(typedNotes), '一次划擦未同时清除普通笔迹和识别词');
@@ -1150,6 +1174,8 @@ for (const engine of [webkit, chromium]) {
         check(pixels.data.some((v, i) => i % 4 === 3 && v > 0), '便签笔迹未跟随预取区域');
       }
       checkSticky();
+      // 停稳再放开，检查最终视口。快速抬指会沿当前速度继续平移。
+      await pause(100);
       swipe('up', 660); swipe('up', 760, 2);
       checkWordAt(0, 570); checkWordAt(1, 570);
       checkSticky();
@@ -1273,14 +1299,23 @@ for (const engine of [webkit, chromium]) {
       const style = document.createElement('style');
       style.textContent = '.mkc-toolbar, .mkc-pen-art { transition: none !important; }';
       document.head.append(style);
-      for (const dock of ['left', 'right', 'bottom', 'top']) {
+      for (const [dock, width, height] of [['left', 768, 600], ['right', 768, 600],
+        ['left', 568, 320], ['right', 568, 320], ['bottom', 320, 568], ['top', 390, 844]]) {
         localStorage.setItem('memokeep.canvas.dock', JSON.stringify(dock));
         const vertical = dock === 'left' || dock === 'right';
-        root.style.width = vertical ? '768px' : '390px';
-        root.style.height = vertical ? '600px' : '844px';
+        root.style.width = width + 'px';
+        root.style.height = height + 'px';
         const board = C.mountCanvasEditor(root, { ink, store, canvasId: 'a' });
         const tray = get('.mkc-tray');
         check(get('.mkc-toolbar').classList.contains('vertical') === vertical, dock + ' 停靠错误');
+        const bar = get('.mkc-toolbar').getBoundingClientRect(), area = root.getBoundingClientRect();
+        check(bar.right <= area.right && bar.bottom <= area.bottom, dock + ' 笔栏超出画布');
+        check(tray.offsetWidth >= 34 && tray.offsetHeight >= 32, dock + ' 选笔空间不足');
+        for (const selector of ['[data-act=ruler]', '.mkc-image-btn', '.mkc-eraser-btn', '.mkc-cur']) {
+          const btn = get(selector), box = btn.getBoundingClientRect();
+          check(btn.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+            dock + ' 工具无法触达 ' + selector);
+        }
         for (const button of tray.querySelectorAll('.mkc-pen')) {
           button.click();
           const art = button.querySelector('.mkc-pen-art').getBoundingClientRect();

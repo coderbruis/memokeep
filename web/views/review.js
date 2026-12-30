@@ -206,7 +206,7 @@
       // 知识点和卡片用同一个界面：标题代替问题，要点代替答案。
       $('#reviewDialog').classList.toggle('is-point', isPoint);
       const kind = $('#reviewDialog .rv-kind');
-      if (kind) kind.innerHTML = `<svg aria-hidden="true"><use href="#icon-${isPoint ? 'lightbulb' : 'layers'}"></use></svg>${isPoint ? '知识点' : '卡片'}${runtime.practice ? `<span class="rv-practice-badge">${reviewMode() === 'bedtime' ? '不改排期' : '再练 · 不计入排期'}</span>` : ''}`;
+      if (kind) kind.innerHTML = `<svg aria-hidden="true"><use href="#icon-${isPoint ? 'lightbulb' : 'layers'}"></use></svg>${isPoint ? '知识点' : card.cardType === 'image-occlusion' ? '图片遮挡' : '卡片'}${runtime.practice ? `<span class="rv-practice-badge">${reviewMode() === 'bedtime' ? '不改排期' : '再练 · 不计入排期'}</span>` : ''}`;
       if (isPoint) {
         $('#reviewQuestion').textContent = card.question;
         const answer = $('#reviewAnswer');
@@ -231,7 +231,7 @@
       const sourceText = $('#reviewOpenSource')?.querySelector('.rv-source-label');
       const canvas = card.canvasSource?.canvasId && root.MemoKeepDesktopCanvasCards?.describe(card);
       if (canvas && !canvas.missing) root.MemoKeepDesktopCanvasCards.offerComparison(card, $('#reviewAnswer'), () => leaveToNote(card, true));
-      if (sourceText) sourceText.textContent = canvas ? '定位原图' : isPoint ? '详细' : '出处';
+      if (sourceText) sourceText.textContent = canvas ? canvas.locateLabel : isPoint ? '详细' : '出处';
       $('#reviewDialog .review-card-stage').scrollTop = 0;
       const sourceButton = $('#reviewOpenSource');
       sourceButton.classList.toggle('hidden', canvas ? canvas.missing : !sourceDocument);
@@ -371,7 +371,7 @@
       const item = state.knowledge.itemById(card.knowledgeItemId);
       const documentId = card.cardType === 'point' ? card.pointDocumentId : card.sourceAnchor?.documentId || item?.documentId;
       const canvas = card.canvasSource?.canvasId && root.MemoKeepDesktopCanvasCards?.describe(card);
-      if (canvas?.missing) { showToast('原画布已删除，快照仍可复习'); return; }
+      if (canvas?.missing) { showToast('原画布已删除，卡片仍可复习'); return; }
       if (!canvas && (!documentId || !documentById(documentId))) { showToast('找不到原笔记'); return; }
       closeReviewSourceDrawer();
       runtime.reviewVoice?.reset();

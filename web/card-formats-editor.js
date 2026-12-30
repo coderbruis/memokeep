@@ -91,7 +91,19 @@
     stage.onkeydown=event=>{if(!value.imageOcclusion||isSaving()||!event.key.startsWith('Arrow'))return;event.preventDefault();const q=value.imageOcclusion,delta=(event.shiftKey?10:1)/Math.max(1,image.clientWidth);if(event.key==='ArrowLeft')q.x-=delta;if(event.key==='ArrowRight')q.x+=delta;if(event.key==='ArrowUp')q.y-=delta;if(event.key==='ArrowDown')q.y+=delta;q.x=Math.max(0,Math.min(1-q.w,q.x));q.y=Math.max(0,Math.min(1-q.h,q.y));clamp();paint();notify()};
     section.querySelectorAll('[data-occlusion-key]').forEach(input=>input.onchange=()=>{if(!value.imageOcclusion)return;value.imageOcclusion[input.dataset.occlusionKey]=Number(input.value)/100;clamp();paint();notify()});
     form.closest('dialog').addEventListener('close',()=>{generation++;gesture=null});
-    return { value:currentValue, createReverse:()=>$('cardCreateReverse').checked, validate:()=>formats.validateCardFormat({...currentValue(),question:$('question').value}), reset(card={}) {generation++;autoAnswer=formats.clozeAnswer(card.question||'');value={...formats.normalizeCardFormat(card),imageOcclusion:formats.normalizeOcclusion(card.imageOcclusion)};$('cardFormatType').value=value.cardType;$('cardCreateReverse').checked=false;typeChanged();void showImage(value.imageOcclusion?.reference);}, refresh:options };
+    function reset(card = {}) {
+      generation++;
+      autoAnswer = formats.clozeAnswer(card.question || '');
+      value = { ...formats.normalizeCardFormat(card), imageOcclusion: formats.normalizeOcclusion(card.imageOcclusion) };
+      // 原页胶带由画布制卡时确定，普通的单框编辑器不能修改这组区域。
+      section.hidden = Boolean(card.canvasSource?.tapes);
+      $('cardFormatType').value = value.cardType;
+      $('cardCreateReverse').checked = false;
+      typeChanged();
+      void showImage(section.hidden ? null : value.imageOcclusion?.reference);
+    }
+    return { value: currentValue, createReverse: () => $('cardCreateReverse').checked,
+      validate: () => formats.validateCardFormat({ ...currentValue(), question: $('question').value }), reset, refresh: options };
   }
   root.MemoKeepCardFormatsEditor = { mount };
 })(globalThis);

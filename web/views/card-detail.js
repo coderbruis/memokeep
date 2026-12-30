@@ -71,8 +71,8 @@
         const row = document.createElement('div');
         row.className = `card-detail-anchor${canvas.missing ? ' is-missing' : ''}`;
         row.innerHTML = canvas.missing
-          ? '<span>原画布已删除，快照仍可复习</span>'
-          : '<svg aria-hidden="true"><use href="#icon-canvas"></use></svg><span>画布选区快照</span><button type="button" class="secondary" data-canvas-locate>定位原图</button>';
+          ? '<span>原画布已删除，卡片仍可复习</span>'
+          : `<svg aria-hidden="true"><use href="#icon-canvas"></use></svg><span>${card.canvasSource.tapes ? '原页胶带' : card.canvasSource.nodeId ? '脑图节点' : '画布选区快照'}</span><button type="button" class="secondary" data-canvas-locate>${escapeHtml(canvas.locateLabel)}</button>`;
         row.querySelector('[data-canvas-locate]')?.addEventListener('click', () => {
           $('#cardDetailDialog').close();
           void root.MemoKeepCanvas.locateCard(card);

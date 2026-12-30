@@ -68,8 +68,8 @@ function bindPlainTextNoteEditor(doc) {
   });
   const saveCurrent = async () => {
     if (!current()) return true;
-    const value = snapshot();
-    if (!value.title) {
+    const input = snapshot();
+    if (!input.title) {
       const tab = editorTab();
       if (tab) tab.saveError = '文件名称不能为空';
       applicationShell.actions.showToast('文件名称不能为空', true); title.focus(); return false;
@@ -78,6 +78,9 @@ function bindPlainTextNoteEditor(doc) {
     try { await (application.persistence.transactNote || application.persistence.transact)(data => {
       const existing = data.documents.find(doc => doc.id === id), previous = existing || draft?.draftDocument;
       if (!previous) throw new Error('文件已不存在');
+      const value = existing ? mergeWindowData(saved, input, {
+        ...saved, title: previous.title, content: String(previous.content || ''), tagIds: normalizeNoteTagIds(previous.tagIds)
+      }) : input;
       const timestamp = new Date().toISOString();
       const versions = previous?.metadata?.versions || [];
       const changed = previous && (previous.title !== value.title || previous.content !== value.content);
@@ -96,7 +99,15 @@ function bindPlainTextNoteEditor(doc) {
     const tab = editorTab();
     if (tab) delete tab.saveError;
     if (draft) { delete draft.draftDocument; delete draft.draftBaseline; draft.dirty = false; }
-    if (current()) { saved = structuredClone(value); renderHistory(); applicationShell.actions.updateNoteWindowTitle(); }
+    if (current()) {
+      saved = input;
+      const latest = applicationShell.actions.documentById(id);
+      if (latest && (latest.title !== input.title || latest.content !== input.content)) {
+        if (matches(input, snapshot())) applicationShell.actions.renderLibraries();
+        else applicationShell.actions.showToast('其他窗口已更新笔记，已保留当前输入。');
+      } else renderHistory();
+      applicationShell.actions.updateNoteWindowTitle();
+    }
     applicationShell.actions.renderSidebarKnowledgeTree();
     applicationShell.actions.refreshLearningTools?.();
     if (applicationShell.state.persistence.sharedDataRefreshPending) await application.persistence.refresh();

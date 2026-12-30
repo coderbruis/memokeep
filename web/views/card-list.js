@@ -36,7 +36,8 @@
       // 和来源笔记同名的标签不重复显示。
       const tags = (card.tags || []).filter(tag => tag !== source);
       const weakPoints = root.MemoKeepPointRecall?.weakCount(card) || 0;
-      const answer = isPoint ? String(card.answer || '').replace(/\*\*/g, '').split('\n').filter(Boolean).join(' · ') : summary(card.answer);
+      const answer = card.canvasSource?.tapes?.length ? `图片遮挡 · ${card.canvasSource.tapes.length} 处` :
+        isPoint ? String(card.answer || '').replace(/\*\*/g, '').split('\n').filter(Boolean).join(' · ') : summary(card.answer);
       return `
         <tr class="card-table-row ${isSelected ? 'selected' : ''}" data-card-row="${escapeHtml(card.id)}" tabindex="0" aria-label="${card.canvasSource ? '查看' : '编辑'}卡片：${question}">
           <td class="card-select-cell"><input type="checkbox" data-select-card="${escapeHtml(card.id)}" ${isSelected ? 'checked' : ''} aria-label="选择卡片：${question}"></td>

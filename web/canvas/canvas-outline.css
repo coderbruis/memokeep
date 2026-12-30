@@ -1,0 +1,92 @@
+/* 导航抽屉独立滚动，不遮挡抽屉外的书写区。 */
+.mkc .mkc-outline {
+  --nav-accent: var(--accent, #a63a2b);
+  --nav-soft: color-mix(in srgb, var(--nav-accent) 10%, transparent);
+  --nav-border: rgba(15,23,42,.08);
+  position: absolute; z-index: 5; width: 304px; max-width: calc(100% - 28px);
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  background: rgba(255,255,255,.95); color: #1e2430; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
+  border: 1px solid var(--nav-border); border-radius: 22px;
+  box-shadow: 0 22px 54px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.05);
+}
+.mkc .mkc-outline[hidden] { display: none; }
+.mkc .mkc-outline button {
+  display: flex; align-items: center; justify-content: center; flex: none; gap: 6px;
+  min-width: 0; min-height: 0; line-height: 1.35; border-radius: 11px; touch-action: pan-y;
+}
+.mkc-outline-head { padding: 10px 14px; border-bottom: 1px solid var(--nav-border); }
+.mkc-outline-head > div { display: flex; align-items: center; gap: 6px; }
+.mkc-outline-head strong { flex: 1; font-size: 15px; font-weight: 800; }
+.mkc-outline-head span { color: #64748b; font-size: 11.5px; }
+.mkc-outline-head [data-outline-action="close"] { width: 32px; height: 32px; margin-right: -6px; }
+.mkc-outline .mkc-ico { width: 16px; height: 16px; }
+.mkc-outline-head .mkc-outline-tabs { margin-top: 7px; background: rgba(15,23,42,.06); padding: 3px; border-radius: 10px; gap: 2px; }
+.mkc .mkc-outline-tabs button { flex: 1; border-radius: 8px; font-size: 12px; font-weight: 700; height: 29px; color: #64748b; white-space: nowrap; }
+.mkc .mkc-outline-tabs button[aria-pressed=true] { background: #fff; color: #1e2430; box-shadow: 0 1px 4px rgba(15,23,42,.08); }
+.mkc-outline-body {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 10px 12px 14px;
+  gap: 8px; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.mkc-outline-body > * { flex: none; }
+.mkc-outline-map { position: relative; height: 198px; overflow: hidden; border: 1px solid var(--nav-border); border-radius: 14px; background: #eef2f6; }
+.mkc .mkc-outline-map .mkc-outline-tile {
+  position: absolute; overflow: hidden; flex-direction: column; align-items: flex-start; justify-content: space-between;
+  border-radius: 6px; background: #fffdf7; box-shadow: inset 0 0 0 1px rgba(15,23,42,.15); gap: 0;
+  padding: 4px 5px; font-size: 9.5px; font-weight: 700; color: #475569; transition: box-shadow .16s, background .16s;
+}
+.mkc .mkc-outline-map .mkc-outline-tile.on {
+  background: #fff; color: var(--nav-accent); box-shadow: inset 0 0 0 1.5px currentColor, 0 0 0 3px var(--nav-soft); z-index: 1;
+}
+.mkc-outline-map small { font-size: 8.5px; font-weight: 600; color: #64748b; }
+.mkc-outline-pin { position: absolute; top: 3px; right: 4px; color: #e99a10; font: normal 9px/1 sans-serif; }
+.mkc-outline-dot { position: absolute; bottom: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--nav-accent); box-shadow: 0 0 0 1px #fff; }
+.mkc .mkc-outline-map .small { padding: 2px; font-size: 8px; border-radius: 3px; }
+.mkc-outline-map .small .mkc-outline-pin { right: 1px; top: auto; bottom: 2px; }
+.mkc-outline-map .small .mkc-outline-dot { left: 2px; bottom: 2px; width: 5px; height: 5px; }
+.mkc .mkc-outline-map .tiny { padding: 0; border-radius: 1px; }
+.mkc .mkc-outline-map .tiny.on { background: var(--nav-accent); }
+.mkc-outline-map .tiny i { display: none; }
+.mkc-outline-expand { display: flex; align-items: center; gap: 5px; color: #64748b; font-size: 12px; }
+.mkc .mkc-outline-expand button, .mkc .mkc-outline-body [data-outline-action=add] {
+  padding: 6px; font-size: 12px; font-weight: 700; background: var(--nav-soft); color: var(--nav-accent);
+}
+.mkc .mkc-outline-expand button { flex: 1; }
+.mkc-outline-expand span { margin: 0 4px; }
+.mkc-outline-row, .mkc-outline-entry { display: flex; align-items: center; color: #334155; border-radius: 11px; }
+.mkc-outline-row { background: #fff; border: 1px solid var(--nav-border); }
+.mkc .mkc-outline .mkc-outline-page, .mkc .mkc-outline .mkc-outline-jump {
+  flex: 1; align-items: flex-start; flex-direction: column; padding: 8px 0 8px 10px; gap: 2px; text-align: left;
+}
+.mkc-outline-row b, .mkc-outline-entry b { overflow-wrap: anywhere; font-weight: 700; }
+.mkc-outline-row b { font-size: 12.5px; }
+.mkc-outline-row small, .mkc-outline-entry small { font-size: 11px; color: #64748b; white-space: nowrap; }
+.mkc-outline-row.on, .mkc-outline-entry.on { background: var(--nav-soft); border-color: var(--nav-accent); }
+.mkc .mkc-outline-row .mkc-outline-star, .mkc .mkc-outline-entry .mkc-outline-action { width: 38px; height: 38px; color: #8190a3; }
+.mkc .mkc-outline-row .mkc-outline-star { font-size: 17px; color: #c1cede; }
+.mkc .mkc-outline-row .mkc-outline-star[aria-pressed=true] { color: #ee9d0b; }
+.mkc .mkc-outline-row .mkc-outline-star:disabled { opacity: 1; }
+.mkc .mkc-outline .mkc-outline-jump { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding-right: 6px; }
+.mkc-outline-entry.on { color: var(--nav-accent); }
+.mkc-outline-entry b::before { content: '▸ '; }
+.mkc-outline-entry.child { padding-left: 16px; }
+.mkc-outline-entry.child b::before { content: '· '; }
+.mkc-outline-empty { margin: 14px 8px; text-align: center; color: #64748b; line-height: 1.7; }
+.mkc-outline-form { display: grid; gap: 12px; padding: 6px 2px; }
+.mkc-outline-form label { display: grid; gap: 5px; color: #475569; font-size: 12px; }
+.mkc-outline-form input, .mkc-outline-form select {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 8px; border-radius: 9px;
+  height: 38px; border: 1px solid #d8dee7; background: #fff; color: #1e2430; font: inherit; font-size: 16px;
+}
+.mkc-outline-form > div { display: flex; gap: 8px; }
+.mkc .mkc-outline-form button { flex: 1; padding: 9px; background: #eff2f6; font-weight: 600; }
+.mkc .mkc-outline-form [type=submit] { color: #fff; background: var(--nav-accent); }
+.mkc .mkc-outline-form [data-outline-action=remove] { color: #be3444; background: transparent; }
+@media (hover:hover) {
+  .mkc .mkc-outline button:not(:disabled):hover { color: var(--nav-accent); background: var(--nav-soft); }
+  .mkc .mkc-outline-map .mkc-outline-tile:hover { box-shadow: inset 0 0 0 1px var(--nav-accent); background: #fff; }
+}
+@media (pointer:coarse) {
+  .mkc .mkc-outline-tabs button, .mkc .mkc-outline-expand button { height: 34px; }
+  .mkc .mkc-outline .mkc-outline-star { height: 44px; width: 44px; }
+}

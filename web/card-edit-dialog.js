@@ -6,7 +6,7 @@ const MemoKeepCardEditor = (() => {
     const $ = id => document.getElementById(id);
     const dialog = $('cardDialog'), form = $('cardForm');
     const fields = ['question', 'answer', 'cardLibrary', 'cardNotebookSelect', 'cardTags'];
-    let baseline = '', saving = false, preview = false, source = '', sourceName = '';
+    let baseline = '', saving = false, preview = false, source = '', sourceName = '', tapeSource;
     let pendingImages = 0, imageGeneration = 0, selectedImage = null, selectedField = null, replaceImage = null;
     const editors = {};
     const draftImages = new Set();
@@ -81,6 +81,7 @@ const MemoKeepCardEditor = (() => {
       root.addEventListener('click', event => {
         deselect();
         if (event.target.tagName !== 'IMG') return;
+        if (tapeSource && event.target.dataset.canvasSnapshot) return ReviewPresentation.enlarge(event.target);
         selectedImage = event.target; selectedField = id; selectedImage.classList.add('is-selected');
         size.value = selectedImage.dataset.width || 48; imageTools.hidden = false;
         root.parentElement.querySelector('.ce-field-head').appendChild(imageTools);
@@ -201,7 +202,7 @@ const MemoKeepCardEditor = (() => {
       $('cardTagDraft').value = ''; renderTags(); status();
     }
     function renderPreview() {
-      const card = { question: $('question').value.trim() || '未填写问题', answer: $('answer').value.trim(), ...(formats?.value() || {}) };
+      const card = { question: $('question').value.trim() || '未填写问题', answer: $('answer').value.trim(), canvasSource: tapeSource, ...(formats?.value() || {}) };
       ReviewPresentation.renderContent($('cardPreviewQuestion'), card.question, card);
       $('cardPreviewSource').textContent = sourceName ? `来源：${sourceName}` : '手动创建';
       ReviewPresentation.renderAnswer($('cardPreviewAnswer'), card.answer, card);
@@ -275,6 +276,7 @@ const MemoKeepCardEditor = (() => {
       draftImages.clear();
     }, format: () => ({ ...(formats?.value() || {}), createReverse: formats?.createReverse() || false }), validate, setSaving, error, get saving() { return saving; }, reset(info) {
       closeLibraryPicker(); updateLibraryLabel();
+      tapeSource = info.card?.canvasSource?.tapes ? info.card.canvasSource : null;
       imageGeneration++; loadEditors(); expandSettings(Boolean(info.card?.cardType && info.card.cardType !== 'qa'));
       formats?.reset(info.card || {});
       setSaving(false); error(''); $('cardTagDraft').value = ''; $('cardTags').value = tags().join(', '); baseline = values();

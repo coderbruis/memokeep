@@ -63,6 +63,13 @@
         await transact(candidate => {
           const existingCard = candidate.cards.find(card => card.id === cardId);
           if (cardId && !existingCard) throw new Error('卡片已不存在');
+          if (existingCard?.canvasSource?.tapes) {
+            const snapshot = root.MemoKeepCanvasCards.snapshotId(existingCard);
+            if (!snapshot || root.MemoKeepCanvasCards.snapshotId(fields) !== snapshot ||
+                fields.imageOcclusion?.reference !== existingCard.imageOcclusion?.reference || createReverse) {
+              throw new Error('请保留胶带卡的原始快照和遮挡区域。');
+            }
+          }
           previousCard = existingCard && structuredClone(existingCard);
           if (fields.cardFolderId && !candidate.cardFolders.some(folder=>folder.id===fields.cardFolderId)) throw new Error('目录已不存在，请重新选择');
           if (fields.cardFolderId && candidate.cards.some(card=>card.id!==cardId && cardFolderId(card)===fields.cardFolderId && samePrompt(card,fields))) throw new Error('这个目录中已存在相同题目');

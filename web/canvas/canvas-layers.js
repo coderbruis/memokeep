@@ -3,6 +3,10 @@
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
   const MAX_LAYERS = 32, NAME_MAX = 20, MARK = '~L~';
+  // 批注仍是普通笔画。用层级键标识，沿用原有的擦除、分段、恢复和跨端存储。
+  const ANNOTATION = '~M~';
+  NS.isMindAnnotation = e => e?.kind === 'stroke' && typeof e.z === 'string' && e.z.includes(ANNOTATION);
+  const rank = e => e.kind === 'note' ? 2 : Number(NS.isMindAnnotation(e));
   const defaults = [
     { id: 'fix', name: '订正', visible: true, locked: false },
     { id: 'answer', name: '作答', visible: true, locked: false },
@@ -35,7 +39,7 @@
     return list;
   }
 
-  function createCanvasLayers(layout) {
+  function createCanvasLayers(layout, currentLayout) {
     let list, index, fallback, active = 'answer';
     function install(next) {
       list = next;
@@ -60,8 +64,8 @@
     }
     // 只存每个图层一条记录。保存队列可能还在用上一份布局，不能原地修改。
     function change(next) {
-      const json = JSON.stringify({ pages: [[0, 0]], anchors: [], ...layout, ...layoutFields(next) });
-      if (new TextEncoder().encode(json).length > 64 * 1024) return false;
+      const current = currentLayout ? currentLayout() : { pages: [[0, 0]], anchors: [], ...layout };
+      if (!NS.canExtendLayout(current, { ...current, ...layoutFields(next) })) return false;
       install(next);
       return true;
     }
@@ -95,13 +99,13 @@
       get active() { return active; },
       get writable() { return writable(); },
       replace, idOf, nameError,
-      stamp: z => active === 'answer' ? z : z + MARK + active,
+      stamp: (z, annotation = false) => z + (annotation ? ANNOTATION : '') + (active === 'answer' ? '' : MARK + active),
       isVisible: element => list[index.get(idOf(element))].visible,
       canEdit: element => writable() && idOf(element) === active,
       aboveActive: element => index.get(idOf(element)) < index.get(active),
       // 编辑时同层便签浮在笔迹上方，锁定、切层与导出时也保持相同遮挡关系。
       compare: (a, b) => index.get(idOf(b)) - index.get(idOf(a)) ||
-        Number(a.kind === 'note') - Number(b.kind === 'note') || NS.byLayer(a, b),
+        rank(a) - rank(b) || NS.byLayer(a, b),
       select(id) {
         if (!index.has(id) || id === active) return false;
         active = id;

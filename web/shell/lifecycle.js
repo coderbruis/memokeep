@@ -1,16 +1,20 @@
 (function expose(root) {
   function createLifecycle({ state, config, actions, env }) {
-    function normalize(input = {}) {
+    function normalize(input = {}, { defaultsFrom } = {}) {
+      // Comparing snapshots must not turn regenerated legacy timestamps into edits.
+      const previous = rows => rows && new Map(rows.map(row => [row.id, row]));
+      const cards = previous(defaultsFrom?.cards), memos = previous(defaultsFrom?.memos);
       const migratedCards = Array.isArray(input.cards) ? input.cards.map(card => ({
         ...(Object.prototype.hasOwnProperty.call(card,'cardFolderId') ? {cardFolderId:card.cardFolderId || null} : {}),
         ...Object.fromEntries(['cardType','imageOcclusion','reverseOf','splitFrom','source','favorite','pointKey','pointDocumentId','pointOrphan','pointOptIn','pointHeading','sourceAnchor','canvasSource','sourceAnchorDismissed','pointRecall','recallNote','hardMark','splitHintDismissed','extensions','keyPoints','criteria','formatExtensions','clozeText','blankIndex','clozeGroupId'].filter(key => Object.hasOwn(card, key)).map(key => [key, env.structuredClone(card[key])])),
         id: card.id || config.uid(), knowledgeBaseId: card.knowledgeBaseId || null, knowledgeItemId: card.knowledgeItemId || null, cardNotebookId: card.cardNotebookId || null,
         question: card.question || '', answer: card.answer || '', direction: card.direction || 'forward', tags: card.tags || [],
-        status: card.status || 'active', dueAt: Number(card.dueAt || config.now()), lastReviewedAt: card.lastReviewedAt || null,
+        status: card.status || 'active', dueAt: Number(card.dueAt || cards?.get(card.id)?.dueAt || config.now()), lastReviewedAt: card.lastReviewedAt || null,
         reviewCount: Number(card.reviewCount ?? card.reviews ?? 0), lapseCount: Number(card.lapseCount || 0),
         strength: Number(card.strength || 0), schedulerVersion: card.schedulerVersion || 'mvp-1', schedulerData: card.schedulerData || {},
         schedulerResetAt: card.schedulerResetAt || null,
-        createdAt: card.createdAt || new Date().toISOString(), updatedAt: card.updatedAt || new Date().toISOString()
+        createdAt: card.createdAt || cards?.get(card.id)?.createdAt || new Date().toISOString(),
+        updatedAt: card.updatedAt || cards?.get(card.id)?.updatedAt || new Date().toISOString()
       })) : [];
       const normalizedMemos = Array.isArray(input.memos) ? input.memos.map(memo => ({
         ...Object.fromEntries(['reminder', 'extensions'].filter(key => Object.hasOwn(memo, key)).map(key => [key, env.structuredClone(memo[key])])),
@@ -25,8 +29,8 @@
         completedAt: memo.completedAt || null,
         notifiedFor: memo.notifiedFor || null,
         popupShownFor: memo.popupShownFor || null,
-        createdAt: memo.createdAt || new Date().toISOString(),
-        updatedAt: memo.updatedAt || memo.createdAt || new Date().toISOString()
+        createdAt: memo.createdAt || memos?.get(memo.id)?.createdAt || new Date().toISOString(),
+        updatedAt: memo.updatedAt || memo.createdAt || memos?.get(memo.id)?.updatedAt || new Date().toISOString()
       })).filter(memo => memo.title) : [];
       return {
         ...env.structuredClone(config.defaults), ...input, ...env.normalizeCardWorkspace(input, migratedCards), version: 2,
@@ -43,6 +47,7 @@
               title: String(version.title || document.title || ''),
               content: String(version.content || ''),
               editorMode: ['note', 'text'].includes(version.editorMode) ? version.editorMode : 'card',
+              ...(Array.isArray(version.inlineTagRows) ? { inlineTagRows: env.structuredClone(version.inlineTagRows) } : {}),
               noteContent: String(version.noteContent || ''),
               noteContentInitialized: Boolean(version.noteContentInitialized)
             }))

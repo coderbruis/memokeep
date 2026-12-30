@@ -102,7 +102,7 @@ test('不同工作空间、恢复后的设备和其他画布不会读取原草�
 function boardFixture() {
   const ns = runtime(), handlers = {}, events = [];
   const container = {
-    classList: { add() {} }, addEventListener() {},
+    classList: { add() {}, toggle() {} }, addEventListener() {},
     querySelector(selector) {
       return { cloneNode() {}, replaceWith() {}, setAttribute() {}, addEventListener(type, fn) { handlers[selector] = fn; } };
     },

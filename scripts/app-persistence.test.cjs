@@ -269,6 +269,40 @@ test('a save starting during read prevents stale response/token adoption', async
   assert.equal(h.state.token, 7); assert.deepEqual(h.state.data, seed());
   assert.equal(h.state.refreshPending, true); assert.deepEqual(h.events, []);
 });
+test('a refresh started before a note save cannot repaint an older snapshot after the write completes', async () => {
+  const gate = deferred(), tokens = [];
+  const h = setup({ desktop: {
+    readChanges(token) {
+      tokens.push(token);
+      return tokens.length === 1 ? gate.promise : { patch: { fields: [] }, token: 9 };
+    },
+    writeChanges: async patch => ({ data: patches.applyDataPatch(seed(), patch), token: 9 }),
+  } });
+  const pending = h.refresh();
+  await h.transactNote(data => { data.documents.push({ id: 'new', title: 'added' }); });
+  await settle();
+  gate.resolve({ data: seed(), token: 8 });
+  await pending;
+  assert.deepEqual(tokens, [7, 9]);
+  assert.equal(h.events.includes('before'), false);
+  assert.deepEqual(h.state.data.documents.map(row => row.id), ['note', 'new']);
+  assert.deepEqual(h.state.baseline, h.state.data);
+});
+test('a deferred refresh cannot discard an unsent edit that conflicted during a successful note insertion', async () => {
+  const remote = seed();
+  remote.documents[0].title = 'other window';
+  const h = setup({ desktop: {
+    readChanges: async () => ({ data: clone(remote), token: 9 }),
+    writeChanges: async patch => ({ data: patches.applyDataPatch(remote, patch), token: 9 }),
+  } });
+  h.state.data.documents[0].title = 'unsent';
+  h.state.refreshPending = true;
+  await h.transactNote(data => { data.documents.push({ id: 'new', title: 'added' }); });
+  await settle();
+  assert.equal(h.errors[0]?.[0], 'sync');
+  assert.deepEqual(h.state.data.documents.map(row => row.title), ['unsent', 'added']);
+  assert.equal(h.state.token, null);
+});
 test('an editor becoming dirty during read retains draft and conflict baseline', async () => {
   const gate = deferred(); const h = setup({ desktop: { readChanges: () => gate.promise } });
   const pending = h.refresh(); h.setDirty(true); h.state.data.documents[0].title = 'draft';

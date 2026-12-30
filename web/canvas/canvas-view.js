@@ -46,7 +46,8 @@
     };
     // 直接复用卡片里的缩略图，updatedAt 只记录已成功展示的版本。
     const cards = new Map();
-    let listRun = 0, thumbnailRun = 0, library;
+    let listRun = 0, thumbnailRun = 0, thumbnailObserver, library;
+    let pageVisible = !view.classList.contains('hidden');
 
     view.classList.add('mk-canvas-page');
     view.innerHTML = `
@@ -82,8 +83,14 @@
     let listReady = false;
     const board = NS.createCanvasBoard(view.lastElementChild, {
       store, toast, deviceId: 'desktop', cards: options.cards,
-      onOpen: () => { home.hidden = true; markSidebar(); },
-      onClosed: () => { home.hidden = false; markSidebar(); },
+      onOpen: () => { home.hidden = true; stopThumbnails(); markSidebar(); },
+      onClosed: info => {
+        // 卡片回跳单独读取画布，切到另一张前把已保存的布局同步回侧栏缓存。
+        const listed = canvases.find(c => c.canvasId === info.canvasId);
+        if (listed && listed.generation === info.generation) listed.layout = info.layout;
+        home.hidden = false;
+        markSidebar();
+      },
       onBack: () => refresh(),
       // 编辑页里改名后侧栏跟着变。
       onChange: info => { Object.assign(canvases.find(c => c.canvasId === info.canvasId) || {}, info); renderSidebar(); },
@@ -98,6 +105,7 @@
     async function refresh({ reset = false } = {}) {
       const run = ++listRun;
       if (reset) {
+        stopThumbnails();
         listReady = false;
         for (const card of cards.values()) card.node.remove();
         cards.clear();
@@ -214,7 +222,7 @@
       }
       if (library) library.update(canvases);
       else library = NS.mountCanvasLibrary(home, { store, canvases, state, toast, onOpen: board.openById });
-      loadThumbnails(++thumbnailRun);
+      loadThumbnails(list);
     }
 
     function setMenu(card, anchor) {
@@ -258,12 +266,18 @@
       });
     }
 
-    /** 串行读取有变化的画布，新图准备好后再替换旧图；空画布同样记住版本。 */
-    async function loadThumbnails(run) {
-      for (const info of canvases) {
-        if (run !== thumbnailRun) return;
+    function stopThumbnails() {
+      thumbnailRun++;
+      thumbnailObserver?.disconnect();
+      thumbnailObserver = null;
+    }
+    /** 仅串行读取进入列表可视范围的画布，新图准备好后再替换旧图。 */
+    function loadThumbnails(list) {
+      stopThumbnails();
+      const run = thumbnailRun, jobs = new Map();
+      let filtered = false;
+      for (const info of list) {
         const card = cards.get(info.canvasId);
-        if (!card) continue;
         const layers = JSON.stringify(info.layout?.layers);
         if (card.updatedAt === info.updatedAt && card.layers === layers) continue;
         const { slot } = card;
@@ -273,9 +287,23 @@
           slot.classList.remove('has-image');
           card.updatedAt = null;
         }
-        try {
+        if (card.node.hidden) filtered = true;
+        jobs.set(card.node, { info, card, layers });
+      }
+      if (!jobs.size || !pageVisible || home.hidden) return;
+      let pending = Promise.resolve();
+      function setVisible(node, show) {
+        const job = jobs.get(node);
+        if (!job || run !== thumbnailRun) return;
+        job.visible = show;
+        if (!show || job.queued) return;
+        job.queued = true;
+        pending = pending.then(async () => {
+          const current = () => run === thumbnailRun && job.visible && node.isConnected;
+          if (!current()) return;
+          const { info, card, layers } = job, { slot } = card;
           const data = await NS.collectStrokes(store, NS.canvasInk(), info.canvasId, info.layout);
-          if (run !== thumbnailRun) return;
+          if (!current()) return;
           if (data.bounds) {
             const image = NS.drawThumbnail(doc.createElement('canvas'), data, { width: 400, height: 300, background: null });
             image.className = 'mk-canvas-thumb-image';
@@ -287,7 +315,19 @@
           }
           card.updatedAt = info.updatedAt;
           card.layers = layers;
-        } catch { /* 保留旧图，下次刷新重试。 */ }
+          thumbnailObserver?.unobserve(node);
+          jobs.delete(node);
+        }).catch(() => { /* 保留旧图，下次刷新重试。 */ }).finally(() => { job.queued = false; });
+      }
+      // 列表无需滚动且没有被搜索隐藏的卡片时，直接显示首屏。
+      if (global.IntersectionObserver && (filtered || home.scrollHeight > home.clientHeight)) {
+        thumbnailObserver = new global.IntersectionObserver(entries => {
+          for (const entry of entries) setVisible(entry.target, entry.isIntersecting);
+        }, { root: home });
+      }
+      for (const node of jobs.keys()) {
+        if (thumbnailObserver) thumbnailObserver.observe(node);
+        else setVisible(node, true);
       }
     }
 
@@ -412,9 +452,9 @@
       create,
       flush: () => board.flush(),
       /** 页面显示时调用。 */
-      show: () => (board.current ? undefined : refresh()),
+      show: () => { pageVisible = true; return board.current ? undefined : refresh(); },
       /** 页面隐藏时调用：等写入完成后关闭编辑器。 */
-      hide: () => board.close(),
+      hide: () => { pageVisible = false; stopThumbnails(); return board.close(); },
       get current() { return board.current; },
     };
   }

@@ -127,5 +127,23 @@
 .card-image-lightbox::backdrop { background: #0009; }
 .card-image-lightbox img { display: block; max-width: 100%; max-height: 82dvh; object-fit: contain; margin: 12px auto 0; }
 .card-image-lightbox button { float: right; }
+.cf-tape { overflow: hidden; user-select: none; -webkit-touch-callout: none; }
+.cf-tape > .card-inline-image { margin: 0; pointer-events: none; }
+/* 翻面时让答案替代题图，整页截图不用再向下滚动一张图。 */
+:is(.review-card-center, .review-reading-area):has(#answerArea:not(.hidden)) #reviewQuestion .cf-tape,
+#cardPreviewPanel:has(#cardPreviewAnswerArea:not([hidden])) .cf-tape { display: none; }
+.cf-tape-mask {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font: 600 14px system-ui;
+  background: repeating-linear-gradient(124deg, #ffffff38 0 4px, transparent 4px 14px) #98e3cd;
+  color: #145e53;
+  outline: 1px solid currentColor;
+}
+.cf-tape-mask[data-color="1"] { background-color: #afcff8; color: #265795; }
+.cf-tape-mask[data-color="2"] { background-color: #ffd79e; color: #8b5017; }
+.cf-tape-mask[data-color="3"] { background-color: #d3c2f8; color: #63419a; }
 .review-source-content img[role=button], .card-detail-source-content img[role=button] { cursor: zoom-in; }
 .review-source-content img[role=button]:focus-visible, .card-detail-source-content img[role=button]:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }

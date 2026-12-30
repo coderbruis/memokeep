@@ -32,6 +32,11 @@
         <button type="submit" aria-label="确认添加">${icon('done')}</button>
         <button type="button" data-layer-action="cancel" aria-label="取消添加">${icon('close')}</button>
       </form>
+      <div class="mkc-tape-layer" hidden>
+        <button type="button" data-layer-action="tape" title="胶带自测">${icon('tape')}<span>自测胶带</span></button>
+        <button type="button" data-layer-action="tape-visible"></button>
+        <button type="button" data-layer-action="tape-locked"></button>
+      </div>
       <div class="mkc-layer-list" role="list" aria-label="图层从上到下排列"></div>
       <div class="mkc-layer-order">
         <button type="button" data-layer-action="up" aria-label="上移" title="上移">${icon('up')}</button>
@@ -50,31 +55,60 @@
       </dialog>`;
     root.append(panel);
     button.classList.add('mkc-layers-btn');
-    button.innerHTML = icon('layers') + '<span></span>';
+    button.innerHTML = icon('layers') + '<span class="mk-tb-lbl">图层</span>';
     const list = panel.querySelector('.mkc-layer-list'), status = panel.querySelector('.mkc-layer-status');
     const form = panel.querySelector('form'), input = form.querySelector('input');
     const dialog = panel.querySelector('dialog');
     const action = (name, el = panel) => el.querySelector(`[data-layer-action="${name}"]`);
     const current = () => layers.list.find(layer => layer.id === layers.active);
-    let drag, frame, renameId, deleting;
+    let drag, frame, timer, renameId, deleting;
+    const dirty = new Set();
 
-    // 直接缩绘本地缓存（含隐藏层），不为缩略图额外查询或解码整张画布。
-    function refreshPreviews() {
+    // 连写和拖动只标记受影响的层。删除在清理缓存前传入 ID，保留最后一项被删空的层。
+    function refreshPreviews(changes) {
+      if (panel.hidden) return;
+      if (changes) {
+        for (const item of changes) {
+          const entry = typeof item === 'string' ? ctx.cache.get(item) : item;
+          if (entry) dirty.add(layers.idOf(entry.element));
+        }
+        if (dirty.size) deferPreviews();
+        return;
+      }
+      dirty.clear();
+      for (const layer of layers.list) dirty.add(layer.id);
+      schedulePreviews();
+    }
+    function deferPreviews() {
+      clearTimeout(timer);
+      timer = setTimeout(schedulePreviews, 160);
+    }
+    // 缩绘本地缓存（含隐藏层），不为缩略图额外查询或解码整张画布。
+    function schedulePreviews() {
       if (panel.hidden || frame) return;
       frame = requestAnimationFrame(() => {
         frame = null;
-        if (panel.hidden) return;
+        if (panel.hidden || !dirty.size) return;
+        if (ctx.inkBusy || ctx.sessions.active) return deferPreviews();
         const groups = new Map();
         for (const entry of ctx.cache.values()) {
           const id = layers.idOf(entry.element);
+          if (!dirty.has(id)) continue;
           if (!groups.has(id)) groups.set(id, []);
           groups.get(id).push(entry);
         }
         for (const row of list.children) {
-          const entries = groups.get(row.dataset.layerId);
+          const id = row.dataset.layerId;
+          if (!dirty.delete(id)) continue;
+          const entries = groups.get(id);
           const canvas = row.querySelector('canvas'), c = canvas.getContext('2d');
           c.clearRect(0, 0, canvas.width, canvas.height);
           if (!entries) continue;
+          const ready = () => {
+            if (!row.isConnected || panel.hidden) return;
+            dirty.add(id);
+            schedulePreviews();
+          };
           let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
           for (const { element: { bounds: b } } of entries) {
             x = Math.min(x, b.minX); y = Math.min(y, b.minY);
@@ -85,9 +119,10 @@
           c.setTransform(k, 0, 0, k, (canvas.width - k * (x + right)) / 2, (canvas.height - k * (y + bottom)) / 2);
           for (const en of entries.sort((a, b) => layers.compare(a.element, b.element))) {
             if (en.path) NS.paintStroke(c, en.path, en.tool, en.color);
-            else if (en.note) NS.paintLayerNote(c, en, ctx.ink, refreshPreviews);
+            else if (en.note) NS.paintLayerNote(c, en, ctx.ink, ready);
+            else if (en.map) NS.paintLayerMindMap(c, en, ctx.ink, ready);
             else if (en.image) NS.drawCanvasImage(c, en.element.bounds, en.image,
-              NS.decodeImage(en.image, refreshPreviews, id => ctx.store.getAsset?.(id)));
+              NS.decodeImage(en.image, ready, id => ctx.store.getAsset?.(id)));
           }
           c.restore();
         }
@@ -95,21 +130,26 @@
     }
 
     function makeRow(layer) {
-      const { id, name, visible, locked } = layer;
-      const selected = id === layers.active;
+      const { id, visible, locked } = layer;
       const row = document.createElement('div');
       row.className = 'mkc-layer-row';
       row.dataset.layerId = id;
       row.setAttribute('role', 'listitem');
-      row.classList.toggle('on', selected);
       row.classList.toggle('off', !visible);
       row.innerHTML = `
         <button type="button" data-layer-action="drag">${icon('drag')}</button>
-        <button type="button" data-layer-action="select" aria-pressed="${selected}">
+        <button type="button" data-layer-action="select">
           <canvas width="96" height="78" aria-hidden="true"></canvas><span><b></b><small></small></span>
         </button>
         <button type="button" data-layer-action="toggleLock">${icon(locked ? 'lock' : 'unlock')}</button>
         <button type="button" data-layer-action="toggleVisible">${icon(visible ? 'eye' : 'hidden')}</button>`;
+      labelRow(row, layer);
+      return row;
+    }
+    function labelRow(row, { id, name, locked, visible }) {
+      const selected = id === layers.active;
+      row.classList.toggle('on', selected);
+      action('select', row).setAttribute('aria-pressed', String(selected));
       row.querySelector('b').textContent = name;
       row.querySelector('small').textContent = !visible ? (locked ? '隐藏 · 锁定' : '已隐藏') :
         locked ? '已锁定' : selected ? (ctx.readOnly ? '当前图层' : '当前书写') : '';
@@ -122,23 +162,43 @@
         b.title = text + '「' + name + '」';
         b.setAttribute('aria-label', b.title);
       }
-      return row;
     }
-    function render() {
+    function renderTapes() {
+      const row = panel.querySelector('.mkc-tape-layer'), tapes = ctx.tapes;
+      row.hidden = !tapes?.layer.items.length;
+      if (row.hidden) return;
+      for (const [key, enabled, disabled, yes, no] of [
+        ['visible', 'eye', 'hidden', '隐藏', '显示'], ['locked', 'lock', 'unlock', '解锁', '锁定'],
+      ]) {
+        const control = action('tape-' + key);
+        const on = key === 'visible' ? tapes.visible : tapes.layer.locked;
+        control.innerHTML = icon(on ? enabled : disabled);
+        control.title = (on ? yes : no) + '自测胶带';
+        control.setAttribute('aria-label', control.title);
+        control.disabled = ctx.readOnly;
+      }
+    }
+    function render({ renamed = false, previous = null } = {}) {
       const i = layers.list.findIndex(l => l.id === layers.active);
       const layer = layers.list[i];
       const label = '「' + layer.name + '」';
       button.title = '图层管理，当前' + label + (!layer.visible ? '已隐藏' : layer.locked ? '已锁定' : '');
       button.setAttribute('aria-label', button.title);
       button.setAttribute('aria-expanded', String(!panel.hidden));
-      button.querySelector('span').textContent = layer.name;
+      button.querySelector('span').textContent = '图层';
       button.classList.toggle('blocked', !layers.writable);
       if (panel.hidden) return;
+      renderTapes();
       drag = null;
       if (deleting && (deleting.layer !== layer || ctx.readOnly)) abortDelete();
       const focus = document.activeElement, row = focus?.closest('.mkc-layer-row');
-      list.replaceChildren(...layers.list.map(makeRow));
-      if (row) {
+      const labelsOnly = renamed || previous !== null;
+      if (labelsOnly) {
+        labelRow(list.children[i], layer);
+        const old = layers.list.findIndex(l => l.id === previous);
+        if (old >= 0) labelRow(list.children[old], layers.list[old]);
+      } else list.replaceChildren(...layers.list.map(makeRow));
+      if (row && !labelsOnly) {
         const next = Array.from(list.children).find(el => el.dataset.layerId === row.dataset.layerId);
         if (next) action(focus.dataset.layerAction, next)?.focus({ preventScroll: true });
       }
@@ -154,11 +214,15 @@
       action('delete').disabled = !!blocked || !!deleting;
       action('delete').title = blocked || '删除图层' + label;
       status.textContent = blocked || (!layer.visible ? label + '已隐藏，显示后才能编辑' : '当前书写层' + label);
-      refreshPreviews();
+      if (!labelsOnly) refreshPreviews();
     }
     function close() {
       if (panel.hidden) return;
       abortDelete();
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      frame = null;
+      dirty.clear();
       drag = null;
       panel.hidden = form.hidden = true;
       button.setAttribute('aria-expanded', 'false');
@@ -245,6 +309,11 @@
       if (!b || b.disabled) return;
       const op = b.dataset.layerAction, id = b.closest('.mkc-layer-row')?.dataset.layerId;
       if (op === 'close') { close(); button.focus({ preventScroll: true }); }
+      else if (op === 'tape') { close(); ctx.tapes.switchMode(ctx.readOnly ? 'test' : 'tape'); }
+      else if (op === 'tape-visible' || op === 'tape-locked') {
+        ctx.tapes.changeLayer(op.slice(5));
+        renderTapes();
+      }
       else if (op === 'add' || op === 'rename') editName(op === 'rename');
       else if (op === 'cancel') cancel();
       else if (op === 'delete') deleteCurrent();
@@ -308,7 +377,6 @@
     render();
     return { toggle, close, render, refreshPreviews, confirmDelete, isDeleting, destroy() {
       close();
-      cancelAnimationFrame(frame);
       panel.remove();
     } };
   }

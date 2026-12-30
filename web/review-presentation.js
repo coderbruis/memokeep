@@ -63,12 +63,27 @@ const ReviewPresentation = (() => {
   }
   function renderOcclusion(container, card, reveal) {
     const rect = window.MemoKeepCardFormats?.normalizeOcclusion(card.imageOcclusion);
+    const tapes = card.canvasSource?.tapes;
+    if (!reveal && tapes !== undefined && (!rect || !window.MemoKeepCardFormats.validTapeMasks(tapes))) {
+      container.textContent = card.question + '\n胶带信息不可用，请翻面查看快照。';
+      return true;
+    }
     if (!rect) return false;
     container.textContent = ''; container.classList.add('card-rich-content');
     if (!reveal) for (const part of contentParts(card.question)) if (part.reference !== rect.reference) container.appendChild(part.reference ? imageNode(part) : document.createTextNode(part.text));
     const figure = element('figure', 'cf-occlusion'); figure.setAttribute('aria-label', reveal ? '题图原图，遮挡已揭示' : '题图，框选部分已遮挡');
     const image = imageNode({ reference: rect.reference, alt: reveal ? '完整题图' : '遮挡卡题图', width: 100 }); figure.appendChild(image);
-    if (!reveal) {
+    if (!reveal && tapes) {
+      // 图片和所有遮挡一起挂载，放大时复制整张题图，始终保留遮挡。
+      figure.classList.add('cf-tape');
+      for (const tape of tapes) {
+        const mask = element('span', 'cf-tape-mask', String(tape.index).padStart(2, '0'));
+        mask.dataset.color = tape.color;
+        Object.assign(mask.style, { left: tape.x * 100 + '%', top: tape.y * 100 + '%',
+          width: tape.w * 100 + '%', height: tape.h * 100 + '%' });
+        figure.appendChild(mask);
+      }
+    } else if (!reveal) {
       const mask = element('span', 'cf-occlusion-mask', '?'); mask.setAttribute('aria-label', '待回忆区域');
       Object.assign(mask.style, { left:rect.x*100+'%', top:rect.y*100+'%', width:rect.w*100+'%', height:rect.h*100+'%' }); figure.appendChild(mask);
     } else { image.tabIndex = 0; image.setAttribute('role','button'); image.onclick = () => enlarge(image); image.onkeydown = event => { if(['Enter',' '].includes(event.key)){event.preventDefault();enlarge(image)} }; }
@@ -104,6 +119,10 @@ const ReviewPresentation = (() => {
   }
   function summary(value) { return contentParts(value).map(part => part.reference ? ' [图片] ' : part.text).join('').replace(/\{\{c\d+::([^{}]+?)\}\}/g, '［…］'); }
   function renderAnswer(container, answer, card) {
+    if (card?.canvasSource?.tapes !== undefined) {
+      renderContent(container, answer);
+      return;
+    }
     if (card?.cardType === 'cloze' && window.MemoKeepCardFormats) {
       renderCloze(container, card, true);
       if (answer && answer.trim() !== window.MemoKeepCardFormats.clozeAnswer(card.question).trim()) container.appendChild(element('div','review-answer-prose',answer));
@@ -245,11 +264,13 @@ const ReviewPresentation = (() => {
         });
         body.appendChild(historySection);
         const source = element('section', 'review-memory-section');
-        const canvas = card.canvasSource?.canvasId && globalThis.MemoKeepDesktopCanvasCards?.describe(card);
-        source.appendChild(element('h4', '', canvas ? '来源画布' : '来源笔记'));
-        source.appendChild(element('strong', 'review-memory-note-title', canvas?.title || note?.title || '手动创建'));
-        if (canvas?.missing) source.appendChild(element('p', 'review-memory-excerpt', '原画布已删除，快照仍可复习'));
-        if (note && !canvas) {
+        const fromCanvas = card.canvasSource?.canvasId;
+        const canvas = fromCanvas && globalThis.MemoKeepDesktopCanvasCards?.describe(card);
+        source.appendChild(element('h4', '', fromCanvas ? '来源画布' : '来源笔记'));
+        source.appendChild(element('strong', 'review-memory-note-title', fromCanvas
+          ? canvas?.title || card.canvasSource.title || '未命名画布' : note?.title || '手动创建'));
+        if (canvas?.missing) source.appendChild(element('p', 'review-memory-excerpt', '原画布已删除，卡片仍可复习'));
+        if (note && !fromCanvas) {
           let content = note.content || '';
           if (note.metadata?.editorMode === 'note' && note.metadata?.noteContentInitialized) {
             const template = document.createElement('template');
@@ -259,8 +280,8 @@ const ReviewPresentation = (() => {
           }
           source.appendChild(element('p', 'review-memory-excerpt', content.slice(0, 600) || '暂无正文'));
         }
-        if (canvas ? !canvas.missing : note) {
-          const openSource = element('button', 'review-memory-source-link', canvas ? '定位原图 →' : '查看原文 →');
+        if (fromCanvas ? canvas && !canvas.missing : note) {
+          const openSource = element('button', 'review-memory-source-link', canvas ? canvas.locateLabel + ' →' : '查看原文 →');
           openSource.type = 'button'; openSource.onclick = () => sourceButton.click(); source.appendChild(openSource);
         }
         body.appendChild(source);

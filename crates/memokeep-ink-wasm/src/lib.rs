@@ -20,15 +20,37 @@ pub fn format_version() -> u8 {
 /// 笔画属性：工具、颜色、宽度、标记位和扁笔尖参数。书写中和提交时用同一个对象。
 #[wasm_bindgen]
 #[derive(Clone, Copy)]
-pub struct StrokeStyle(Header);
+pub struct StrokeStyle(Header, BrushInput);
+
+#[derive(Clone, Copy, Default)]
+struct BrushInput {
+    sharpness: Option<f64>,
+    pattern: u8,
+    streamline: f64,
+    contrast: f64,
+    wave_height: f64,
+    wave_width: f64,
+}
 
 #[wasm_bindgen]
 impl StrokeStyle {
     /// `flags` 与笔画格式相同（bit3 为扁笔尖）；没有扁笔尖时 `nib_flatness`、`nib_angle` 被忽略。
     #[wasm_bindgen(constructor)]
     pub fn new(tool: u8, color: u32, width: f64, flags: u8, nib_flatness: f64, nib_angle: f64) -> StrokeStyle {
-        StrokeStyle(Header { tool, color, width, flags, nib_flatness, nib_angle })
+        StrokeStyle(Header { tool, color, width, flags, nib_flatness, nib_angle }, BrushInput::default())
     }
+    #[wasm_bindgen(setter)]
+    pub fn set_sharpness(&mut self, value: f64) { self.1.sharpness = Some(value); }
+    #[wasm_bindgen(setter)]
+    pub fn set_pattern(&mut self, value: u8) { self.1.pattern = value; }
+    #[wasm_bindgen(setter)]
+    pub fn set_streamline(&mut self, value: f64) { self.1.streamline = value; }
+    #[wasm_bindgen(setter)]
+    pub fn set_contrast(&mut self, value: f64) { self.1.contrast = value; }
+    #[wasm_bindgen(setter, js_name = waveHeight)]
+    pub fn set_wave_height(&mut self, value: f64) { self.1.wave_height = value; }
+    #[wasm_bindgen(setter, js_name = waveWidth)]
+    pub fn set_wave_width(&mut self, value: f64) { self.1.wave_width = value; }
     #[wasm_bindgen(getter)]
     pub fn tool(&self) -> u8 {
         self.0.tool
@@ -111,19 +133,51 @@ pub fn prepare_input(points: &[f64], pressure_gain: f64, stabilization: f64) -> 
 // 书写路径一次跨过 WASM 边界。缩放和速度响应只参与输入，不写入格式。
 fn writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<memokeep_ink::Stroke, JsError> {
     let mut stroke = flat::to_stroke(style.0, points).map_err(js_err)?;
+    memokeep_ink::streamline(&mut stroke.points, style.1.streamline, zoom);
     memokeep_ink::shape_input(&mut stroke, gain, amount, zoom, speed, tolerance);
+    if stroke.tool == memokeep_ink::Tool::CALLIGRAPHY {
+        memokeep_ink::apply_contrast(&mut stroke, style.1.contrast, style.0.nib_angle);
+    }
+    if let Some(sharpness) = style.1.sharpness { memokeep_ink::shape_tip(&mut stroke, sharpness); }
     Ok(stroke)
+}
+
+fn patterned(style: &StrokeStyle, stroke: &memokeep_ink::Stroke) -> Result<Option<Vec<memokeep_ink::Stroke>>, JsError> {
+    use memokeep_ink::{geometry, Tool};
+    let opts = style.1;
+    match (stroke.tool, opts.pattern) {
+        (Tool::HIGHLIGHTER | Tool::BALLPOINT | Tool::FINELINER, 1 | 2) =>
+            geometry::highlight_segments(stroke, opts.pattern == 1).map(Some).map_err(js_err),
+        (Tool::FINELINER, 3..=5) =>
+            geometry::underline(stroke, opts.pattern, opts.wave_height, opts.wave_width).map(Some).map_err(js_err),
+        _ => Ok(None),
+    }
 }
 
 #[wasm_bindgen(js_name = previewWriting)]
 pub fn preview_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<f64>, JsError> {
-    Ok(flat::outline_flat(&writing(style, points, gain, amount, zoom, speed, tolerance)?))
+    let stroke = writing(style, points, gain, amount, zoom, speed, tolerance)?;
+    let Some(pieces) = patterned(style, &stroke)? else { return Ok(flat::outline_flat(&stroke)); };
+    // 各闭合轮廓间沿同一条边往返，填充时不会把间隔连起来。
+    let mut polygon = Vec::new();
+    for piece in pieces {
+        let ring = flat::outline_flat(&piece);
+        polygon.extend_from_slice(&ring);
+        polygon.extend_from_slice(&ring[..2]);
+        polygon.extend_from_within(..2);
+    }
+    Ok(polygon)
 }
 
 #[wasm_bindgen(js_name = commitWriting)]
 pub fn commit_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<EncodedStroke>, JsError> {
     let stroke = writing(style, points, gain, amount, zoom, speed, tolerance)?;
-    flat::encode_writing(&stroke).map(wrap).map_err(js_err)
+    let Some(pieces) = patterned(style, &stroke)? else { return flat::encode_writing(&stroke).map(wrap).map_err(js_err); };
+    let mut encoded = Vec::new();
+    for piece in pieces {
+        encoded.extend(flat::encode_writing(&piece).map_err(js_err)?);
+    }
+    Ok(wrap(encoded))
 }
 
 /// 抬笔提交：去冗余点、切分（超过 4096 点）、量化并编码。`points` 是 [`prepare_input`] 的结果。
@@ -136,7 +190,7 @@ pub fn commit_stroke(style: &StrokeStyle, points: &[f64], min_distance: f64) -> 
 pub fn decode_stroke(bytes: &[u8]) -> Result<DecodedStroke, JsError> {
     let s = memokeep_ink::decode(bytes).map_err(js_err)?;
     let (_, strength) = memokeep_ink::natural::original(bytes).map_err(js_err)?;
-    Ok(DecodedStroke { style: StrokeStyle(flat::header_of(&s)), strength, points: flat::points_of(&s) })
+    Ok(DecodedStroke { style: StrokeStyle(flat::header_of(&s), BrushInput::default()), strength, points: flat::points_of(&s) })
 }
 
 /// 平移、缩放和换色均变换原迹，再复用同一美化强度。
@@ -206,6 +260,12 @@ pub fn erase_path(bytes: &[u8], circles: &[f64], r: f64) -> Result<Option<Vec<En
 #[wasm_bindgen(js_name = hitTest)]
 pub fn hit_test(bytes: &[u8], x: f64, y: f64, tolerance: f64) -> Result<bool, JsError> {
     flat::hit_bytes(bytes, x, y, tolerance).map_err(js_err)
+}
+
+/// 整笔擦除：只解码一次，测试所有圆心 `x0, y0, x1, y1, …`。
+#[wasm_bindgen(js_name = hitPath)]
+pub fn hit_path(bytes: &[u8], circles: &[f64], tolerance: f64) -> Result<bool, JsError> {
+    flat::hit_path(bytes, circles, tolerance).map_err(js_err)
 }
 
 /// 橡皮擦：在圆的边界上切断。没擦到返回 `undefined`；擦到返回剩下的几段（空数组表示整笔擦掉）。

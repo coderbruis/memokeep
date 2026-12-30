@@ -840,13 +840,30 @@ impl CanvasStore {
 
     /// 取与视口相交、未删除的元素，按层级从下到上排列。
     pub fn query_viewport(&self, canvas_id: &str, view: Bounds) -> Result<Vec<Element>, CanvasError> {
-        let mut stmt = self.conn.prepare(
+        const INTERSECTS: &str = "r.min_x <= ?2 AND r.max_x >= ?1 AND r.min_y <= ?4 AND r.max_y >= ?3";
+        // SQLite 默认会逐个元素按 rowid 查 R*Tree。小画布沿用此顺序，避免扫到大量同坐标的其他画布。
+        // 大画布只在独占索引或空间候选较少时先查 R*Tree。探测只读索引，限额不作用于实际结果。
+        const PROBE_LIMIT: i64 = 2048;
+        let spatial_first: bool = self.conn.prepare_cached(&format!(
+            "SELECT CASE
+               WHEN NOT EXISTS (SELECT 1 FROM canvas_element WHERE canvas_id = ?5 LIMIT 1 OFFSET ?6) THEN 0
+               WHEN NOT EXISTS (SELECT 1 FROM canvas_element WHERE canvas_id < ?5)
+                AND NOT EXISTS (SELECT 1 FROM canvas_element WHERE canvas_id > ?5) THEN 1
+               ELSE NOT EXISTS (SELECT 1 FROM canvas_element_rtree r WHERE {INTERSECTS} LIMIT 1 OFFSET ?6)
+             END"
+        ))?.query_row(params![view.min_x, view.max_x, view.min_y, view.max_y, canvas_id, PROBE_LIMIT], |r| r.get(0))?;
+        // CROSS JOIN 固定外层循环，两个方向共用相交判定、过滤和排序。
+        let sources = if spatial_first {
+            "canvas_element_rtree r CROSS JOIN canvas_element e"
+        } else {
+            "canvas_element e CROSS JOIN canvas_element_rtree r"
+        };
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT e.element_id, e.kind, e.z, e.min_x, e.min_y, e.max_x, e.max_y, e.payload, e.version
-             FROM canvas_element_rtree r JOIN canvas_element e ON e.rowid = r.id
-             WHERE r.min_x <= ?2 AND r.max_x >= ?1 AND r.min_y <= ?4 AND r.max_y >= ?3
-               AND e.canvas_id = ?5 AND e.deleted_at IS NULL
+             FROM {sources} ON e.rowid = r.id
+             WHERE {INTERSECTS} AND e.canvas_id = ?5 AND e.deleted_at IS NULL
              ORDER BY e.z, e.element_id",
-        )?;
+        ))?;
         let rows = stmt.query_map(params![view.min_x, view.max_x, view.min_y, view.max_y, canvas_id], |r| {
             Ok(Element {
                 element_id: r.get(0)?,

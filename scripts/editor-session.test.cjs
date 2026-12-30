@@ -142,7 +142,7 @@ function content(draft = false) {
   const snapshot = { title: 'updated', content: 'new', tagIds: ['tag'], editorMode: 'note', noteContent: '<p>new</p>', noteContentInitialized: true, inlineTagRows: [] };
   const persistenceState = { get data() { return data; }, set data(value) { data=value; }, baseline: structuredClone(data), ready: true };
   const coordinator = require('../web/persistence/save-coordinator.js').createSaveCoordinator({ state:persistenceState, normalize:structuredClone,
-    onError(){}, onSyncError(){}, storage:{isDesktop:true,async write(proposal){events.push('save');if(control.onSave)await control.onSave();if(control.fail)throw Error('write failed');return proposal;}} });
+    onError(){}, onSyncError(){}, storage:{isDesktop:true,async write(proposal){events.push('save');if(control.onSave)await control.onSave(proposal);if(control.fail)throw Error('write failed');return proposal;}} });
   const transaction = createNoteContentTransaction({ state, session, services: {
     versionLimit: 5, draft: () => tab.draftDocument ? tab : null, documentById: id => state.read().documents.find(doc => doc.id === id) || state.read().cardDocuments.find(doc => doc.id === id) || tab.draftDocument,
     validateQuestions: () => control.validation, imageIdsFromContent: () => ['old-image'], parseCards: () => [{ question: 'q', answer: 'a' }],
@@ -159,6 +159,18 @@ test('existing save preserves historical versions, adopts authoritative document
   assert.deepEqual(h.session.target.metadata.versions.map(version => version.title), ['old','older']);
   assert.ok(h.events.indexOf('save') < h.events.findIndex(event => Array.isArray(event)));
   assert.equal(h.session.savedSnapshot.title, 'updated'); assert.equal(h.session.imageIds.size, 0);
+});
+test('an editor that stays open preserves merged text on title changes and rejects conflicting input', async () => {
+  const h = content();
+  h.control.onSave = proposal => { proposal.documents[0].content = 'another window'; };
+  await h.persist(h.snapshot);
+  h.control.onSave = null;
+  const renamed = { ...h.snapshot, title: 'renamed' };
+  await h.persist(renamed);
+  assert.equal(h.state.read().documents[0].content, 'another window');
+  await assert.rejects(h.persist({ ...renamed, content: 'conflicting text' }), /其他窗口/);
+  assert.equal(h.state.read().documents[0].content, 'another window');
+  assert.equal(h.events.filter(event => event === 'save').length, 2);
 });
 test('draft failure restores business state but keeps draft document, baseline and images for retry', async () => {
   const h = content(true); h.control.fail = true; const baseline = h.tab.draftBaseline;

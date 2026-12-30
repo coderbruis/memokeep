@@ -42,10 +42,10 @@
   function start(item, meta, getAsset) {
     if (meta.src) { item.img.src = meta.src; return; }
     if (!getAsset) { item.failed = true; return; }
-    Promise.resolve(getAsset(meta.asset)).then(a => {
-      if (!a?.data) throw new Error('missing');
-      item.url = `data:${a.mime};base64,${a.data}`;
-      item.img.src = item.url;
+    dataUrl(meta, getAsset).then(url => {
+      if (!url) throw new Error('missing');
+      item.url = url;
+      item.img.src = url;
     }).catch(() => { item.failed = true; for (const f of item.waiters) f(); item.waiters.clear(); });
   }
   /**
@@ -68,6 +68,8 @@
     return null;
   }
   function load(meta, getAsset) {
+    // 显式加载时可重试临时读取失败；渲染帧的 decoded 不自动重试。
+    if (getAsset && meta.asset && cache.get(meta.asset)?.failed) cache.delete(meta.asset);
     return new Promise(resolve => {
       const done = () => resolve(cache.get(keyOf(meta))?.ready ? cache.get(keyOf(meta)).img : null);
       const img = decoded(meta, done, getAsset);
@@ -76,7 +78,6 @@
   }
   /** 导入时已经有图片数据：直接放进缓存，放上画布时不用再读一次。 */
   function prime(assetId, src) {
-    if (cache.has(assetId)) return load({ asset: assetId });
     return load({ asset: assetId }, async () => ({ mime: src.slice(5, src.indexOf(';')), data: src.slice(src.indexOf(',') + 1) }));
   }
   /**
@@ -99,11 +100,19 @@
     return { assetId, mime, size: bytes.length, data: String(data) };
   }
 
-  /** 图片的 data URL（导出 SVG 时内嵌）。 */
+  // SVG 和图片解码可以并发请求同一资源。完成后只由现有解码缓存保留图片。
+  const loading = new Map();
   async function dataUrl(meta, getAsset) {
     if (meta.src) return meta.src;
-    const a = await Promise.resolve(getAsset?.(meta.asset)).catch(() => null);
-    return a?.data ? `data:${a.mime};base64,${a.data}` : '';
+    const { asset } = meta;
+    const url = cache.get(asset)?.url;
+    if (url) return url;
+    if (!loading.has(asset)) {
+      loading.set(asset, Promise.resolve().then(() => getAsset?.(asset))
+        .then(a => a?.data ? `data:${a.mime};base64,${a.data}` : '')
+        .catch(() => '').finally(() => loading.delete(asset)));
+    }
+    return loading.get(asset);
   }
 
   /** 把图片画到包围盒 b 里（ctx 已是世界坐标）。没解码好时画一个浅灰占位框。 */
@@ -127,13 +136,14 @@
   }
 
   /** SVG 片段：坐标已减去 (fx, fy)。 */
-  function imageSvg(b, meta, fx, fy) {
+  function imageSvg(b, meta, fx, fy, img) {
     const w = b.maxX - b.minX, h = b.maxY - b.minY;
     const sideways = meta.rot % 180 !== 0;
     const dw = sideways ? h : w, dh = sideways ? w : h;
     const cx = b.minX - fx + w / 2, cy = b.minY - fy + h / 2;
     const t = `translate(${cx} ${cy}) rotate(${meta.rot}) scale(${meta.flipX ? -1 : 1} ${meta.flipY ? -1 : 1})`;
-    return `<image href="${meta.href || meta.src || ''}" x="${-dw / 2}" y="${-dh / 2}" width="${dw}" height="${dh}" preserveAspectRatio="none" transform="${t}"/>`;
+    const href = meta.href || meta.src || cache.get(meta.asset)?.url || img?.src || '';
+    return `<image href="${href}" x="${-dw / 2}" y="${-dh / 2}" width="${dw}" height="${dh}" preserveAspectRatio="none" transform="${t}"/>`;
   }
 
   function encode(canvas, type, quality) {

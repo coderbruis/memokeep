@@ -44,8 +44,25 @@ function setup() {
     overview: { paint() {}, hide() {} }, renderDry: renderer.paintDry,
   });
   const tick = () => { for (const [id, fn] of [...frames]) if (frames.delete(id)) fn(); };
-  return { api, shared, dry, dctx, layer, gesture, renderer, tick, fills, clears, notes };
+  return { api, shared, scene, dry, dctx, layer, gesture, renderer, tick, fills, clears, notes };
 }
+
+test('预取便签后首次分层，局部刷新不会清掉修补区外的上层笔迹', () => {
+  const { shared, scene, dry, dctx, renderer, tick, clears } = setup();
+  const painted = [];
+  const upper = { ...dctx, fill: path => painted.push(path) };
+  scene.aboveNotes = { width: 0, height: 0, getContext: () => upper };
+  shared.layers = { canEdit: e => !e.upper, aboveActive: e => e.upper };
+  shared.visible.push(
+    { note: {}, element: { bounds: { minX: 900, minY: 500, maxX: 990, maxY: 600 } } },
+    { path: '订正', tool: 0, color: 0xff0000ff, element: { upper: true,
+      bounds: { minX: 500, minY: 500, maxX: 600, maxY: 600 } } },
+  );
+  renderer.drawDryArea({ minX: 10, minY: 10, maxX: 50, maxY: 20 });
+  tick();
+  assert.deepEqual(clears[0].args, [0, 0, dry.width, dry.height]);
+  assert.deepEqual(painted, ['订正']);
+});
 
 test('分屏切回迟到的单次位移分两步，微任务和同帧回调只前进一步，速度只取原始采样', () => {
   const { api } = setup();
@@ -61,6 +78,21 @@ test('分屏切回迟到的单次位移分两步，微任务和同帧回调只�
   assert.deepEqual(view, { x: 50, y: 47, z: 1.1 });
   assert.equal(pan.start, null);
   assert.deepEqual([pan.vx, pan.vy, pan.lastAt], [raw.vx, raw.vy, raw.lastAt]);
+});
+
+test('起步补帧遇到间隔很短的回调，也要显示新位移，不能停一帧再跳两步', () => {
+  const { api } = setup();
+  const view = { x: 0, y: 0 }, pan = { lastAt: 0, vx: 0, vy: 0 };
+  api.movePan(view, pan, 90, 0, 50, true);
+  api.advancePanStart(view, pan, 50);
+  assert.equal(view.x, 45);
+  api.movePan(view, pan, 30, 2, 55);
+  api.advancePanStart(view, pan, 55);
+  assert.deepEqual(view, { x: 75, y: 2 });
+  api.advancePanStart(view, pan, 56);
+  assert.deepEqual(view, { x: 75, y: 2 });
+  assert.equal(api.advancePanStart(view, pan, 67), false);
+  assert.deepEqual(view, { x: 120, y: 2 });
 });
 
 test('延迟起步只补首批，续拖不积压，折返不会越过新目标', () => {
@@ -161,6 +193,37 @@ test('双指快拖连续错开一帧，沿指距方向来回移动和斜向移�
     for (let i = 1; i < 7; i++) assert.equal(scale(at(i + 1), other(i), i * 16), 1);
     assert.equal(scale(at(7), other(7), 128, true), 1);
   }
+});
+
+test('双指同向加速时允许一指短暂落后，重复绘制不误缩放，之后仍能捏合', () => {
+  const { api } = setup(), p = x => ({ x, y: 200 });
+  for (const sign of [-1, 1]) {
+    const b = p(440), scale = api.createPinchScale(p(200), b);
+    assert.equal(scale(p(200 + sign * 40), b, 0), null);
+    const first = p(200 + sign * 100), second = p(440 + sign * 40);
+    assert.equal(scale(first, second, 16), 1);
+    assert.equal(scale(first, second, 32), 1);
+    assert.equal(scale(first, second, 80), 1);
+    assert.equal(scale(p(200 + sign * 160), p(440 + sign * 100), 96), 1);
+    assert.equal(scale(p(200 + sign * 160), p(440 + sign * 160), 112), 1);
+    assert.equal(scale(p(230 + sign * 160), p(410 + sign * 160), 128), .75);
+  }
+});
+
+test('双指轻移后连续加速不误判，真正持续拉开指距仍能缩放', () => {
+  const { api } = setup(), p = x => ({ x, y: 200 });
+  for (const steps of [[5, 45, 85], [10, 42, 120]]) {
+    let b = p(440);
+    const scale = api.createPinchScale(p(200), b);
+    for (const [i, dx] of steps.entries()) {
+      if (i) b = p(440 + steps[i - 1]);
+      assert.equal(scale(p(200 + dx), b, 16 * i), 1);
+    }
+    assert.equal(scale(p(200 + steps[2]), p(440 + steps[2]), 48, true), 1);
+  }
+  const scale = api.createPinchScale(p(200), p(440));
+  scale(p(210), p(490), 16);
+  assert.ok(scale(p(220), p(540), 32) > 1.3);
 });
 
 test('平移中自然指距缓慢漂移不累积，转为明确捏合后连续缩放', () => {
@@ -310,6 +373,7 @@ function setupOverview() {
   const tasks = new Map(), delays = [];
   const ctx = vm.createContext({
     performance: { now: () => 0 },
+    requestAnimationFrame: fn => queueMicrotask(fn),
     setTimeout(fn, ms) { delays.push(ms); tasks.set(delays.length, fn); return delays.length; },
     clearTimeout(id) { tasks.delete(id); },
   });
@@ -357,6 +421,38 @@ test('整板预览复用同一张画布，负坐标拼页缩放只改变换，�
   assert.equal(canvas.style.transform, '');
 });
 
+test('首屏外分批补读，跨区域重叠笔迹只解码一次，保留待删除和补读期间的修改', async () => {
+  const { create } = setupOverview();
+  const all = { minX: -900, minY: -800, maxX: 1200, maxY: 1300 };
+  const bounds = { minX: -100, minY: -100, maxX: 600, maxY: 600 };
+  const row = elementId => ({ elementId, bounds: all, version: '1' });
+  const entry = element => ({ element, path: {} });
+  const crossing = entry(row('crossing')), edited = entry({ ...row('edited'), version: '2' });
+  const rows = ['crossing', 'deleted', 'edited', 'removed', ...Array.from({ length: 265 }, (_, i) => 's' + i)].map(row);
+  const queries = [], decoded = [];
+  const overview = create({
+    pages: { bounds: () => all },
+    store: { async queryViewport(id, r) { queries.push(r); return rows; } },
+    async render(batch) {
+      if (!decoded.length) { overview.put([edited]); overview.remove(['removed']); }
+      decoded.push(batch);
+      return batch.map(entry);
+    },
+  });
+  await overview.load({ entries: [crossing], bounds, deleted: ['deleted'] });
+  assert.equal(queries.length, 4);
+  const area = b => (b.maxX - b.minX) * (b.maxY - b.minY);
+  assert.equal(queries.reduce((sum, r) => sum + area(r), 0), area(all) - area(bounds));
+  assert.ok(decoded.length > 1);
+  assert.equal(decoded.flat().length, rows.length - 2);
+  assert.equal(overview.get('crossing', '1'), crossing);
+  assert.equal(overview.get('edited', '2'), edited);
+  assert.equal(overview.get('removed', '1'), null);
+  assert.equal(overview.get('deleted', '1'), null);
+  assert.ok(overview.covers(all));
+  overview.dispose();
+});
+
 test('密集单页松手只复制原精度的新鲜预览，变更、跨页、图片和像素错位退回矢量', async () => {
   const { api, create, tick } = setupOverview(), pages = api.createPages();
   let strokes = 0, copied = 0;
@@ -400,6 +496,11 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   assert.equal(copy(), false);
   tick();
   assert.equal(copy(), true);
+  let offset;
+  const moved = x => overview.copyPage({ setTransform() {}, drawImage(_, dx) { offset = dx; } }, { x, y: 0, z: 1 }, 2, rows);
+  assert.equal(moved(4.5), true);
+  assert.equal(offset, 9);
+  assert.equal(moved(4.25), false);
   // 荧光笔要在实际纸面上做正片叠底，不能把透明预览直接当成松手后的成品。
   rows[0].tool = api.TOOL.HIGHLIGHTER;
   assert.equal(copy(), false);
@@ -577,6 +678,7 @@ test('整板缩略图解码晚于增删改时，保留新笔迹、最新版本�
   let finish, started;
   const decoding = new Promise(resolve => { started = resolve; });
   const overview = create({
+    store: { queryViewport: async () => ['edited', 'deleted', 'untouched'].map(elementId => ({ elementId })) },
     render: () => new Promise(resolve => { finish = resolve; started(); }),
   });
   const loading = overview.load();

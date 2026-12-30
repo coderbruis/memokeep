@@ -42,15 +42,26 @@
       renderBar();
       renderSel();
     }
+    // 拖动中保留临时矩形。合成层、图片命中和撤销记录共用的缓存只在松手时替换一次。
+    function boundsOf(entry) {
+      return drag?.bounds && drag.id === entry.element.elementId ? drag.bounds : entry.element.bounds;
+    }
+    let selectionStyle = '';
+    function positionSelection(b) {
+      const { view } = ctx;
+      const x0 = b.minX * view.z + view.x, y0 = b.minY * view.z + view.y, w = (b.maxX - b.minX) * view.z, h = (b.maxY - b.minY) * view.z;
+      const style = `display:block;left:${x0}px;top:${y0}px;width:${w}px;height:${h}px`;
+      if (selectionStyle !== style) sel.style.cssText = selectionStyle = style;
+      return { x0, y0, w, h };
+    }
     function renderSel() {
       const entry = mode && selected && cache.get(selected);
-      if (!entry) { sel.style.display = 'none'; bar.classList.remove('mkc-imgbar-near'); bar.style.left = bar.style.top = ''; return; }
-      const { view, width, height } = ctx, b = entry.element.bounds;
-      const x0 = b.minX * view.z + view.x, y0 = b.minY * view.z + view.y, w = (b.maxX - b.minX) * view.z, h = (b.maxY - b.minY) * view.z;
-      sel.style.cssText = `display:block;left:${x0}px;top:${y0}px;width:${w}px;height:${h}px`;
+      if (!entry) { selectionStyle = ''; sel.style.display = 'none'; bar.classList.remove('mkc-imgbar-near'); bar.style.left = bar.style.top = ''; return; }
+      const { width, height } = ctx;
+      const { x0, y0, w, h } = positionSelection(boundsOf(entry));
       // 操作栏跟在图片下方；下面放不下就放到上方，再不行贴着可见区域边缘。
       bar.classList.add('mkc-imgbar-near');
-      const bw = bar.offsetWidth || 360, bh = bar.offsetHeight || 46, gap = 16, pad = 10;
+      const bw = drag?.barWidth || bar.offsetWidth || 360, bh = drag?.barHeight || bar.offsetHeight || 46, gap = 16, pad = 10;
       let top = y0 + h + gap;
       if (top + bh > height - pad) top = y0 - gap - bh;
       top = Math.min(Math.max(top, pad), height - bh - pad);
@@ -67,21 +78,18 @@
       const next = { element, image: NS.readImage(element) || entry.image };
       ctx.putEntry(next, { layout: true });
       ctx.drawDry();
-      renderSel(); // 选框立即跟上，不等下一帧重画
-      return next;
     }
     // 把改动写进存储并记一步撤销；before 为开始改之前的元素。
     function commit(element, before) {
       ctx.enqueue(async () => { await ctx.write([{ op: 'update', element }]); ctx.record({ imageEdit: element.elementId, before }); });
     }
-    /** 改一张图片：内存里立即生效；save 时写存储并记一步撤销。 */
-    function edit(id, change, { save = true } = {}) {
+    function edit(id, change) {
       const cur = cache.get(id);
       if (!cur) return;
       const meta = change.meta ? { ...cur.image, ...change.meta } : cur.image;
       const element = { ...cur.element, ...(change.z ? { z: change.z } : {}), bounds: change.bounds || cur.element.bounds, payload: encode(meta), version: ctx.nextVersion() };
       replace(cur, element);
-      if (save) commit(element, cur.element);
+      commit(element, cur.element);
     }
     // 撤销、重做：换回之前的位置和样子。返回可再次反做的记录。
     async function invertEdit(entry) {
@@ -134,11 +142,12 @@
         ctx.record({ added: [], removed: [entry.element] });
       });
     }
-    // 编辑器增删、移动或重载元素时会替换 visible。书写采样只检查图片。
-    let source, pictures;
+    // 切换当前层会复用 visible。按当前层缓存可编辑图片，点选和连续笔迹的边界检测共用。
+    let source, activeLayer, pictures;
     function visibleImages() {
-      if (source !== ctx.visible) {
+      if (source !== ctx.visible || activeLayer !== ctx.layers?.active) {
         source = ctx.visible;
+        activeLayer = ctx.layers?.active;
         pictures = source.filter(entry => entry.image && (!ctx.layers || ctx.layers.canEdit(entry.element)));
       }
       return pictures;
@@ -157,16 +166,30 @@
     function startDrag(g) {
       cancelDrag();
       drag = g;
+      g.barWidth = bar.offsetWidth;
+      g.barHeight = bar.offsetHeight;
       g.session = ctx.sessions.open('image-drag', () => {
         if (drag !== g) return;
         drag = null;
         endLift(g);
         if (g.kind === 'pan') ctx.endGesture();
-        else if (g.moved && g.before && cache.get(g.id)) edit(g.id, { bounds: g.before.bounds }, { save: false });
+        else if (g.bounds) {
+          renderSel();
+          ctx.drawImageMove(g.bounds, g.before.bounds);
+        }
       });
     }
     function cancelDrag() { drag?.session.cancel(); }
     function endLift(g) { if (g.lifted) root.classList.remove('mkc-image-lifted'); }
+    function preview(g, bounds) {
+      const before = g.bounds || g.before.bounds;
+      if (before.minX === bounds.minX && before.minY === bounds.minY &&
+          before.maxX === bounds.maxX && before.maxY === bounds.maxY) return;
+      g.bounds = bounds;
+      // 缩放手柄立即跟手，操作栏随干墨帧统一更新。
+      if (g.kind === 'scale') positionSelection(bounds);
+      ctx.drawImageMove(before, bounds);
+    }
     function moveDrag(g, p) {
       const { view } = ctx;
       if (g.kind === 'pan') {
@@ -177,7 +200,7 @@
         if (!g.moved && Math.hypot(p.x - g.start.x, p.y - g.start.y) < (g.lifted ? 0 : MOVE_SLOP)) return;
         g.moved = true;
         const dx = (p.x - g.start.x) / view.z, dy = (p.y - g.start.y) / view.z, b = g.before.bounds;
-        edit(g.id, { bounds: { minX: b.minX + dx, minY: b.minY + dy, maxX: b.maxX + dx, maxY: b.maxY + dy } }, { save: false });
+        preview(g, { minX: b.minX + dx, minY: b.minY + dy, maxX: b.maxX + dx, maxY: b.maxY + dy });
       } else if (g.kind === 'scale') {
         const w = ctx.toWorld(p);
         // 取拖动方向上更大的比例，保持宽高比。
@@ -185,7 +208,7 @@
         const nw = g.w * k, nh = g.h * k;
         const minX = g.sx > 0 ? g.fixed.x : g.fixed.x - nw, minY = g.sy > 0 ? g.fixed.y : g.fixed.y - nh;
         g.moved = true;
-        edit(g.id, { bounds: { minX, minY, maxX: minX + nw, maxY: minY + nh } }, { save: false });
+        preview(g, { minX, minY, maxX: minX + nw, maxY: minY + nh });
       }
     }
     function finishDrag(g) {
@@ -199,10 +222,10 @@
         return;
       }
       const cur = cache.get(g.id);
-      if (!g.moved || !cur) return;
-      // 拖动中的中间状态没写存储：松手时以最终位置写一次，撤销回到开始拖之前。
-      const element = { ...cur.element, version: ctx.nextVersion() };
-      replace(cur, element);
+      if (!g.bounds || !cur) return;
+      // 最后一帧已在同一位置绘制（或已排队）。只提交最终位置，不重编图片或额外刷屏。
+      const element = { ...cur.element, bounds: g.bounds, version: ctx.nextVersion() };
+      ctx.putEntry({ element, image: cur.image }, { layout: true });
       commit(element, g.before);
     }
 
@@ -336,11 +359,12 @@
     return {
       get mode() { return mode; },
       get selected() { return selected; },
+      get draggingId() { return drag?.id; },
       get importing() { return importing; },
       entryAt,
       /** 正在等长按（这时不切临时橡皮擦）。 */
       get holding() { return !!hold; },
-      setMode, exit: () => setMode(false), renderSel, getAsset, invertEdit,
+      setMode, exit: () => setMode(false), renderSel, boundsOf, getAsset, invertEdit,
       openPicker: () => input.click(),
       pointerDown, pointerMove, pointerUp, visibleImages,
       destroy() {

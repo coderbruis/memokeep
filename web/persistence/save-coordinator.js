@@ -139,7 +139,26 @@
       const response = await storage.writeChanges(request, state.token, typeof context === 'function' ? context() : context);
       const saved = response.patch ? patches.applyDataPatch(baseline, response.patch) : response.data;
       const live = slices(state.data, request), stored = slices(saved, request);
-      state.data = installSlices(state.data, rebase(started, live, stored), request);
+      const updated = installSlices(state.data, rebase(started, live, structuredClone(stored)), request);
+      if (response.patch) state.data = updated;
+      else {
+        // A stale revision returns the entire workspace. Both sides of the merge
+        // already include the submitted rows, so only unsent edits remain local.
+        const options = { defaultsFrom: state.data };
+        const prior = installSlices(normalize(structuredClone(baseline), options), stored, request);
+        const latest = normalize(structuredClone(saved), options);
+        try { state.data = patches.mergeWindowData(prior, updated, latest); }
+        catch (error) {
+          // The write succeeded, but an unsent edit conflicts with another window.
+          // Keep its old conflict baseline and force a fresh read on the next write.
+          state.data = updated;
+          state.baseline = installSlices(baseline, stored, request);
+          state.token = null;
+          state.refreshPending = false;
+          onSyncError(error);
+          return;
+        }
+      }
       state.baseline = saved;
       state.token = response.token;
       if (response.refreshRequired) state.refreshPending = true;

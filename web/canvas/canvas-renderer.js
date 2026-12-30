@@ -51,29 +51,61 @@
       ctx.fillStyle = paper.background;
       ctx.fillRect(0, 0, width, height);
     }
-    let dryFrame = null;
+    let dryFrame = null, dirtyArea = null;
+    function canPatchDry() {
+      if (scene.anchors.length || scene.aboveNotes?.width) return false;
+      const { visible, layers } = shared;
+      // 屏外便签可能刚进入预取区，前景画布还没分配。首次分层必须完整绘制两层。
+      return !visible.some(e => e.map || (e.note && (!layers.canEdit(e.element) || layers.aboveActive(visible.at(-1).element))));
+    }
     // 完整的一帧：干墨层加上便利贴、定位点、图片选框等随视图摆放的部分。
-    function renderDryFrame(released = false) {
+    function renderDryFrame(released = false, area = null) {
       const { gesture, zoomText } = scene;
       const { view, dpr } = shared;
       // 手势中：只重画干墨层并换基准；便利贴等 DOM 图层还在随手势变换，松手时（changedView）再按新视图摆。
       if (gesture.active) { gesture.repaint(); return; }
+      // 笔迹增删和图片移动共用物理像素裁剪。定位点、静态便签阴影及双画布合成仍完整刷新。
+      if (area && canPatchDry()) {
+        paintDry(dpr, false, area);
+        if (images.selected) images.renderSel();
+        report();
+        return;
+      }
       paintDry(dpr, released);
       images.renderSel();
       drawAnchors(dctx);
       notes.render();
       notes.paintInk();
+      shared.renderMindMap?.();
       zoomText.textContent = `${Math.round(view.z * 100)}%`;
       if (!gesture.active) placePageAdds();
       report();
     }
+    function aboveContext() {
+      const upper = scene.aboveNotes;
+      if (upper.width !== dry.width) upper.width = dry.width;
+      if (upper.height !== dry.height) upper.height = dry.height;
+      return upper.getContext('2d');
+    }
     // 只画干墨层（纸张、图片、笔迹）。k 是像素倍数：平时为 dpr，手势中途重画时更低（见 canvas-viewport.js）。
-    function paintDry(k, released = false) {
+    function paintDry(k, released = false, area = null) {
       const { paper } = scene;
       const { view, visible } = shared;
       dctx.setTransform(1, 0, 0, 1, 0, 0);
-      dctx.clearRect(0, 0, dry.width, dry.height);
       dctx.save();
+      let x = 0, y = 0, rightPx = shared.width * k, bottomPx = shared.height * k;
+      if (area) {
+        // 先按物理像素取整再清除和裁剪，避免缩放后半透明图片边缘重复叠色。
+        x = Math.max(0, Math.floor((area.minX * view.z + view.x) * k) - 2);
+        y = Math.max(0, Math.floor((area.minY * view.z + view.y) * k) - 2);
+        rightPx = Math.min(dry.width, Math.ceil((area.maxX * view.z + view.x) * k) + 2);
+        bottomPx = Math.min(dry.height, Math.ceil((area.maxY * view.z + view.y) * k) + 2);
+        if (rightPx <= x || bottomPx <= y) { dctx.restore(); return; }
+        dctx.clearRect(x, y, rightPx - x, bottomPx - y);
+        dctx.beginPath();
+        dctx.rect(x, y, rightPx - x, bottomPx - y);
+        dctx.clip();
+      } else dctx.clearRect(0, 0, dry.width, dry.height);
       // 手势重画只使用缓冲区左上角，剩余区域会在继续缩小时进入视口。
       // 投影、笔迹和纸张必须使用相同的裁剪范围，范围外留给整板预览。
       if (k < shared.dpr) {
@@ -97,10 +129,14 @@
       dctx.setTransform(k, 0, 0, k, 0, 0);
       drawPaper(dctx);
       // 横线和方格预览只存内容。松手复用像素时也要先铺好当前倍率的纸张。
-      // 当前层的文本和便利贴用 DOM 编辑。仅在其上还有内容时才分配透明画布。
+      // 当前层的文本、便利贴和编辑中的脑图交给 DOM。脑图批注和更高图层画在浮层上方。
       const upper = scene.aboveNotes;
-      const split = upper && visible.length && shared.layers.aboveActive(visible.at(-1).element) &&
-        visible.some(e => e.note && shared.layers.canEdit(e.element));
+      const editingMap = upper && visible.some(e => e.map && shared.editingMindMap?.(e));
+      const annotation = e => editingMap && NS.isMindAnnotation(e.element) &&
+        shared.layers.canEdit(e.element) && !shared.isMindAnnotationHidden?.(e);
+      const split = upper && visible.length && (
+        (shared.layers.aboveActive(visible.at(-1).element) && (editingMap || visible.some(e => e.note && shared.layers.canEdit(e.element)))) ||
+        (editingMap && visible.some(annotation)));
       if (!split && upper?.width) upper.width = upper.height = 0;
       if (!split && released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
         dctx.restore();
@@ -118,14 +154,12 @@
       }
       dctx.stroke();
       // visible 还包含四周预取的半屏，放大后可能保留整板。留出抗锯齿边缘再剔除屏外项。
-      const left = (-view.x - 2) / view.z, top = (-view.y - 2) / view.z;
-      const right = (shared.width - view.x + 2) / view.z, bottom = (shared.height - view.y + 2) / view.z;
+      const left = (x / k - view.x - 2) / view.z, top = (y / k - view.y - 2) / view.z;
+      const right = (rightPx / k - view.x + 2) / view.z, bottom = (bottomPx / k - view.y + 2) / view.z;
       let plainColor = null;
       let ctx = dctx, foreground;
       if (split) {
-        if (upper.width !== dry.width) upper.width = dry.width;
-        if (upper.height !== dry.height) upper.height = dry.height;
-        foreground = upper.getContext('2d');
+        foreground = aboveContext();
         foreground.clearRect(0, 0, upper.width, upper.height);
         foreground.save();
         foreground.beginPath();
@@ -137,9 +171,10 @@
         foreground.clip();
       }
       for (const entry of visible) {
-        const b = entry.element.bounds;
+        const b = entry.image && images.boundsOf?.(entry) || entry.element.bounds;
         if (b && (b.maxX < left || b.minX > right || b.maxY < top || b.minY > bottom)) continue;
-        if (foreground && ctx === dctx && shared.layers.aboveActive(entry.element)) {
+        if (entry.path && shared.isMindAnnotationHidden?.(entry)) continue;
+        if (foreground && ctx === dctx && (shared.layers.aboveActive(entry.element) || annotation(entry))) {
           ctx = foreground;
           plainColor = null;
         }
@@ -151,39 +186,69 @@
           }
           ctx.fill(entry.path);
         } else if (entry.path) paintStroke(ctx, entry.path, entry.tool, entry.color);
-        else if (entry.image) NS.drawCanvasImage(ctx, entry.element.bounds, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
+        else if (entry.image) NS.drawCanvasImage(ctx, b, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
         else if (entry.note && shared.layers && !shared.layers.canEdit(entry.element)) NS.paintLayerNote(ctx, entry, shared.ink, drawDry);
+        else if (entry.map && !shared.editingMindMap?.(entry)) {
+          NS.paintLayerMindMap(ctx, entry, shared.ink, drawDry, { minX: left, minY: top, maxX: right, maxY: bottom });
+        }
       }
       foreground?.restore();
       dctx.restore();
     }
     function drawDryIncremental(entries) {
       const { view, dpr } = shared;
-      // 保存完成时滚轮或触控板也可能正在变换图层，此时由手势统一更新绘制基准。
-      if (!entries?.length || dryFrame !== null || scene.gesture.active) { drawDry(); return; }
-      dctx.save();
-      dctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
-      dctx.beginPath();
-      for (const p of pages.values()) { const q = pageRect(p); dctx.rect(q.x, q.y, q.w, q.h); }
-      dctx.clip();
-      for (const entry of entries) if (entry.path) paintStroke(dctx, entry.path, entry.tool, entry.color);
-      dctx.restore();
+      // 轮廓就绪时滚轮或触控板也可能正在变换图层，此时由手势统一更新绘制基准。
+      if (!entries?.length || scene.gesture.active || crossesAnchor(entries)) { drawDry(); return; }
+      if (dryFrame !== null) {
+        if (dirtyArea) for (const entry of entries) drawDryArea(entry.element.bounds);
+        return;
+      }
+      // 同一笔的所有分段共用 z。编辑时直接追加批注到上层，避免每次抬笔重绘整张脑图。
+      const above = scene.aboveNotes && NS.isMindAnnotation?.(entries[0].element) &&
+        shared.visible.some(e => e.map && shared.editingMindMap?.(e));
+      const ctx = above ? aboveContext() : dctx;
+      ctx.save();
+      ctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
+      ctx.beginPath();
+      for (const p of pages.values()) { const q = pageRect(p); ctx.rect(q.x, q.y, q.w, q.h); }
+      ctx.clip();
+      for (const entry of entries) {
+        if (entry.path && !shared.isMindAnnotationHidden?.(entry)) paintStroke(ctx, entry.path, entry.tool, entry.color);
+      }
+      ctx.restore();
       report();
     }
     function drawDry() {
+      dirtyArea = null;
+      queueDry();
+    }
+    function drawDryArea(from, to = from) {
+      // 此帧若已安排完整重绘，局部刷新不能将它降级。
+      if (dryFrame !== null && !dirtyArea) return;
+      const b = dirtyArea || from;
+      dirtyArea = {
+        minX: Math.min(b.minX, from.minX, to.minX), minY: Math.min(b.minY, from.minY, to.minY),
+        maxX: Math.max(b.maxX, from.maxX, to.maxX), maxY: Math.max(b.maxY, from.maxY, to.maxY),
+      };
+      queueDry();
+    }
+    function queueDry() {
       if (disposed || dryFrame !== null) return;
       dryFrame = requestAnimationFrame(() => {
+        const area = dirtyArea;
+        dirtyArea = null;
         dryFrame = null;
-        renderDryFrame();
+        renderDryFrame(false, area);
       });
     }
     function flushDry() {
       if (dryFrame !== null) cancelAnimationFrame(dryFrame);
       dryFrame = null;
+      dirtyArea = null;
       if (!disposed) renderDryFrame(true);
     }
     let wetFrame = null, previous = null, batch = null, polish = null, disposed = false;
-    let wetEmpty = false;
+    let wetEmpty = false, wetMoved = false;
     // 仅长笔需要定期重算前缀。有同步笔尖时减少整笔传输，停笔仍在下一次空闲帧补齐。
     const prefixInterval = 80;
     const previewInterval = 24;
@@ -210,11 +275,13 @@
       }
       if (batch?.stroke === s) return;
       cancelTip();
-      const pending = batch = { stroke: s, painted: first ? s.raw.length : 0 };
+      // 直线移动只替换终点，不能用采样数量判断本帧是否需要刷新。
+      const revision = () => s.style.straight ? s.lastMove : s.raw.length;
+      const pending = batch = { stroke: s, painted: first ? revision() : 0 };
       const flush = () => {
         if (batch !== pending || shared.active !== s) return;
-        if (pending.painted !== s.raw.length) renderTip(s);
-        pending.painted = s.raw.length;
+        if (pending.painted !== revision()) renderTip(s);
+        pending.painted = revision();
         if (s.inflight || s.shown * 6 === s.raw.length || s.tip?.full) return;
         const now = performance.now();
         if (now >= nextPreviewAt || (s.tip && s.raw.length / 6 - s.shown >= liveLimit / 2)) {
@@ -224,7 +291,7 @@
       };
       pending.frame = requestAnimationFrame(() => {
         if (batch !== pending) return;
-        if (pending.painted !== s.raw.length) flush();
+        if (pending.painted !== revision()) flush();
         batch = null;
         if (!s.inflight && (s.shown * 6 < s.raw.length || previous?.polygon !== s.polygon)) previewReady(s);
       });
@@ -269,7 +336,7 @@
         for (let i = 0; i < points.length; i += 2) include(tail, points[i], points[i + 1]);
       }
       return { stroke: s, x: view.x, y: view.y, z: view.z, dpr, width, height,
-        polygon: s.polygon, tail, bounds: compactBounds(tail, s.polygon), underlay };
+        polygon: s.polygon, samples: s.raw.length, tail, bounds: compactBounds(tail, s.polygon), underlay };
     }
 
     // 同步工作有上限。短笔直接生成与提交相同的轮廓，长笔复用 Worker 前缀，
@@ -285,7 +352,8 @@
       const start = count <= liveLimit ? 0 : Math.max(0, s.shown - 1);
       const length = count - start;
       s.tip = null;
-      if (length > liveLimit || predicted.length > 2) return;
+      // 点线、虚线需要从起点累计间距，不能从临时笔尖重新起算。
+      if ((start && s.style.pattern) || length > liveLimit || predicted.length > 2) return;
       if (start === 0) scratch.set(raw);
       else for (let i = 0; i < length * 6; i++) scratch[i] = raw[start * 6 + i];
       for (let i = 0; i < predicted.length; i++) {
@@ -316,7 +384,6 @@
     }
 
     function renderTip(s) {
-      const { view, width, height, dpr } = shared;
       const prev = previous;
       const underlay = prev?.underlay;
       if (wetFrame !== null || prev?.stroke !== s || !sameViewport(prev) ||
@@ -326,6 +393,11 @@
         renderWetFrame(false);
         return;
       }
+      updateTip(s, prev);
+    }
+    function updateTip(s, prev) {
+      const { view, width, height } = shared;
+      const { underlay } = prev;
       prepareLive(s);
       const next = snapshot(s, underlay);
       const old = prev.bounds;
@@ -336,6 +408,11 @@
         include(b, next.tail.right, next.tail.bottom);
         includeChanges(b, prev.polygon, next.polygon);
       }
+      previous = next;
+      repaintWetArea(b, underlay, s, compact);
+    }
+    function repaintWetArea(b, underlay, tip, compact = false) {
+      const { view, dpr } = shared;
       // 按物理像素对齐裁剪，外扩两像素保留抗锯齿边缘。先清再画，
       // 自交线、半透明笔和纹理笔的重叠区域不会被重复叠色。
       const k = dpr * view.z, tx = dpr * view.x, ty = dpr * view.y;
@@ -343,7 +420,6 @@
       const y = Math.max(0, Math.floor(b.top * k + ty) - 2);
       const w = Math.min(wet.width, Math.ceil(b.right * k + tx) + 2) - x;
       const h = Math.min(wet.height, Math.ceil(b.bottom * k + ty) + 2) - y;
-      previous = next;
       // 旧笔画可能完全在屏外，新笔尖仍可能进入视口。
       const visible = w > 0 && h > 0;
       if (!compact && !visible) return;
@@ -363,8 +439,36 @@
               bounds.bottom * k + ty < y - 2 || bounds.top * k + ty > y + h + 2)) continue;
           paintLive(stroke);
         }
-        paintLive(s);
+        if (tip) paintLive(tip);
       } finally { if (!compact) wctx.restore(); }
+    }
+
+    // 保存落后于连写时，已抬笔的轮廓固定不动。只处理新落笔、最后一个采样点
+    // 和队首交接，预览变化、取消或顺序不符时仍由完整湿墨帧接管。
+    function updateQueue(last, active) {
+      const base = last.underlay || [];
+      const top = active || committing.at(-1);
+      const count = committing.length - (active ? 0 : 1);
+      if (active && last.stroke === committing.at(-1) && base.length === count - 1 &&
+          base.every((entry, i) => entry.stroke === committing[i])) {
+        const { view, dpr } = shared;
+        wctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
+        prepareLive(active);
+        paintLive(active);
+        previous = snapshot(active, [...base, { ...last, underlay: null }]);
+        return true;
+      }
+      if (last.stroke !== top) return false;
+      if (!active && base.length === count && base.every((entry, i) => entry.stroke === committing[i])) {
+        updateTip(top, last);
+        return true;
+      }
+      if (base.length !== count + 1 || !base[0].bounds || last.samples !== top.raw.length ||
+          last.polygon !== top.polygon || base.some((entry, i) => i && entry.stroke !== committing[i - 1])) return false;
+      const remaining = base.slice(1);
+      repaintWetArea(base[0].bounds, [...remaining, last]);
+      previous = { ...last, underlay: remaining.length ? remaining : null };
+      return true;
     }
 
     function disposeWet() {
@@ -375,14 +479,25 @@
       if (wetFrame !== null) cancelAnimationFrame(wetFrame);
       wetFrame = previous = null;
     }
+    // 手势期间待提交的笔画跟随纸张移动，沿用上次绘制的像素，不逐帧重放队列。
+    function moveWet() {
+      if (!committing.length || !previous) return;
+      const { x, y, z } = shared.view;
+      const scale = z / previous.z;
+      wet.style.transform = `translate3d(${x - previous.x * scale}px,${y - previous.y * scale}px,0) scale(${scale})`;
+      wetMoved = true;
+    }
     function renderWetFrame(preview = true) {
+      if (wetMoved) { wet.style.transform = ''; wetMoved = false; }
       const last = previous;
       previous = null;
       const { hover } = scene;
       const { active, width, height, view, dpr, readOnly } = shared;
       wetFrame = null;
       // 抬笔及落库常常在同一帧内相继到达。单笔且视口未变时，仅清掉上一笔的占用区域。
-      const single = !hover && !erasing.size && !active?.eraser && (active ? !committing.length : committing.length <= 1);
+      const writing = !hover && !erasing.size && !active?.eraser;
+      const single = writing && (active ? !committing.length : committing.length <= 1);
+      if (writing && (!single || last?.underlay) && sameViewport(last) && updateQueue(last, active)) return;
       if (single && last?.bounds && !last.underlay && sameViewport(last)) {
         // 最后一批已经是同一条精确路径，抬笔没有新坐标时保留原像素，直到干墨接管。
         const pending = committing[0];
@@ -404,7 +519,8 @@
       if (wetEmpty) return;
       wctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
       for (const s of committing) { prepareLive(s); paintLive(s); }
-      if (single && committing.length) previous = snapshot(committing[0]);
+      if (writing && !active && committing.length) previous = snapshot(committing.at(-1),
+        single ? null : committing.slice(0, -1).map(s => snapshot(s)));
       if (active && !active.eraser) {
         prepareLive(active);
         paintLive(active);
@@ -413,11 +529,10 @@
       }
       // 橡皮擦：Worker 还没算完的擦除轨迹先用纸色盖住，擦除立刻可见，算完后换成真实结果。
       // 用纸（底色加辅助线）盖，辅助线不会被抹掉；「只擦荧光笔」时普通笔画不能先被盖住，不做预览。
-      for (const g of erasing) if (!g.noteId && g.trail.length && tools.eraser.mode === 'partial' && !tools.eraser.hlOnly) {
-        const r = g.r;
+      for (const g of erasing) if (!g.noteId && g.trail.length && g.settings.mode === 'partial' && !g.hlOnly) {
         wctx.save();
         wctx.beginPath();
-        for (let i = 0; i < g.trail.length; i += 2) { wctx.moveTo(g.trail[i] + r, g.trail[i + 1]); wctx.arc(g.trail[i], g.trail[i + 1], r, 0, Math.PI * 2); }
+        for (let i = 0; i < g.trail.length; i += 2) { const r = g.trailRadii[i / 2]; wctx.moveTo(g.trail[i] + r, g.trail[i + 1]); wctx.arc(g.trail[i], g.trail[i + 1], r, 0, Math.PI * 2); }
         wctx.clip();
         wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         drawPaper(wctx);
@@ -441,15 +556,17 @@
       if ((tools.tool === 'eraser' || active?.eraser) && !active?.lasso && tools.eraser.mode !== 'lasso' && hover && !readOnly) {
         wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         wctx.strokeStyle = 'rgba(47,107,222,.85)'; wctx.fillStyle = 'rgba(47,107,222,.06)'; wctx.lineWidth = 1.2;
-        wctx.beginPath(); wctx.arc(hover.x, hover.y, tools.eraser.size / 2, 0, Math.PI * 2); wctx.fill(); wctx.stroke();
+        wctx.beginPath(); wctx.arc(hover.x, hover.y, active?.eraser ? active.r * view.z : tools.eraser.size / 2, 0, Math.PI * 2); wctx.fill(); wctx.stroke();
       }
     }
     function drawWet(sync = false) {
       if (disposed) return;
       cancelTip();
       const { active } = shared;
-      // 便利贴上的笔画结束（含被取消、被防误触撤销）后，湿墨层回到便利贴下面，便利贴才能再点、再写。
-      if (!active && !committing.some(c => c.noteId)) wet.classList.remove('mkc-wet-top');
+      // 抬笔后保留贴上的预览，直到它交给贴内画布。等待中的预览不参与命中测试。
+      if (committing.some(c => c.noteId)) wet.classList.add('mkc-wet-pending');
+      else wet.classList.remove('mkc-wet-pending');
+      if (!active && !committing.some(c => c.mind)) wet.classList.remove('mkc-wet-top');
       if (sync) {
         if (wetFrame !== null) cancelAnimationFrame(wetFrame);
         renderWetFrame();
@@ -466,6 +583,10 @@
       wctx.strokeStyle = rgba(s.style.color);
       wctx.lineCap = wctx.lineJoin = 'round';
       const baseW = s.style.width;
+      if (s.style.pattern === 1 || s.style.pattern === 2) {
+        if (s.path) { wctx.restore(); return; }
+        wctx.setLineDash(s.style.pattern === 1 ? [0, baseW * 1.8] : [baseW * 2, baseW * 1.8]);
+      }
       wctx.lineWidth = baseW;
       wctx.beginPath();
       wctx.moveTo(pts[from], pts[from + 1]);
@@ -485,6 +606,20 @@
     const ANCHOR_COLOR = '#2F6BDE';
     // 命中使用实际画出的标签范围，避免重复计算各风格、名称和字号的宽度。
     const anchorLabels = new Map();
+    // 定位图标和名称在干墨上方，仅与它们（包括阴影）相交的笔画需要恢复遮挡顺序。
+    function crossesAnchor(entries) {
+      const { view } = shared;
+      for (const a of scene.anchors || []) {
+        const label = anchorLabels.get(a.id);
+        const left = Math.min(-18, label?.x ?? 0) - 16;
+        const right = Math.max(18, label ? label.x + label.w : 0) + 16;
+        for (const { element: { bounds: b } } of entries) {
+          if ((b.maxX - a.wx) * view.z >= left && (b.minX - a.wx) * view.z <= right &&
+              (b.maxY - a.wy) * view.z >= -52 && (b.minY - a.wy) * view.z <= 34) return true;
+        }
+      }
+      return false;
+    }
     function hitAnchor(p) {
       const { anchors, anchorStyle } = scene;
       const { view } = shared;
@@ -589,6 +724,6 @@
       }
       ctx.restore();
     }
-    return { hitAnchor, drawDry, flushDry, drawWet, moveTip, previewReady, disposeWet, drawDryIncremental, paintDry };
+    return { hitAnchor, drawDry, drawDryArea, flushDry, drawWet, moveWet, moveTip, previewReady, disposeWet, drawDryIncremental, paintDry };
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

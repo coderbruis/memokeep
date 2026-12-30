@@ -275,7 +275,7 @@
       point.y = p.y;
       line.points.appendItem(point);
     }
-    const svgEl = (tag, attrs) => {
+    const svgEl = (tag, attrs = {}) => {
       const el = document.createElementNS(svg.namespaceURI, tag);
       for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
       return el;
@@ -288,52 +288,82 @@
       if (y2 - y1 < 28) { const cy = (y1 + y2) / 2; y1 = cy - 14; y2 = cy + 14; }
       return { x1, y1, x2, y2, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: x2 - x1, h: y2 - y1 };
     }
+    function isCompactBox(sb) { return sb.w < 56 || sb.h < 56; }
     function handlePositions(sb) {
       const { x1, y1, x2, y2, cx, cy } = sb;
+      const pad = isCompactBox(sb) ? 6 : 0;
       return {
-        nw: { x: x1, y: y1 }, n: { x: cx, y: y1 }, ne: { x: x2, y: y1 },
-        w: { x: x1, y: cy }, e: { x: x2, y: cy },
-        sw: { x: x1, y: y2 }, s: { x: cx, y: y2 }, se: { x: x2, y: y2 },
-        rot: { x: cx, y: y1 - 28 },
+        nw: { x: x1 - pad, y: y1 - pad }, n: { x: cx, y: y1 - pad }, ne: { x: x2 + pad, y: y1 - pad },
+        w: { x: x1 - pad, y: cy }, e: { x: x2 + pad, y: cy },
+        sw: { x: x1 - pad, y: y2 + pad }, s: { x: cx, y: y2 + pad }, se: { x: x2 + pad, y: y2 + pad },
+        rot: { x: cx, y: y1 - pad - 28 },
       };
     }
+    const handleIds = ['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e'];
+    let frame;
+    function createSelectionFrame() {
+      const center = svgEl('g'), body = svgEl('g');
+      const rect = svgEl('rect', { class: 'mkc-sel-box', rx: 4 });
+      const stem = svgEl('line', { class: 'mkc-sel-rot-stem' });
+      const label = svgEl('text', { class: 'mkc-sel-deg', 'text-anchor': 'middle' });
+      const rot = svgEl('g');
+      rot.append(svgEl('circle', { class: 'mkc-sel-rot', r: 9 }),
+        svgEl('path', { class: 'mkc-sel-rot-ico', d: 'M-3.5 -1.5a4 4 0 1 1 1 3.8M-4.2 -4.2v3h3' }));
+      const dots = {};
+      for (const id of handleIds) {
+        const edge = id.length === 1;
+        dots[id] = svgEl('circle', { class: edge ? 'mkc-sel-handle edge' : 'mkc-sel-handle', r: edge ? 5.5 : 6.5 });
+      }
+      body.append(rect, stem, ...Object.values(dots), rot);
+      center.append(body, label);
+      return { center, body, rect, stem, label, rot, dots };
+    }
     function renderSelection(b, angle = 0) {
-      svg.replaceChildren();
-      if (!b) return;
-      const sb = screenBox(b);
-      const handles = handlePositions(sb);
-      const g = svgEl('g', angle ? { transform: `rotate(${(angle * 180 / Math.PI).toFixed(2)} ${sb.cx} ${sb.cy})` } : {});
-      g.append(svgEl('rect', { class: 'mkc-sel-box', x: sb.x1, y: sb.y1, width: sb.w, height: sb.h, rx: 4 }));
-      g.append(svgEl('line', { class: 'mkc-sel-rot-stem', x1: sb.cx, y1: sb.y1, x2: handles.rot.x, y2: handles.rot.y }));
-      for (const [id, pt] of Object.entries(handles)) {
-        if (id === 'rot') {
-          g.append(svgEl('circle', { class: 'mkc-sel-rot', cx: pt.x, cy: pt.y, r: 9 }));
-          g.append(svgEl('path', {
-            class: 'mkc-sel-rot-ico',
-            d: `M${pt.x - 3.5} ${pt.y - 1.5}a4 4 0 1 1 1 3.8M${pt.x - 4.2} ${pt.y - 4.2}v3h3`,
-          }));
-        } else {
-          const isEdge = id.length === 1;
-          g.append(svgEl('circle', { class: isEdge ? 'mkc-sel-handle edge' : 'mkc-sel-handle', cx: pt.x, cy: pt.y, r: isEdge ? 5.5 : 6.5 }));
+      frame ??= createSelectionFrame();
+      const sb = screenBox(b), prev = frame.box;
+      // 手柄相对选框中心定位，移动、旋转仅更新组变换。角度文字保持水平。
+      if (!prev || prev.cx !== sb.cx || prev.cy !== sb.cy) frame.center.setAttribute('transform', `translate(${sb.cx} ${sb.cy})`);
+      if (frame.angle !== angle) {
+        const degrees = angle * 180 / Math.PI;
+        frame.body.setAttribute('transform', `rotate(${degrees.toFixed(2)})`);
+        const deg = Math.round((degrees % 360 + 360) % 360);
+        frame.label.textContent = angle ? (deg > 180 ? deg - 360 : deg) + '°' : '';
+        frame.angle = angle;
+      }
+      if (!prev || prev.w !== sb.w || prev.h !== sb.h) {
+        frame.rect.setAttribute('x', -sb.w / 2);
+        frame.rect.setAttribute('y', -sb.h / 2);
+        frame.rect.setAttribute('width', sb.w);
+        frame.rect.setAttribute('height', sb.h);
+        const handles = handlePositions(sb);
+        const compact = isCompactBox(sb);
+        for (const id of handleIds) {
+          frame.dots[id].style.display = compact && id.length === 1 ? 'none' : '';
+          frame.dots[id].setAttribute('cx', handles[id].x - sb.cx);
+          frame.dots[id].setAttribute('cy', handles[id].y - sb.cy);
         }
+        frame.stem.setAttribute('y1', -sb.h / 2);
+        frame.stem.setAttribute('y2', handles.rot.y - sb.cy);
+        frame.rot.setAttribute('transform', `translate(0 ${handles.rot.y - sb.cy})`);
+        frame.label.setAttribute('y', -sb.h / 2 - 44);
       }
-      svg.append(g);
-      if (angle) {
-        const deg = Math.round(((angle * 180 / Math.PI) % 360 + 360) % 360);
-        const label = svgEl('text', { class: 'mkc-sel-deg', x: sb.cx, y: sb.y1 - 44, 'text-anchor': 'middle' });
-        label.textContent = (deg > 180 ? deg - 360 : deg) + '°';
-        svg.append(label);
-      }
+      frame.box = sb;
+      if (svg.firstChild !== frame.center) svg.replaceChildren(frame.center);
     }
     function hitHandle(screenPt) {
       if (!box) return null;
       const sb = screenBox(box);
       const handles = handlePositions(sb);
-      if (distance(screenPt, handles.rot) <= 22) return 'rot';
-      for (const id of ['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e']) {
-        if (distance(screenPt, handles[id]) <= 18) return id;
+      const compact = isCompactBox(sb);
+      if (distance(screenPt, handles.rot) <= 18) return 'rot';
+      const inside = screenPt.x >= sb.x1 && screenPt.x <= sb.x2 && screenPt.y >= sb.y1 && screenPt.y <= sb.y2;
+      if (compact && inside) return 'move';
+      const ids = compact ? ['nw', 'ne', 'sw', 'se'] : handleIds;
+      const radius = compact ? 13 : 15;
+      for (const id of ids) {
+        if (distance(screenPt, handles[id]) <= radius) return id;
       }
-      if (screenPt.x >= sb.x1 && screenPt.x <= sb.x2 && screenPt.y >= sb.y1 && screenPt.y <= sb.y2) return 'move';
+      if (inside) return 'move';
       return null;
     }
     function show(items, chosen, withIcons = false) {
@@ -346,8 +376,8 @@
       }).join('');
     }
     function render() {
-      svg.replaceChildren();
       bar.hidden = !active();
+      if (bar.hidden || !selected.length || !canSelect()) svg.replaceChildren();
       if (bar.hidden) return;
       if (tools.tool === 'shape') {
         if (selected.length) {
@@ -370,9 +400,9 @@
       }
       box = bounds(selected.flatMap(e => corners(e.bounds)));
       renderSelection(box);
-      show({ ...make, ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
+      show({ ...make, ...(ctx.mindMap ? { mindmap: '转节点' } : {}), ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
         flipH: '水平翻转', rot90: '旋转90°', copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
-        color: '应用笔色', png: '图片', remove: '删除', close: '完成' });
+        color: '应用笔色', png: '圈选截图', remove: '删除', close: '完成' });
       if (!words) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
         '<input type="range" aria-label="美化强度" min="1" max="100" value="' + tools.natural.strength + '">');
       bar.querySelector('[data-edit="paste"]').disabled = !clip.length;
@@ -607,6 +637,10 @@
         return transform(clip, { dx: p.x - (b.minX + b.maxX) / 2, dy: p.y - (b.minY + b.maxY) / 2 }, true);
       }
       if (!selected.length) return;
+      if (id === 'mindmap') {
+        natural.exclude(selected);
+        return ctx.mindMap.convert(selected.slice());
+      }
       if (id === 'flipH') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: -1, sy: 1, keepWidth: true });
       if (id === 'flipV') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: 1, sy: -1, keepWidth: true });
       if (id === 'rot90') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, angle: Math.PI / 2, keepWidth: true });

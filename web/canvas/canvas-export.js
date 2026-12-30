@@ -31,7 +31,7 @@
       : rows.sort((a, b) => Number(a.kind === NS.NOTE_KIND) - Number(b.kind === NS.NOTE_KIND) || NS.byLayer(a, b));
   }
   /** 只解码可见内容。旧画布保留便利贴浮在笔迹上的顺序。 */
-  async function collectStrokes(store, ink, canvasId, layout, region) {
+  async function collectStrokes(store, ink, canvasId, layout, region, format) {
     const all = await visibleElements(store, canvasId, layout, region);
     const decoded = new Map();
     const elements = all.filter(e => e.kind === 'stroke');
@@ -46,13 +46,19 @@
     const fonts = notes.filter(n => n.note.handwriting).map(n => NS.loadWordFont(n.note));
     if (fonts.length) await Promise.all(fonts);
     // 图片：和笔画按层级交错绘制；先解码好，导出时同步画。
-    const images = [];
+    const images = [], sources = new Map();
+    const getAsset = id => store.getAsset?.(id);
     if (NS.readImage) for (const e of all) if (e.kind === NS.IMAGE_KIND) {
       const meta = NS.readImage(e);
       if (!meta) continue;
-      const getAsset = id => (typeof store.getAsset === 'function' ? store.getAsset(id) : null);
-      // SVG 里内嵌图片数据；PNG 直接画解码好的图片。
-      const image = { z: e.z, id: e.elementId, bounds: e.bounds, meta: region ? meta : { ...meta, href: await NS.imageDataUrl(meta, getAsset) }, img: await NS.loadImage(meta, getAsset) };
+      // 同一资源只读一次，各元素仍保留自己的位置和变换。SVG 只需内嵌数据，不必解码。
+      const key = meta.asset || meta.src;
+      if (!sources.has(key)) sources.set(key, format === 'svg'
+        ? { href: await NS.imageDataUrl(meta, getAsset) }
+        : { img: await NS.loadImage(meta, getAsset) });
+      const { img, href } = sources.get(key);
+      if (href) meta.href = href;
+      const image = { z: e.z, id: e.elementId, bounds: e.bounds, meta, img };
       if (region && !image.img) throw new Error('选区内有图片未加载成功，请稍后重试');
       images.push(image);
       decoded.set(e, { image });
@@ -81,8 +87,8 @@
       if (n.note.ink.length) await renderNoteInk(n, ink);
       if (n.note.handwriting) {
         n.layout = NS.wordLayout(n.note);
-        minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
-        minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
+        minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + Math.max(n.w, n.layout.width));
+        minY = Math.min(minY, n.y + Math.min(0, n.h - n.layout.height)); maxY = Math.max(maxY, n.y + n.h);
         continue;
       }
       // WebKit 文本框高度会取整。用实际折行布局扩展导出范围，不改写原始框高。
@@ -92,13 +98,29 @@
       minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
       minY = Math.min(minY, n.y - 12); maxY = Math.max(maxY, n.y + height + 8);
     }
+    for (const e of all) if (e.kind === 'mindmap') {
+      const map = NS.mindMapModel.read(e);
+      const b = map && NS.mindMapModel.bounds(map);
+      if (!b) continue;
+      decoded.set(e, { mindMap: await NS.prepareMindMap(map, ink) });
+      minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
+      minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
+    }
     for (const { bounds: b } of images) {
       minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
       minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
     }
     // 复用解码前的顺序，避免按元素类型分批后打乱跨层遮挡。
     const layers = all.filter(e => decoded.has(e)).map(e => ({ id: e.elementId, z: e.z, version: e.version, ...decoded.get(e) }));
-    return { strokes, images, layers, notes, bounds: strokes.length || notes.length || images.length ? { minX, minY, maxX, maxY } : null };
+    // 列表缩略图与试题 PNG 采用完整遮挡，绝不读取本轮揭晓状态。普通圈选卡和答案导出保留原文。
+    if (!region && layout?.tapeLayer?.visible !== false && layout?.tapeLayer?.items?.length && NS.tapeModel) {
+      for (const tape of NS.tapeModel.read(layout.tapeLayer).items) {
+        layers.push({ tape });
+        minX = Math.min(minX, tape.x); maxX = Math.max(maxX, tape.x + tape.w);
+        minY = Math.min(minY, tape.y); maxY = Math.max(maxY, tape.y + tape.h);
+      }
+    }
+    return { strokes, images, layers, notes, bounds: layers.length ? { minX, minY, maxX, maxY } : null };
   }
 
   // ---------- 便利贴 ----------
@@ -145,7 +167,8 @@
       ctx.save();
       ctx.translate(n.x + t.x, n.y + t.y); ctx.scale(t.scale, t.scale);
       ctx.font = t.font; ctx.fillStyle = n.note.foreground; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      ctx.fillText(n.note.text, 0, 0);
+      if (t.offsets) Array.from(n.note.text).forEach((ch, i) => ctx.fillText(ch, t.offsets[i], 0));
+      else ctx.fillText(n.note.text, 0, 0);
       ctx.restore();
       return;
     }
@@ -224,7 +247,8 @@
     if (n.note.handwriting) {
       const t = n.layout || NS.wordLayout(n.note);
       const lang = /\p{Script=Han}/u.test(n.note.text) ? 'zh-CN' : 'en';
-      return `<text xml:lang="${lang}" transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
+      const positions = t.offsets ? ` x="${t.offsets.join(' ')}"` : '';
+      return `<text xml:lang="${lang}"${positions} transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
     }
     if (n.note.style === 'textbox') {
       const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];
@@ -274,24 +298,50 @@
     return data.layers || [...data.strokes.map(stroke => ({ stroke })), ...(data.notes || []).map(note => ({ note }))];
   }
 
+  function strokeSvg({ tool, color, polygon }, x, y) {
+    const look = NS.APPEARANCE[tool] || {};
+    // 颗粒在矢量图里画不出来，按颗粒强度再淡一点近似。
+    const opacity = ((color & 255) / 255) * (look.alpha ?? 1) * (look.grain ? 1 - 0.2 * look.grain : 1);
+    let d = `M${num(polygon[0] - x)} ${num(polygon[1] - y)}`;
+    for (let i = 2; i + 1 < polygon.length; i += 2) d += `L${num(polygon[i] - x)} ${num(polygon[i + 1] - y)}`;
+    const blend = look.blend ? ` style="mix-blend-mode:${look.blend}"` : '';
+    return `<path d="${d}Z" fill="${hex(color)}"${opacity < 0.999 ? ` fill-opacity="${opacity.toFixed(3)}"` : ''}${blend}/>`;
+  }
+
+  function mindMapSvg(map, f) {
+    const edges = map.edges.map(e => `<path d="${e.d}" stroke="${e.color}"/>`).join('');
+    const nodes = map.nodes.map(({ node, lines, fill, solid, inkTop, header, strokes }) => {
+      const clip = `mkmm${++clipSeq}`;
+      const rect = `<rect x=".8" y=".8" width="${num(node.w - 1.6)}" height="${num(node.h - 1.6)}" rx="15"`;
+      const box = `${rect} fill="${fill}" stroke="${node.color}" stroke-width="1.6" filter="url(#${solid ? 'mkms' : 'mkmc'})"/>`;
+      const band = header ? `<rect width="${num(node.w)}" height="${header}" fill="${node.color}"/>` : '';
+      const text = lines.map(l => `<text x="16" y="${num(l.y)}" dominant-baseline="middle" font-family="${esc(l.family)}" font-size="${l.size}" font-weight="${l.weight}" fill="${l.color}" xml:space="preserve">${esc(l.text)}</text>`).join('');
+      const ink = strokes.map(s => strokeSvg(s, s.ox, s.oy - inkTop)).join('');
+      return `<g transform="translate(${num(node.x)} ${num(node.y)})">${box}<clipPath id="${clip}">${rect}/></clipPath><g clip-path="url(#${clip})">${band}${text}${ink}</g></g>`;
+    }).join('');
+    return `<g transform="translate(${num(-f.x)} ${num(-f.y)})"><g fill="none" stroke-width="2.2" stroke-opacity=".68" stroke-linecap="round">${edges}</g>${nodes}</g>`;
+  }
+
   /** SVG 文本。坐标平移到 (0, 0) 起，单位与画布相同。 */
   function toSvg(data, { margin = 32, background = PAPER } = {}) {
     if (!data.bounds) throw new Error('画布还是空的');
     const f = frame(data.bounds, margin);
     const paths = paintOrder(data).map(layer => {
+      if (layer.tape) {
+        const { x, y, w, h, color } = layer.tape;
+        return `<rect x="${num(x - f.x)}" y="${num(y - f.y)}" width="${w}" height="${h}" fill="${NS.tapeModel.palette[color][0]}"/>`;
+      }
       if (layer.note) return noteSvg(layer.note, f);
-      if (layer.image) return NS.imageSvg(layer.image.bounds, layer.image.meta, f.x, f.y);
-      const { tool, color, polygon } = layer.stroke;
-      const look = NS.APPEARANCE[tool] || {};
-      // 颗粒在矢量图里画不出来，按颗粒强度再淡一点近似。
-      const opacity = ((color & 255) / 255) * (look.alpha ?? 1) * (look.grain ? 1 - 0.2 * look.grain : 1);
-      let d = `M${num(polygon[0] - f.x)} ${num(polygon[1] - f.y)}`;
-      for (let i = 2; i + 1 < polygon.length; i += 2) d += `L${num(polygon[i] - f.x)} ${num(polygon[i + 1] - f.y)}`;
-      const blend = look.blend ? ` style="mix-blend-mode:${look.blend}"` : '';
-      return `<path d="${d}Z" fill="${hex(color)}"${opacity < 0.999 ? ` fill-opacity="${opacity.toFixed(3)}"` : ''}${blend}/>`;
+      if (layer.image) return NS.imageSvg(layer.image.bounds, layer.image.meta, f.x, f.y, layer.image.img);
+      if (layer.mindMap) return mindMapSvg(layer.mindMap, f);
+      return strokeSvg(layer.stroke, f.x, f.y);
     });
     const back = background ? `<rect width="100%" height="100%" fill="${background}"/>` : '';
-    const defs = data.notes?.length ? '<defs><filter id="mkn" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#3C2D0A" flood-opacity=".16"/></filter></defs>' : '';
+    let defs = data.notes?.length ? '<defs><filter id="mkn" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#3C2D0A" flood-opacity=".16"/></filter></defs>' : '';
+    if (data.layers?.some(layer => layer.mindMap)) {
+      defs += '<defs><filter id="mkms" x="-30%" y="-50%" width="160%" height="240%"><feDropShadow dx="0" dy="12" stdDeviation="13" flood-color="#0f172a" flood-opacity=".18"/></filter>' +
+        '<filter id="mkmc" x="-30%" y="-50%" width="160%" height="240%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-color="#0f172a" flood-opacity=".07"/></filter></defs>';
+    }
     return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}" height="${f.h}" viewBox="0 0 ${f.w} ${f.h}">${defs}${back}<g>${paths.join('')}</g></svg>\n`;
   }
 
@@ -310,8 +360,15 @@
       ctx.clip('evenodd');
     }
     for (const layer of paintOrder(data)) {
+      if (layer.tape) {
+        const { x, y, w, h, color } = layer.tape;
+        ctx.fillStyle = NS.tapeModel.palette[color][0];
+        ctx.fillRect(x, y, w, h);
+        continue;
+      }
       if (layer.note) { paintNote(ctx, layer.note); continue; }
       if (layer.image) { NS.drawCanvasImage(ctx, layer.image.bounds, layer.image.meta, layer.image.img); continue; }
+      if (layer.mindMap) { NS.paintMindMap(ctx, layer.mindMap); continue; }
       const { tool, color, polygon } = layer.stroke;
       NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
     }
@@ -344,7 +401,7 @@
     let index = 0;
     for (const e of rows) {
       if (e.kind === 'stroke' && !ids.has(e.elementId)) { extra.push(e.payload); continue; }
-      if (e.kind !== 'stroke' && e.kind !== NS.NOTE_KIND && e.kind !== NS.IMAGE_KIND) continue;
+      if (e.kind !== 'stroke' && e.kind !== NS.NOTE_KIND && e.kind !== NS.IMAGE_KIND && e.kind !== 'mindmap') continue;
       if (source.elementIds[index] !== e.elementId || source.elementVersions[index] !== (e.version || '')) return true;
       index++;
     }
@@ -357,7 +414,7 @@
   }
 
   /** 从已落盘的图文生成独立答案。沿用导出层序，锁定底图可见，隐藏层和交互控件不入图。 */
-  async function captureCardRegion({ store, ink, canvasId, layout, bounds, polygon }) {
+  async function captureCardRegion({ store, ink, canvasId, layout, bounds, polygon, paintOverlay }) {
     const { minX, minY, maxX, maxY } = bounds || {};
     if (![minX, minY, maxX, maxY].every(Number.isFinite) || minX >= maxX || minY >= maxY ||
         !Number.isFinite((maxX - minX) * (maxY - minY))) throw new Error('请重新圈选制卡区域');
@@ -376,6 +433,8 @@
         canvas.height = Math.min(maxSide, Math.ceil(f.h * scale) + 2 * pad);
         paint(canvas, data, { x: f.x - pad / scale, y: f.y - pad / scale }, scale, PAPER, clip);
         if (blankRegion(canvas)) throw new Error('选区内没有可见内容');
+        // 每次缩放重试都按本次的实际像素和留白计算遮挡，不能沿用首次生成时的位置。
+        paintOverlay?.(canvas, f, scale, pad);
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error('生成快照失败，请缩小选区后重试');
         if (blob.size <= maxBytes) {
@@ -450,9 +509,12 @@
    * 导出一张画布：读笔画 → 生成 PNG 或 SVG → 保存。返回 { path, scale }；取消时 path 为 null。
    * 背景用画布纸张的底色；辅助线不导出（导出的是内容，范围按笔迹裁切）。
    */
-  async function exportCanvas(store, ink, { canvasId, title, format, paper, layout }) {
+  async function exportCanvas(store, ink, { canvasId, title, format, paper, layout, withTapes = false }) {
+    if (layout?.tapeLayer) {
+      layout = { ...layout, tapeLayer: withTapes ? { ...layout.tapeLayer, visible: true } : null };
+    }
     const background = paper?.background || PAPER;
-    const data = await collectStrokes(store, ink, canvasId, layout);
+    const data = await collectStrokes(store, ink, canvasId, layout, undefined, format);
     if (!data.bounds) throw Object.assign(new Error('画布还是空的，写点什么再导出'), { code: 'EMPTY' });
     let blob, scale = 1;
     if (format === 'svg') blob = new Blob([toSvg(data, { background })], { type: 'image/svg+xml' });
