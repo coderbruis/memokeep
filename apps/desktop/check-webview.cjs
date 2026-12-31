@@ -38,8 +38,9 @@ function migrateFixture(directory) {
 
 function verifyRollback(directory) {
   const destination = path.join(directory, 'rollback-portable.json');
-  run(backupTool, ['export', path.join(directory, 'workspace.sqlite3'), destination], '导出回退备份');
-  const exported = validatePortableBackup(JSON.parse(fs.readFileSync(destination, 'utf8')));
+  const portable = JSON.parse(fs.readFileSync(destination, 'utf8'));
+  assert.equal(portable.backup.extensions.canvas.attachments[0].id, 'canvas.sqlite3');
+  const exported = validatePortableBackup(portable);
   assert(exported.data.documents.some(note => note.id === 'isolated-smoke-note' && note.metadata.noteContent.includes('Tauri 保存成功')));
   assert(exported.data.reviewRecords.some(record => record.cardId === 'isolated-smoke-card'));
   assert.equal(exported.media.length, 1);

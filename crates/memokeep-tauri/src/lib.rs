@@ -662,15 +662,18 @@ fn run_backup<R: Runtime>(
     match request {
         BackupRequest::Preview | BackupRequest::Export => {
             #[cfg(feature = "smoke-test")]
-            if matches!(request, BackupRequest::Preview) {
-                if let Some(dir) = std::env::var_os("MEMOKEEP_SMOKE_DATA_DIR").map(PathBuf::from) {
-                    if database.parent() == Some(dir.as_path()) {
-                        return Ok(BackupReply::Preview(backup::preview_with_extensions(
-                            database,
-                            &dir.join("fixture.json"),
-                            &extensions,
-                        )?));
+            if let Some(dir) = std::env::var_os("MEMOKEEP_SMOKE_DATA_DIR").map(PathBuf::from) {
+                if database.parent() == Some(dir.as_path()) {
+                    if matches!(request, BackupRequest::Export) {
+                        let path = dir.join("rollback-portable.json");
+                        backup::export_with_extensions(database, &path, &extensions)?;
+                        return Ok(BackupReply::File(path.to_string_lossy().into_owned()));
                     }
+                    return Ok(BackupReply::Preview(backup::preview_with_extensions(
+                        database,
+                        &dir.join("fixture.json"),
+                        &extensions,
+                    )?));
                 }
             }
             let dialog = application

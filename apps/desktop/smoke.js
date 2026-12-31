@@ -72,11 +72,12 @@ const canvasError = async (run, code, label) => {
 async function checkCanvasWrite(bridge) {
   applicationShell.actions.showView('canvas');
   const view = document.querySelector('#canvasView');
-  await until(() => !view.classList.contains('hidden') && view.querySelector('.mk-canvas-new'), '画布页面');
-  view.querySelector('.mk-canvas-new').click();
+  const createButton = () => view.querySelector('[data-act="new-top"]');
+  await until(() => !view.classList.contains('hidden') && createButton(), '画布页面');
+  createButton().click();
   // 新建对话框：选网格纸、浅蓝辅助线，确定后打开新画布。
   await until(() => document.querySelector('.mk-paper-dialog'), '新建画布对话框');
-  document.querySelector('.mk-paper-kinds [data-kind="grid"]').click();
+  document.querySelector('.mk-paper-dialog [data-tpl="grid"]').click();
   document.querySelector('.mk-paper-colors[data-key="guide"] [data-color="#B9D3F5"]').click();
   document.querySelector('.mk-paper-ok').click();
   await until(() => view.querySelector('.mkc-wet'), '打开新画布');
@@ -122,15 +123,24 @@ async function checkCanvasWrite(bridge) {
   view.querySelector('.mk-canvas-back').click();
   await until(() => !view.querySelector('.mkc-wet') && view.querySelector('.mk-canvas-card'), '返回画布列表');
 
-  // 免费版 3 张可写：再建 2 张可以，第 4 张被 Rust 拒绝。
+  const { writableLimit } = await bridge.canvas.meta();
+  assert(writableLimit === (globalThis.MemoKeepEdition.id === 'community' ? 3 : null), '画布限额应与桌面版本一致');
   await bridge.canvas.createCanvas('smoke-canvas-2', '第二张');
   await bridge.canvas.createCanvas('smoke-canvas-3', '第三张');
-  await canvasError(() => bridge.canvas.createCanvas('smoke-canvas-4', '第四张'), 'CANVAS_QUOTA', '超出免费版画布数量');
-  // 换选可写后，原画布只读，写入被拒绝；再换回来。
-  await bridge.canvas.chooseWritable(['smoke-canvas-2', 'smoke-canvas-3']);
-  assert((await bridge.canvas.listCanvases()).find(c => c.canvasId === info.canvasId)?.writable === false, '换选后原画布应只读');
-  await canvasError(() => bridge.canvas.applyOps(info.canvasId, [{ op: 'delete', elementId: elements[0].elementId, version: '1@smoke' }]), 'CANVAS_READ_ONLY', '只读画布写入');
-  await bridge.canvas.chooseWritable([info.canvasId, 'smoke-canvas-2']);
+  const createFourth = () => bridge.canvas.createCanvas('smoke-canvas-4', '第四张');
+  if (writableLimit === null) {
+    await createFourth();
+    const all = await bridge.canvas.listCanvases();
+    assert(all.length === 4 && all.every(c => c.writable), '不限额时四张画布均应可写');
+    await bridge.canvas.deleteCanvas('smoke-canvas-4');
+  } else {
+    await canvasError(createFourth, 'CANVAS_QUOTA', '超出免费版画布数量');
+    // 换选可写后，原画布只读，写入被拒绝；再换回来。
+    await bridge.canvas.chooseWritable(['smoke-canvas-2', 'smoke-canvas-3']);
+    assert((await bridge.canvas.listCanvases()).find(c => c.canvasId === info.canvasId)?.writable === false, '换选后原画布应只读');
+    await canvasError(() => bridge.canvas.applyOps(info.canvasId, [{ op: 'delete', elementId: elements[0].elementId, version: '1@smoke' }]), 'CANVAS_READ_ONLY', '只读画布写入');
+    await bridge.canvas.chooseWritable([info.canvasId, 'smoke-canvas-2']);
+  }
   await bridge.canvas.deleteCanvas('smoke-canvas-3');
   await canvasError(() => bridge.canvas.deleteCanvas('missing'), 'NOT_FOUND', '删除不存在的画布');
 }
@@ -175,6 +185,7 @@ async function check() {
     assert(existing.reviewRecords.some(row => row.cardId === cardId && row.rating === 'good'), '重开后应读取复习记录');
     assert(existing.memos.some(memo => memo.title === memoTitle), '重开后应读取备忘');
     assert(existing.plans.some(hasPlanCheckIn), '重开后应读取计划和打卡');
+    assert(await bridge.exportBackup(), '重开后应能导出包含画布的完整备份');
     return;
   }
   assert(phase === 'write' && !(existing.documents || []).some(row => row.id === id), '测试应使用新数据库');
