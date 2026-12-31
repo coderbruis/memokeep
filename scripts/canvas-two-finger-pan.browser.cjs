@@ -93,7 +93,23 @@ canvasBrowserTest('双指延迟起步不跳帧，慢拖、停稳、取消及捏�
     await frame(); await frame();
     if (root.classList.contains('mkc-gesturing') || dry.style.transform) throw Error('取消后残留双指起步动画');
 
-    let time = 300;
+    // 同时平移和放大，固定在双指中心下的画布点不能漂走。分帧到达时沿用已确认倍率。
+    pair('down', 200, 440, 260);
+    for (let i = 1; i <= 6; i++) {
+      pair('move', 200 + 8 * i, 440 + 12 * i, 260 + i * 16);
+      await frame();
+      const m = new DOMMatrix(dry.style.transform);
+      if (Math.abs(320 * m.a + m.e - 320 - 10 * i) > .1 || Math.abs(340 * m.d + m.f - 340) > .1)
+        throw Error('捏合中心漂移 ' + dry.style.transform);
+    }
+    for (const [a, b, time] of [[272, null, 372], [null, 536, 388]]) {
+      pair('move', a, b, time);
+      await frame();
+      if (Math.abs(new DOMMatrix(dry.style.transform).a - 1.1) > .001) throw Error('错帧平移时倍率跳动');
+    }
+    pair('move', 200, 440, 404); await frame();
+    pair('up', 200, 440, 420);
+    let time = 500;
     for (const [mode, step = 20, dt = 16, count = 3] of [
       ['轻微抖动', 2, 8, 2], ['慢拖', 4, 100], ['停稳'], ['取消'], ['先抬后取消'], ['捏合'],
     ]) {

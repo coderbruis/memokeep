@@ -1,5 +1,55 @@
 const canvasBrowserTest = require('./canvas-browser-fixture.cjs');
 
+canvasBrowserTest('顶栏撤销和重做随本次编辑、当前图层和重开画布分别置灰', async () => {
+  const C = window.MemoKeepCanvas, store = C.createMemoryCanvasStore();
+  const root = document.querySelector('#board'), get = s => root.querySelector(s);
+  const board = C.createCanvasBoard(root, { store });
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const button = act => get('[data-slot=history] [data-act=' + act + ']');
+  const expect = (undo, redo) => {
+    for (const [act, enabled] of [['undo', undo], ['redo', redo]]) {
+      const b = button(act);
+      check(b.disabled === !enabled && (Number(getComputedStyle(b).opacity) < .5) === !enabled,
+        act + ' 应' + (enabled ? '可用' : '置灰且禁用'));
+    }
+  };
+  const write = y => {
+    for (const [type, x] of [['down', 300], ['move', 360], ['up', 420]]) {
+      get('.mkc-wet').dispatchEvent(new PointerEvent('pointer' + type, { pointerType: 'pen', pointerId: 2,
+        clientX: x, clientY: y, pressure: .5, buttons: type === 'up' ? 0 : 1, bubbles: true }));
+    }
+  };
+  const layer = (id, action) => get('[data-layer-id=' + id + '] [data-layer-action=' + action + ']').click();
+  await store.createCanvas('history', '撤销和重做');
+  try {
+    await board.openById('history');
+    expect(false, false);
+    write(310);
+    expect(true, false);
+    button('undo').click(); await board.flush();
+    expect(false, true);
+    button('redo').click(); await board.flush();
+    expect(true, false);
+    write(360); await board.flush();
+    button('undo').click(); await board.flush();
+    expect(true, true);
+    get('[data-act=layers]').click();
+    layer('fix', 'select'); expect(false, false);
+    layer('answer', 'select'); expect(true, true);
+    layer('answer', 'toggleLock'); expect(false, false);
+    layer('answer', 'toggleLock'); expect(true, true);
+    get('[data-layer-action=close]').click();
+    write(410); await board.flush();
+    expect(true, false);
+    await board.close();
+    await board.openById('history');
+    expect(false, false);
+    button('undo').click(); button('redo').click(); await board.flush();
+    const rows = await store.queryViewport('history', { minX: 0, minY: 0, maxX: 1024, maxY: 768 });
+    check(rows.length === 2, '重开后旧笔迹被修改');
+  } finally { await board.close(); }
+}, { width: 1024, height: 768 });
+
 canvasBrowserTest('混合内容只追加新笔，便利贴独立绘制，橡皮空擦不清屏', async () => {
   const C = window.MemoKeepCanvas, ink = C.canvasInk(), store = C.createMemoryCanvasStore();
   const root = document.querySelector('#board'), get = selector => root.querySelector(selector);

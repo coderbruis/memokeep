@@ -39,11 +39,13 @@
   function createOverview(o) {
     const preview = o.canvas;
     const entries = new Map(); // elementId -> 条目（与编辑器共用同一个对象）
-    // 当前可写层的文字和便签交给 DOM，其余层按遮挡顺序绘入预览。
+    // 当前层的美化字也绘入预览；DOM 只保留它的点击区以及可编辑便签。
     const notes = new Map(), mindMaps = new Map();
     const visible = e => (!o.layers || o.layers.isVisible(e.element)) &&
       !(e.path && o.isMindAnnotationHidden?.(e)) && !(e.map && o.editingMindMap?.(e));
     const staticNote = e => o.layers && !o.layers.canEdit(e.element);
+    const paintedNote = e => e.note.handwriting || staticNote(e);
+    const noteBounds = e => e.note.handwriting ? NS.wordBounds(e) : e.element.bounds;
     const compare = (a, b) => (o.layers?.compare || NS.byLayer)(a.element, b.element);
     let coverage = null;
     let frame = null, dirty = null, full = true, timer = 0, loadingChanges = null, disposed = false;
@@ -113,8 +115,8 @@
       }
       c.setTransform(scale, 0, 0, scale, toPx.x, toPx.y);
       const list = [...entries.values()].filter(e => overlaps(e.element.bounds, world) && visible(e));
-      if (o.layers) for (const e of notes.values()) {
-        if (overlaps(e.element.bounds, world) && visible(e) && staticNote(e)) list.push(e);
+      for (const e of notes.values()) {
+        if (paintedNote(e) && visible(e) && overlaps(noteBounds(e), world)) list.push(e);
       }
       for (const e of list.sort(compare)) {
         if (e.path) NS.paintStroke(c, e.path, e.tool, e.color);
@@ -229,6 +231,7 @@
             const old = notes.get(e.element.elementId);
             notes.set(e.element.elementId, e);
             if (staticNote(e) || (old && staticNote(old))) markAll();
+            else if (e.note.handwriting || old?.note.handwriting) mark(union(old && noteBounds(old), noteBounds(e)));
             continue;
           }
           const old = entries.get(e.element.elementId);
@@ -243,7 +246,9 @@
       remove(ids) {
         for (const id of ids) {
           loadingChanges?.add(id);
-          if (notes.has(id) && staticNote(notes.get(id))) markAll();
+          const note = notes.get(id);
+          if (note && staticNote(note)) markAll();
+          else if (note?.note.handwriting) mark(noteBounds(note));
           notes.delete(id);
           const old = entries.get(id);
           if (old) {

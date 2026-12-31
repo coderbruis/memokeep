@@ -26,6 +26,8 @@ impl ToolStyle {
             Tool::CALLIGRAPHY => (0.25, 0.5),
             Tool::MARKER => (0.05, 0.0),
             Tool::CRAYON => (0.2, 0.5),
+            Tool::ART_PEN_V1 => (0.28, 1.5),
+            Tool::ART_PEN => (0.86, 0.0),
             _ => (0.62, 2.5),
         };
         ToolStyle { thinning, taper }

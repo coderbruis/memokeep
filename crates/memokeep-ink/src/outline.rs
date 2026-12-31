@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::geometry::{radius, ToolStyle};
-use crate::model::{Nib, Stroke};
+use crate::model::{Nib, Stroke, Tool};
 
 /// 半圆笔帽的分段数。
 const CAP_SEGMENTS: usize = 8;
@@ -32,6 +32,7 @@ pub fn outline(stroke: &Stroke) -> Vec<[f64; 2]> {
     let samples = samples(stroke);
     match samples.as_slice() {
         [] => Vec::new(),
+        _ if stroke.tool.is_art_pen() => art_outline(samples, stroke.nib),
         [only] => circle(only.x, only.y, only.r),
         _ => ribbon(&samples, stroke.nib),
     }
@@ -58,6 +59,12 @@ fn samples(stroke: &Stroke) -> Vec<Sample> {
     for (i, s) in out.iter_mut().enumerate() {
         let from_start = if stroke.cut_start { 1.0 } else { run[i] / span };
         let to_end = if stroke.cut_end { 1.0 } else { (total - run[i]) / span };
+        if stroke.tool == Tool::ART_PEN_V1 {
+            // 起笔略顿、收笔渐细；先按实际弧长计算，避免横竖方向改变收锋长度。
+            let ease = |t: f64| { let t = t.min(1.0); t * t * (3.0 - 2.0 * t) };
+            s.r *= (0.72 + 0.28 * ease(2.0 * from_start)).min(0.25 + 0.75 * ease(to_end));
+            continue;
+        }
         let k = from_start.min(to_end);
         if k < 1.0 { s.r *= k.max(MIN_TAPER); }
     }
@@ -77,9 +84,68 @@ fn circle(cx: f64, cy: f64, r: f64) -> Vec<[f64; 2]> {
 fn normal(s: &[Sample], i: usize) -> (f64, f64) {
     let a = &s[i.saturating_sub(1)];
     let b = &s[(i + 1).min(s.len() - 1)];
+    segment_normal(a, b)
+}
+
+fn segment_normal(a: &Sample, b: &Sample) -> (f64, f64) {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let len = dx.hypot(dy);
     if len == 0.0 { (0.0, 1.0) } else { (-dy / len, dx / len) }
+}
+
+/// 以落笔处为原点，把固定朝向的椭圆笔尖拉伸成圆，再把轮廓映回画布。
+/// 点、转角、笔帽和直线使用同一笔尖，短轴有下限，极扁的笔尖也不会断墨。
+fn art_outline(mut s: Vec<Sample>, nib: Option<Nib>) -> Vec<[f64; 2]> {
+    let (ox, oy) = (s[0].x, s[0].y);
+    let nib = nib.unwrap_or(Nib { flatness: 0.0, angle: 0.0 });
+    let aspect = 1.0 - (1.0 - MIN_NIB) * nib.flatness.clamp(0.0, 1.0);
+    let (sin, cos) = nib.angle.sin_cos();
+    for p in &mut s {
+        let (x, y) = (p.x - ox, p.y - oy);
+        p.x = x * cos + y * sin;
+        p.y = (y * cos - x * sin) / aspect;
+    }
+    let mut out = if s.len() == 1 { circle(0.0, 0.0, s[0].r) } else { rounded_ribbon(&s) };
+    for p in &mut out {
+        let (x, y) = (p[0], p[1] * aspect);
+        *p = [ox + x * cos - y * sin, oy + x * sin + y * cos];
+    }
+    out
+}
+
+fn rounded_ribbon(s: &[Sample]) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(2 * s.len() + 2 * CAP_SEGMENTS);
+    let mut right = Vec::with_capacity(s.len());
+    let mut prev = segment_normal(&s[0], &s[1]);
+    let start = (-prev.1).atan2(-prev.0);
+    for (i, p) in s.iter().enumerate() {
+        let next = s.get(i + 1).map_or(prev, |q| segment_normal(p, q));
+        let mut edge = |nx: f64, ny: f64| {
+            out.push([p.x + nx * p.r, p.y + ny * p.r]);
+            right.push([p.x - nx * p.r, p.y - ny * p.r]);
+        };
+        let dot = prev.0 * next.0 + prev.1 * next.1;
+        if dot >= 0.94 {
+            // 小角度只取角平分线，不增加长笔画的采样密度。
+            let len = (2.0 + 2.0 * dot).sqrt();
+            edge((prev.0 + next.0) / len, (prev.1 + next.1) / len);
+        } else {
+            // 急转和回钩沿笔尖边缘补弧，避免折返点法线退化或尖角刺出。
+            let from = prev.1.atan2(prev.0);
+            let turn = (prev.0 * next.1 - prev.1 * next.0).atan2(dot);
+            let steps = (turn.abs() * CAP_SEGMENTS as f64 / PI).ceil() as usize;
+            for j in 0..=steps {
+                let (ny, nx) = (from + turn * j as f64 / steps as f64).sin_cos();
+                edge(nx, ny);
+            }
+        }
+        prev = next;
+    }
+    let end = &s[s.len() - 1];
+    cap(end.x, end.y, end.r, prev.1.atan2(prev.0), &mut out);
+    out.extend(right.into_iter().rev());
+    cap(s[0].x, s[0].y, s[0].r, start, &mut out);
+    out
 }
 
 /// 绕 (cx, cy) 从角度 `from` 顺时针转半圈，返回中间的点（不含两端）。

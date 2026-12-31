@@ -83,7 +83,99 @@ canvasBrowserTest('荧光笔独立调色、直线虚线落盘与整笔撤销', a
   } finally { editor.destroy(); }
 });
 
-canvasBrowserTest('原装和平替笔推荐、旧自定义卡、流线、书法反差及可选缩放', async () => {
+canvasBrowserTest('横竖笔盒的前两支钢笔同时可见，艺术钢笔紧邻普通钢笔且能直接点选', async () => {
+  const C = window.MemoKeepCanvas, root = document.querySelector('#board');
+  const store = C.createMemoryCanvasStore(), ink = C.canvasInk(), canvasId = 'pen-order';
+  await store.createCanvas(canvasId, '钢笔位置');
+  for (const [dock, width, height] of [['left', 1024, 768], ['right', 768, 1024], ['top', 1024, 768], ['bottom', 768, 1024]]) {
+    const vertical = dock === 'left' || dock === 'right';
+    root.style.cssText = 'width:' + width + 'px;height:' + height + 'px';
+    localStorage.setItem('memokeep.canvas.dock', JSON.stringify(dock));
+    localStorage.setItem('memokeep.canvas.pens', JSON.stringify({ current: 'fountain' }));
+    const editor = C.mountCanvasEditor(root, { store, ink, canvasId });
+    try {
+      const tray = root.querySelector('.mkc-tray'), [pen, art] = tray.children;
+      const check = (ok, msg) => { if (!ok) throw Error(dock + ' ' + msg); };
+      check(pen.dataset.slot === 'fountain' && art.dataset.slot === 'calligraphy', '钢笔顺序错误');
+      const a = pen.getBoundingClientRect(), b = art.getBoundingClientRect(), area = tray.getBoundingClientRect();
+      check(vertical ? b.top >= a.bottom && b.bottom <= area.bottom : b.left >= a.right && b.right <= area.right, '第二支钢笔被挤出笔盒');
+      const paint = button => getComputedStyle(button.querySelector('.mkc-b2')).stopColor;
+      check(paint(pen) !== paint(art), '两支钢笔的杆色相同');
+      const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      check(art.contains(hit), '艺术钢笔被遮挡');
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      check(art.classList.contains('on') && !pen.classList.contains('on'), '未切换到艺术钢笔');
+      const toolbar = root.querySelector('.mkc-toolbar').getBoundingClientRect();
+      check(root.querySelector('.mkc-sizes').getBoundingClientRect().right <= toolbar.right, '粗细按钮被挤出工具栏');
+    } finally { editor.destroy(); }
+  }
+}, { width: 1024, height: 1024 });
+
+canvasBrowserTest('艺术钢笔接替旧笔位，三种预设、旧副本和普通钢笔独立，切换后能落盘和撤销', async () => {
+  const C = window.MemoKeepCanvas, root = document.querySelector('#board'), canvasId = 'art';
+  const store = C.createMemoryCanvasStore(), ink = C.canvasInk();
+  const get = s => root.querySelector(s), click = s => get(s).click();
+  const check = (ok, msg) => { if (!ok) throw Error(msg); };
+  const key = 'memokeep.canvas.pens', read = () => JSON.parse(localStorage.getItem(key));
+  const old = { size: 6, contrast: 0, sens: .3, flat: .85, angle: 40, stab: .4, ink: 1, streamline: 0, color: C.COLORS[2] };
+  localStorage.setItem(key, JSON.stringify({ current: 'calligraphy', calligraphy: { ...old, preset: 1 }, deviceCards: true,
+    fountain: { size: 1.9, sharpness: .7 }, copies: { pen_copy: 'calligraphy' }, pen_copy: { ...old, angle: 58, size: 18 } }));
+  await store.createCanvas(canvasId, '试笔');
+  const mount = () => C.mountCanvasEditor(root, { store, ink, canvasId });
+  let editor = mount();
+  const rows = async () => {
+    check((await editor.flush()).success, '保存笔画失败');
+    return store.queryViewport(canvasId, { minX: 0, minY: 0, maxX: C.PAGE_W, maxY: C.PAGE_H });
+  };
+  const write = y => {
+    editor.closePops();
+    for (const [type, x] of [['down', 320], ['move', 450], ['up', 600]]) {
+      get('.mkc-wet').dispatchEvent(new PointerEvent('pointer' + type, {
+        pointerId: 1, pointerType: 'pen', clientX: x, clientY: y, pressure: .5, buttons: type === 'up' ? 0 : 1, bubbles: true,
+      }));
+    }
+  };
+  try {
+    check(get('[data-slot=calligraphy]').getAttribute('aria-label') === '艺术钢笔', '旧笔位未升级');
+    click('[data-slot=calligraphy]');
+    check(get('[data-preset].on .mkc-preset-name').textContent === '日常楷书' && get('[data-v=size]').textContent === '2.6', '旧出厂参数未升级');
+    check(!get('[data-row=angle]').hidden && !get('[data-row=contrast]').hidden, '未显示笔尖调节');
+    const speed = get('[data-s=speed]');
+    check(!get('[data-row=speed]').hidden && +speed.value === .45, '日常楷书速度响应');
+    click('[data-preset="1"]');
+    check(+speed.value === .7, '行书应增强速度变化');
+    check(get('[data-preset].on').textContent.includes('行书') && read().calligraphy.streamline > 0, '行书缺少流线');
+    click('[data-preset="2"]');
+    check(+speed.value === .25, '标题应减弱速度变化');
+    check(get('[data-preset].on').textContent.includes('标题') && read().calligraphy.angle === 75 && read().calligraphy.contrast === .25, '标题笔尖参数');
+    check(read().pen_copy.angle === 58 && read().pen_copy.size === 18 && read().fountain.size === 1.9, '其他笔位被覆盖');
+    click('[data-preset="4"]');
+    check(read().calligraphy.sens === 0 && read().calligraphy.contrast > 0, '无压感时仍需方向反差');
+    check(!speed.disabled && +speed.value === .65, '无压感笔应能独立调节速度');
+    speed.value = 0;
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+    check(read().calligraphy.speed === 0 && !get('[data-preset].on'), '可关闭速度响应');
+    click('[data-act=pen-reset]');
+    check(read().calligraphy.speed === .65, '平替笔速度响应未重置');
+    write(320);
+    click('[data-slot=fountain]');
+    write(390);
+    const strokes = await ink.render((await rows()).map(row => row.payload));
+    check(strokes.length === 2 && strokes[0].tool === C.TOOL.ART_PEN && strokes[0].color === old.color, '艺术钢笔编号或旧颜色丢失');
+    check(strokes[1].tool === C.TOOL.PEN && read().fountain.sharpness === .7, '普通钢笔参数或编号改变');
+    click('[data-act=undo]');
+    check((await rows()).length === 1, '普通钢笔无法独立撤销');
+    editor.destroy();
+    const previous = read();
+    delete previous.calligraphy.speed;
+    localStorage.setItem(key, JSON.stringify(previous));
+    editor = mount();
+    click('[data-slot=calligraphy]'); click('[data-slot=calligraphy]');
+    check(get('[data-preset].on').textContent.includes('平替笔') && +get('[data-s=speed]').value === .65, '重开丢失艺术钢笔预设');
+  } finally { editor.destroy(); }
+}, { width: 1024, height: 768 });
+
+canvasBrowserTest('原装和平替笔推荐、旧自定义卡、流线、艺术钢笔反差及可选缩放', async () => {
   const C = window.MemoKeepCanvas, root = document.querySelector('#board');
   const store = C.createMemoryCanvasStore(), canvasId = 'devices';
   const get = s => root.querySelector(s), click = s => get(s).click();
@@ -101,9 +193,10 @@ canvasBrowserTest('原装和平替笔推荐、旧自定义卡、流线、书法�
     slider.value = .55; slider.dispatchEvent(new Event('input', { bubbles: true }));
     check(read().customPresets.fountain[0].streamline === .55, '流线未随自定义预设保存');
     const zoom = get('.mkc-zoom-text').textContent;
-    click('[data-preset="3"]');
-    check(get('[data-preset].on').textContent.includes('原装笔') && read().fountain.sens > 0, '原装笔');
+    // 旧自定义卡现在排在三张推荐卡和两张设备卡之前。
     click('[data-preset="4"]');
+    check(get('[data-preset].on').textContent.includes('原装笔') && read().fountain.sens > 0, '原装笔');
+    click('[data-preset="5"]');
     check(read().fountain.sens === 0 && get('.mkc-zoom-text').textContent === zoom, '选平替笔不应自动缩放');
     click('[data-act=preset-zoom]');
     await new Promise(requestAnimationFrame);

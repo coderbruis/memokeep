@@ -24,7 +24,9 @@ canvasBrowserTest('贴胶带与编辑可撤回，重开后立即遮挡，揭晓�
   let editor = mount();
   try {
     click('[data-tool="tape"]');
+    check(get('[data-act=undo]').disabled && get('[data-act=redo]').disabled, '空胶带历史应禁用撤销和重做');
     drag(300, 250, 450, 250);
+    check(!get('[data-act=undo]').disabled && get('[data-act=redo]').disabled, '首条胶带应只能撤销');
     check(tape()?.classList.contains('picked') && tape().offsetWidth === 150, '直条未生成');
     action('color', 2);
     drag(330, 250, 375, 275);
@@ -40,6 +42,7 @@ canvasBrowserTest('贴胶带与编辑可撤回，重开后立即遮挡，揭晓�
     click('[data-act="redo"]');
     check(root.querySelectorAll('.mkc-tape').length === 1, '重做删除');
     action('mode', 'test');
+    check(get('[data-act=undo]').disabled && get('[data-act=redo]').disabled, '胶带自测不应允许撤销和重做');
     action('star');
     const saved = await layout(), [first] = saved.tapeLayer.items;
     check(first.starred && first.color === 2 && first.x === 345 && first.h === 66, '位置、颜色与星标未保存');

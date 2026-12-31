@@ -8,6 +8,7 @@
   const DEFAULT_KEY = 'memokeep-canvas-default-paper';
   const DEFAULT_EXPAND_KEY = 'memokeep-canvas-default-expand';
   const PALETTE_KEY = 'memokeep-canvas-palette';
+  const QUICK_KEY = 'memokeep-canvas-quick-presets';
 
   const EXPAND_OPTIONS = [
     {
@@ -46,6 +47,48 @@
     const clean = list => (Array.isArray(list) ? list.filter(c => /^#[0-9A-F]{6}$/.test(c)).slice(0, 24) : []);
     return { background: clean(saved.background), guide: clean(saved.guide) };
   }
+  const SEED_QUICK_PRESETS = [
+    { id: 'qk-draft', name: '极速草稿', paper: { kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 26 }, expand: 'both', folder: '', isDefault: true },
+    { id: 'qk-cornell', name: '课堂康奈尔', paper: { kind: 'dots', template: 'cornell-morandi', accent: '#8FA8B5', background: '#FFFDF8', guide: '#D9D3C4', spacing: 28 }, expand: 'vertical', folder: '', isDefault: false },
+    { id: 'qk-board', name: '架构白板', paper: { kind: 'grid', background: '#FFFFFF', guide: '#C9CDD3', spacing: 24 }, expand: 'horizontal', folder: '', isDefault: false },
+  ];
+  function normalizeQuickPreset(raw, idx = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.id || `qk_${Date.now()}_${idx}`).slice(0, 40);
+    const name = String(raw.name || '').trim().slice(0, 32) || '快速画布';
+    let cleanPaper;
+    try { cleanPaper = NS.normalizePaper(raw.paper); } catch { cleanPaper = { ...NS.DEFAULT_PAPER }; }
+    const expand = NS.normalizeExpand ? NS.normalizeExpand(raw.expand) : (['both', 'vertical', 'horizontal'].includes(raw.expand) ? raw.expand : 'both');
+    const folder = String(raw.folder || '').trim().slice(0, 60);
+    return { id, name, paper: cleanPaper, expand, folder, isDefault: raw.isDefault === true };
+  }
+  function quickCanvasPresets() {
+    const saved = readJson(QUICK_KEY);
+    const list = Array.isArray(saved) && saved.length
+      ? saved.map((item, i) => normalizeQuickPreset(item, i)).filter(Boolean).slice(0, 16)
+      : SEED_QUICK_PRESETS.map((item, i) => normalizeQuickPreset(item, i));
+    if (list.length && !list.some(x => x.isDefault)) list[0].isDefault = true;
+    return list;
+  }
+  function saveQuickCanvasPresets(list) {
+    const clean = (Array.isArray(list) ? list : []).map((item, i) => normalizeQuickPreset(item, i)).filter(Boolean).slice(0, 16);
+    if (clean.length && !clean.some(x => x.isDefault)) clean[0].isDefault = true;
+    writeJson(QUICK_KEY, clean);
+    return clean;
+  }
+  function defaultQuickCanvasPreset() {
+    const list = quickCanvasPresets();
+    return list.find(x => x.isDefault) || list[0];
+  }
+  function quickCanvasSummary(preset) {
+    const p = preset || defaultQuickCanvasPreset();
+    const templates = NS.PAPER_TEMPLATES || [];
+    const tplId = p.paper?.template || p.paper?.kind || 'dots';
+    const tplName = templates.find(t => t.id === tplId)?.name || NS.PAPER_KIND_LABELS?.[p.paper?.kind] || '点阵纸';
+    const expLabel = EXPAND_OPTIONS.find(x => x.id === p.expand)?.label || '自由扩展';
+    const sp = p.paper?.kind === 'blank' && !p.paper?.template ? '' : ` · ${p.paper?.spacing || 28}pt`;
+    return `${tplName} · ${expLabel}${sp}`;
+  }
 
   const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const cssTextOf = (paper, scale) => {
@@ -57,7 +100,7 @@
    * 打开对话框。mode 为 'create'（新建：模板画廊 + 名称/目录 + 扩展方向 + 纸张微调）或 'edit'（更换纸张）。
    * 返回 Promise：确定时为 { title, paper, expand, organization, makeDefault }，取消为 null。
    */
-  function openPaperDialog({ mode = 'create', title = '', placeholder = '', folder = '', folders = [], onCreateFolder, paper, expand } = {}) {
+  function openPaperDialog({ mode = 'create', initialTab = 'custom', title = '', placeholder = '', folder = '', folders = [], onCreateFolder, paper, expand } = {}) {
     const state = { ...(paper ? NS.paperOf({ paper }) : defaultPaper()) };
     let expandMode = expand ? (NS.normalizeExpand ? NS.normalizeExpand(expand) : expand) : defaultExpand();
     let expandTouched = !!expand;
@@ -68,6 +111,9 @@
     let spacingTouched = false;
     const mine = palette();
     const creating = mode === 'create';
+    let activeTab = creating && initialTab === 'quick' ? 'quick' : 'custom';
+    let presets = creating ? quickCanvasPresets() : [];
+    let editingPresetId = null; // null | 'NEW' | preset.id
     const recommendedSpacing = kind => NS.PAPER_RECOMMENDED_SPACING?.[kind] || (kind === 'lines' ? 32 : 28);
     const templates = NS.PAPER_TEMPLATES || NS.PAPER_KINDS.map(k => ({ id: k, name: NS.PAPER_KIND_LABELS[k], kind: k, cat: ['basic'], expand: 'both', usesAccent: false }));
     const categories = NS.PAPER_CATEGORIES || [{ id: 'all', name: '全部' }];
@@ -81,9 +127,31 @@
         <form class="mk-paper-form">
           <div class="mk-paper-bar">
             <button type="button" class="mk-paper-cancel">取消</button>
-            <h2 id="mkPaperTitle">${creating ? '新建画布' : '更换纸张'}</h2>
-            <button type="submit" class="mk-paper-ok">${creating ? '创建' : '应用'}</button>
+            ${creating ? `
+              <div class="mk-paper-mode-seg" role="tablist" aria-label="新建方式">
+                <button type="button" role="tab" data-mode-tab="quick">⚡ 快速画布</button>
+                <button type="button" role="tab" data-mode-tab="custom">自定义模板</button>
+              </div>
+              <h2 id="mkPaperTitle" class="sr-only" hidden>新建画布</h2>
+            ` : `<h2 id="mkPaperTitle">更换纸张</h2>`}
+            <div class="mk-paper-bar-r">
+              ${creating ? `<button type="button" class="mk-paper-save-qk" data-save-quick hidden>☆ 存为快速画布</button>` : ''}
+              <button type="submit" class="mk-paper-ok">${creating ? '创建' : '应用'}</button>
+            </div>
           </div>
+          ${creating ? `
+            <div class="mk-qk-edit-banner" hidden>
+              <span data-qk-edit-label></span>
+              <button type="button" data-qk-edit-cancel>取消编辑</button>
+            </div>
+            <div class="mk-qk-page" hidden>
+              <div class="mk-qk-tip">
+                <span>⚡ 点「立即创建」按该套参数直接开写；点「★」设为底部「＋ → 快速画布」默认直达模板。</span>
+                <button type="button" class="mk-paper-save-qk" data-qk-new>＋ 新建快速画布</button>
+              </div>
+              <div class="mk-qk-grid"></div>
+            </div>
+          ` : ''}
           <div class="mk-paper-body mk-paper-split">
             <div class="mk-paper-left">
               <div class="mk-paper-stage">
@@ -95,7 +163,7 @@
               </div>
               ${creating ? `
                 <div class="mk-paper-left-fields">
-                  <label class="mk-paper-field"><span>画布名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>
+                  <label class="mk-paper-field"><span data-name-lbl>画布名称</span><input class="mk-paper-name" maxlength="80" value="${esc(title)}" placeholder="${esc(placeholder)}"></label>
                   <div class="mk-paper-field">
                     <span>所属目录</span>
                     <div class="mk-paper-folders" role="radiogroup" aria-label="所属目录"></div>
@@ -146,7 +214,75 @@
       return list.map(c => `<button type="button" class="mk-paper-dot${state[key] === c ? ' on' : ''}" data-color="${c}" style="background:${c}" title="${c}" aria-label="${c}" aria-pressed="${state[key] === c}"></button>`).join('')
         + `<button type="button" class="mk-paper-dot more" data-more="${key}" title="更多颜色" aria-label="更多颜色">＋</button>`;
     }
+    function renderQuickGrid() {
+      const grid = $('.mk-qk-grid');
+      if (!grid) return;
+      grid.innerHTML = presets.map((p, idx) => {
+        const tplId = p.paper.template || p.paper.kind;
+        const tplName = templates.find(t => t.id === tplId)?.name || NS.PAPER_KIND_LABELS[p.paper.kind] || '纸张';
+        const expLabel = EXPAND_OPTIONS.find(x => x.id === p.expand)?.label || '自由扩展';
+        const svg = NS.renderPaperSvg ? NS.renderPaperSvg(p.paper, `qk_${idx}_`) : '';
+        const bgStyle = svg ? '' : cssTextOf(p.paper, 0.45);
+        return `<div class="mk-qk-card${p.isDefault ? ' is-def' : ''}">
+          <div class="mk-qk-card-top">
+            <span class="mk-qk-thumb" style="${bgStyle}">${svg}</span>
+            <div class="mk-qk-info">
+              <div class="mk-qk-title"><b>${esc(p.name)}</b>${p.isDefault ? '<em class="mk-qk-def-tag">默认直达</em>' : ''}</div>
+              <div class="mk-qk-tags"><span>${esc(tplName)}</span><span>${esc(expLabel)}</span>${p.paper.kind === 'blank' && !p.paper.template ? '' : `<span>${p.paper.spacing}pt</span>`}${p.folder ? `<span>📁 ${esc(p.folder)}</span>` : ''}</div>
+            </div>
+            ${presets.length > 1 ? `<button type="button" class="mk-qk-del" data-qk-del="${esc(p.id)}" title="删除" aria-label="删除 ${esc(p.name)}">×</button>` : ''}
+          </div>
+          <div class="mk-qk-acts">
+            <button type="button" class="mk-qk-go" data-qk-go="${esc(p.id)}">立即创建</button>
+            <button type="button" class="mk-qk-ic${p.isDefault ? ' on' : ''}" data-qk-def="${esc(p.id)}" title="设为快速画布默认直达">★</button>
+            <button type="button" class="mk-qk-ic" data-qk-edit="${esc(p.id)}">编辑</button>
+          </div>
+        </div>`;
+      }).join('') + `<button type="button" class="mk-qk-add" data-qk-new><b>＋ 新建快速画布</b><small>自定义纸张、扩展方向与目录</small></button>`;
+    }
+    function applyPresetToDraft(p) {
+      Object.assign(state, NS.normalizePaper(p.paper));
+      if (!p.paper.template) delete state.template;
+      if (!p.paper.accent) delete state.accent;
+      expandMode = p.expand || 'both';
+      expandTouched = true;
+      spacingTouched = true;
+      selectedFolder = p.folder || '';
+      if (selectedFolder && !folderList.includes(selectedFolder)) folderList.push(selectedFolder);
+      const nameInp = $('.mk-paper-name');
+      if (nameInp) nameInp.value = p.name || '';
+    }
     function render() {
+      if (creating) {
+        overlay.querySelectorAll('[data-mode-tab]').forEach(btn => {
+          const on = btn.dataset.modeTab === activeTab;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-selected', String(on));
+        });
+        const qkPage = $('.mk-qk-page');
+        const splitBody = $('.mk-paper-body.mk-paper-split');
+        if (qkPage) qkPage.hidden = activeTab !== 'quick';
+        if (splitBody) splitBody.hidden = activeTab !== 'custom';
+        const saveQkBtn = $('[data-save-quick]');
+        if (saveQkBtn) saveQkBtn.hidden = activeTab !== 'custom' || !!editingPresetId;
+        const okBtn = $('.mk-paper-ok');
+        if (okBtn) {
+          okBtn.hidden = activeTab === 'quick';
+          okBtn.textContent = editingPresetId ? '保存模板' : '创建';
+        }
+        const banner = $('.mk-qk-edit-banner');
+        if (banner) {
+          banner.hidden = !editingPresetId;
+          const lbl = $('[data-qk-edit-label]');
+          if (lbl && editingPresetId) {
+            const cur = presets.find(x => x.id === editingPresetId);
+            lbl.textContent = editingPresetId === 'NEW' ? '✨ 正在创建新的快速画布模板，配置好后点「保存模板」' : `✏️ 正在编辑快速画布「${cur?.name || ''}」`;
+          }
+        }
+        const nameLbl = $('[data-name-lbl]');
+        if (nameLbl) nameLbl.textContent = editingPresetId ? '快速画布名称' : '画布名称';
+        if (activeTab === 'quick') { renderQuickGrid(); return; }
+      }
       const showV = !creating || expandMode === 'both' || expandMode === 'vertical';
       const showH = !creating || expandMode === 'both' || expandMode === 'horizontal';
       const curId = activeTplId();
@@ -280,6 +416,80 @@
         if (!t.closest('.mk-paper-picker') && !t.closest('[data-more]')) picker.hidden = true;
         if (!button) return;
         if (button.classList.contains('mk-paper-cancel')) return finish(null);
+        if (button.dataset.modeTab) {
+          if (!creating) return;
+          editingPresetId = null;
+          activeTab = button.dataset.modeTab;
+          render();
+          return;
+        }
+        if (button.hasAttribute('data-qk-edit-cancel')) {
+          editingPresetId = null;
+          activeTab = 'quick';
+          render();
+          return;
+        }
+        if (button.hasAttribute('data-qk-new')) {
+          editingPresetId = 'NEW';
+          activeTab = 'custom';
+          const nameInp = $('.mk-paper-name');
+          if (nameInp) nameInp.value = `快速模板 ${presets.length + 1}`;
+          render();
+          return;
+        }
+        if (button.dataset.qkEdit) {
+          const target = presets.find(x => x.id === button.dataset.qkEdit);
+          if (!target) return;
+          editingPresetId = target.id;
+          activeTab = 'custom';
+          applyPresetToDraft(target);
+          render();
+          return;
+        }
+        if (button.dataset.qkDef) {
+          presets.forEach(x => { x.isDefault = x.id === button.dataset.qkDef; });
+          presets = saveQuickCanvasPresets(presets);
+          render();
+          return;
+        }
+        if (button.dataset.qkDel) {
+          if (presets.length <= 1) return;
+          presets = saveQuickCanvasPresets(presets.filter(x => x.id !== button.dataset.qkDel));
+          render();
+          return;
+        }
+        if (button.dataset.qkGo) {
+          const p = presets.find(x => x.id === button.dataset.qkGo);
+          if (!p) return;
+          const useFolder = String(folder || '').trim() || p.folder || '';
+          let organization;
+          if (useFolder) { try { organization = NS.normalizeOrganization({ folder: useFolder }); } catch {} }
+          return finish({
+            organization,
+            title: placeholder || p.name,
+            paper: NS.normalizePaper(p.paper),
+            expand: p.expand || 'both',
+            makeDefault: false,
+          });
+        }
+        if (button.hasAttribute('data-save-quick')) {
+          const clean = NS.normalizePaper(state);
+          const rawName = ($('.mk-paper-name')?.value || '').trim();
+          const tplName = activeTpl()?.name || NS.PAPER_KIND_LABELS[clean.kind] || '快速画布';
+          const newEntry = {
+            id: `qk_${Date.now()}`,
+            name: rawName || tplName,
+            paper: clean,
+            expand: expandMode,
+            folder: selectedFolder,
+            isDefault: false,
+          };
+          presets = saveQuickCanvasPresets([newEntry, ...presets]);
+          editingPresetId = null;
+          activeTab = 'quick';
+          render();
+          return;
+        }
         if (button.dataset.cat) { if (!creating) return; selectedCategory = button.dataset.cat; }
         else if (button.dataset.tpl) {
           if (!creating) return;
@@ -356,12 +566,33 @@
       });
       $('.mk-paper-form').addEventListener('submit', event => {
         event.preventDefault();
+        const clean = NS.normalizePaper(state);
+        if (creating && editingPresetId) {
+          const rawName = ($('.mk-paper-name')?.value || '').trim() || activeTpl()?.name || '快速画布';
+          if (editingPresetId === 'NEW') {
+            presets = saveQuickCanvasPresets([{
+              id: `qk_${Date.now()}`,
+              name: rawName,
+              paper: clean,
+              expand: expandMode,
+              folder: selectedFolder,
+              isDefault: false,
+            }, ...presets]);
+          } else {
+            presets = saveQuickCanvasPresets(presets.map(x => x.id === editingPresetId
+              ? { ...x, name: rawName, paper: clean, expand: expandMode, folder: selectedFolder }
+              : x));
+          }
+          editingPresetId = null;
+          activeTab = 'quick';
+          render();
+          return;
+        }
         let organization;
         if (creating && selectedFolder) {
           try { organization = NS.normalizeOrganization({ folder: selectedFolder }); } catch {}
         }
         const makeDefault = $('.mk-paper-default').checked;
-        const clean = NS.normalizePaper(state);
         if (makeDefault) {
           writeJson(DEFAULT_KEY, clean);
           if (creating) writeJson(DEFAULT_EXPAND_KEY, expandMode);
@@ -384,5 +615,12 @@
     });
   }
 
-  Object.assign(NS, { openPaperDialog, defaultCanvasPaper: defaultPaper, defaultCanvasExpand: defaultExpand });
+  Object.assign(NS, {
+    openPaperDialog,
+    defaultCanvasPaper: defaultPaper,
+    defaultCanvasExpand: defaultExpand,
+    quickCanvasPresets,
+    defaultQuickCanvasPreset,
+    quickCanvasSummary,
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

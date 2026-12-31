@@ -2,7 +2,7 @@
  * 手势中的画面：单指拖动、双指缩放、松手后的惯性滑动共用同一个手势会话。
  *
  * - 开始（begin）后，干墨层和图片操作层做 CSS 整体变换，整板缩略图补上露出的区域。
- *   文字和便利贴由编辑器按当前视口单独移动，不随旧视口裁剪。
+ *   美化字和原笔同帧缩放，编辑器单独移动点击区、文本框和便利贴。
  * - 变换比例变化较大或拖出较远时，以半分辨率重画干墨层。预览可用时连续移动期间先沿用当前画面，停顿时再重画，
  *   干墨层换成新的基准；DOM 图层始终相对手势开始时的位置变换。
  * - 结束（end）时去掉所有变换，由编辑器在同一帧恢复完整画面。
@@ -88,40 +88,62 @@
   function createPinchScale(first, second) {
     const span = (a, b) => Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
     let base = span(first, second);
-    let paired = false, waitingSince, zooming = false, fullScale = false;
-    let prevA = first, prevB = second;
+    let paired = false, waitingSince, prevA = first, prevB = second, lastStep = 0;
+    let slop, gain = 0;
+    // 越过阈值时只应用超出的距离，随后逐步跟上真实倍率。回捏时保留已达到的响应比例，
+    // 不再穿过一段倍率不变的起步区。
+    function zoom(delta) {
+      const change = Math.abs(delta);
+      if (change > slop) gain = Math.max(gain, Math.min(1, 1.5 * (change - slop) / change));
+      return 1 + delta * gain / base;
+    }
     return (a, b, now, ending = false) => {
       const d = span(a, b);
-      if (fullScale) return d / base;
+      // 缩放中两指可能分帧送达。中心始终跟手，倍率等另一指一帧。
+      // 若一指固定，后续单边拉伸不再等待。抬手直接采用最后的实际指距。
+      if (gain) {
+        if (a !== first && b !== second) {
+          first = a; second = b; waitingSince = undefined;
+        } else if (!ending && (a !== first || b !== second)) {
+          waitingSince ??= now;
+          if (now - waitingSince < FRAME_MS * .45) return null;
+        }
+        return gain === 1 ? d / base : zoom(d - base);
+      }
       // 预览刷新和起步补帧会再次读到已经判过的触点，不能因此进入单边捏合等待。
-      if (!zooming && a === first && b === second) return 1;
-      const slop = Math.max(16, Math.min(32, base * .08));
+      if (a === first && b === second) return 1;
+      slop = Math.max(16, Math.min(32, base * .08));
+      const together = prevA === first && prevB === second;
       const delta = d - base, change = Math.abs(delta);
       // 加速时两指速度可能相差很大。若一指刚好追上另一指上一帧的位置，仍是错帧平移。
       const caughtUp = change > slop && (Math.abs(span(prevA, b) - base) <= slop || Math.abs(span(a, prevB) - base) <= slop);
       prevA = a; prevB = b;
       // 每次 pointermove 都产生一个新坐标对象。两指分帧上报时，先到的一指只带动中心，
       // 短暂等待另一指跟上；若另一指一直固定，仍允许单边捏合。
-      if (!zooming && a !== first && b !== second) {
+      if (a !== first && b !== second) {
         const ax = a.x - first.x, ay = a.y - first.y, bx = b.x - second.x, by = b.y - second.y;
         const travel = Math.hypot(ax + bx, ay + by) / 2;
+        const step = d - span(first, second);
         first = a; second = b; paired = true; waitingSince = undefined;
-        // 同向且速度相近或相差一帧时优先平移。跟随缓慢漂移，不把错帧指距当作新基准。
-        if (Math.hypot(ax - bx, ay - by) < travel * .8 || (caughtUp && ax * bx + ay * by > 0)) {
+        // 连续两组同步触点的指距同向变化，才能在移动中降低启动阈值。
+        // 单次跳动、错帧追赶和随平移缓慢漂移的指距仍按纯平移处理。
+        const drift = Math.abs(step) < travel * .25;
+        const steady = together && !drift && Math.abs(step) < slop && ax * bx + ay * by > 0;
+        const mixed = steady && step * lastStep > 0;
+        lastStep = steady ? step : 0;
+        if (mixed) slop = 6;
+        else if (drift || (caughtUp && ax * bx + ay * by > 0)) {
           if (change <= slop) base = d;
           return 1;
         }
-      } else if (!zooming && change > slop) {
+      } else if (change > slop) {
         if (ending && paired) return 1;
         waitingSince ??= now;
         if (!ending && now - waitingSince < 32) return null;
       }
       if (change <= slop) { waitingSince = undefined; return 1; }
-      // 越过阈值的第一帧只应用超出的部分，明显捏合后恢复真实指距比例，回捏也连续。
-      zooming = true;
-      const amount = (change - slop) * 1.5;
-      if (amount >= change) fullScale = true;
-      return 1 + Math.sign(delta) * Math.min(amount, change) / base;
+      first = a; second = b; waitingSince = undefined;
+      return zoom(delta);
     };
   }
 

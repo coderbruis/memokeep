@@ -78,6 +78,9 @@
   function corners({ minX: x, minY: y, maxX: u, maxY: v }) {
     return [{ x, y }, { x: u, y }, { x: u, y: v }, { x, y: v }];
   }
+  function shifted(b, dx, dy) {
+    return { minX: b.minX + dx, minY: b.minY + dy, maxX: b.maxX + dx, maxY: b.maxY + dy };
+  }
   function geometry(type, points, unit = 1) {
     const a = points[0], b = points.at(-1);
     const box = bounds(type === 'auto' ? points : [a, b]);
@@ -236,12 +239,21 @@
     bar.className = 'mkc-edit-bar mkc-glass';
     root.append(svg, bar);
     let drag, box, selected = [], clip = [], shape = 'line', mode = 'free', epoch = 0;
-    // 制卡保留原来的圈选范围，与当前可编辑图层的笔画选集分开。
-    let region = null;
-    const cardLasso = () => tools.tool === 'lasso' && !!ctx.cards;
+    // 截图和制卡保留套索轮廓，与当前可编辑图层的笔画选集分开。
+    let region = null, moving = null, hasWords = false;
+    let beautifying = null;
     const canSelect = () => tools.tool === 'shape' || tools.tool === 'lasso';
-    const active = () => cardLasso() || (!ctx.readOnly && ctx.layers?.writable !== false && (canSelect() || tools.tool === 'text'));
+    const regionLasso = () => tools.tool === 'lasso' && !!(ctx.screenshot || ctx.cards);
+    const freeRegion = () => tools.tool === 'lasso' && mode === 'free' ? region : null;
+    const active = () => regionLasso() || (!ctx.readOnly && ctx.layers?.writable !== false && (canSelect() || tools.tool === 'text'));
     const editable = e => !ctx.layers || ctx.layers.canEdit(e);
+    function selectionBounds(elements) {
+      return bounds(elements.flatMap(element => {
+        if (element.kind !== NS.NOTE_KIND) return corners(element.bounds);
+        const note = ctx.cache.get(element.elementId)?.note || NS.readNote(element);
+        return corners(ctx.wordBounds({ element, note }));
+      }));
+    }
     const screen = p => ({ x: p.x * ctx.view.z + ctx.view.x, y: p.y * ctx.view.z + ctx.view.y });
     function previewLine(style) {
       const line = document.createElementNS(svg.namespaceURI, 'polyline');
@@ -251,13 +263,16 @@
         line.setAttribute('stroke-width', style.width * ctx.view.z);
         return line;
       }
+      styleLasso(line);
+      return line;
+    }
+    function styleLasso(line) {
       const lasso = NS.LASSO_STYLE;
       line.setAttribute('stroke', lasso.color);
       line.setAttribute('stroke-width', lasso.width);
       line.setAttribute('stroke-dasharray', lasso.dash.join(' '));
       line.setAttribute('stroke-linecap', lasso.cap);
       line.setAttribute('stroke-linejoin', lasso.join);
-      return line;
     }
     function preview(paths, dashed = true) {
       const style = dashed ? null : tools.strokeStyle({}).style;
@@ -282,11 +297,11 @@
     };
     function screenBox(b) {
       const a = screen({ x: b.minX, y: b.minY }), c = screen({ x: b.maxX, y: b.maxY });
-      let x1 = Math.min(a.x, c.x), x2 = Math.max(a.x, c.x);
-      let y1 = Math.min(a.y, c.y), y2 = Math.max(a.y, c.y);
-      if (x2 - x1 < 28) { const cx = (x1 + x2) / 2; x1 = cx - 14; x2 = cx + 14; }
-      if (y2 - y1 < 28) { const cy = (y1 + y2) / 2; y1 = cy - 14; y2 = cy + 14; }
-      return { x1, y1, x2, y2, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: x2 - x1, h: y2 - y1 };
+      const cx = (a.x + c.x) / 2, cy = (a.y + c.y) / 2;
+      const rawW = Math.abs(c.x - a.x), rawH = Math.abs(c.y - a.y);
+      // 手柄保留最小间距，手画轮廓用实际尺寸。
+      const w = Math.max(28, rawW), h = Math.max(28, rawH);
+      return { x1: cx - w / 2, x2: cx + w / 2, y1: cy - h / 2, y2: cy + h / 2, cx, cy, w, h, rawW, rawH };
     }
     function isCompactBox(sb) { return sb.w < 56 || sb.h < 56; }
     function handlePositions(sb) {
@@ -301,9 +316,17 @@
     }
     const handleIds = ['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e'];
     let frame;
-    function createSelectionFrame() {
+    function createSelectionFrame(contour) {
       const center = svgEl('g'), body = svgEl('g');
-      const rect = svgEl('rect', { class: 'mkc-sel-box', rx: 4 });
+      const outline = contour ? svgEl('polygon', { class: 'mkc-sel-box', 'fill-rule': 'evenodd',
+        'vector-effect': 'non-scaling-stroke' }) : svgEl('rect', { class: 'mkc-sel-box', rx: 4 });
+      if (contour) {
+        styleLasso(outline);
+        const { minX, minY, maxX, maxY } = contour.bounds;
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        // 只在选区改变时生成一次轮廓，拖动时复用同一组点。
+        outline.setAttribute('points', contour.polygon.map(p => (p.x - cx) + ',' + (p.y - cy)).join(' '));
+      }
       const stem = svgEl('line', { class: 'mkc-sel-rot-stem' });
       const label = svgEl('text', { class: 'mkc-sel-deg', 'text-anchor': 'middle' });
       const rot = svgEl('g');
@@ -314,13 +337,60 @@
         const edge = id.length === 1;
         dots[id] = svgEl('circle', { class: edge ? 'mkc-sel-handle edge' : 'mkc-sel-handle', r: edge ? 5.5 : 6.5 });
       }
-      body.append(rect, stem, ...Object.values(dots), rot);
+      body.append(outline, stem, ...Object.values(dots), rot);
       center.append(body, label);
-      return { center, body, rect, stem, label, rot, dots };
+      return { center, body, outline, contour, stem, label, rot, dots };
+    }
+    function createBeautifyTag() {
+      const tag = svgEl('g', { class: 'mkc-beautify-tag', role: 'status', 'aria-live': 'polite' });
+      tag.innerHTML = `<rect width="109" height="28" rx="9"/>
+        <path transform="translate(10 6) scale(.667)" d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3M6 2v6M3 5h6m10 9v6m-3-3h6"/>
+        <text x="32" y="18">正在美化</text>
+        <circle cx="87.5" cy="14" r="1.5"/><circle cx="92.5" cy="14" r="1.5"/><circle cx="97.5" cy="14" r="1.5"/>`;
+      frame.center.append(tag);
+      return tag;
+    }
+    // 每次发起美化只读取一次工具栏位置，拖动时直接复用屏幕坐标。
+    function tagObstacles() {
+      const area = root.getBoundingClientRect();
+      const controls = [...root.querySelectorAll('.mkc-toolbar, .mkc-corner, .mkc-edit-bar, .mkc-zoom, .mkc-anchors')];
+      const header = ctx.slotted && ctx.writingBtn.closest('.mk-canvas-bar');
+      if (header) controls.push(header);
+      return controls.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height).map(r => ({
+        left: r.left - area.left - 6, top: r.top - area.top - 6,
+        right: r.right - area.left + 6, bottom: r.bottom - area.top + 6,
+      }));
+    }
+    function placeBeautifyTag(sb) {
+      const w = 109, h = 28, pad = isCompactBox(sb) ? 16 : 11;
+      const clampX = x => Math.max(8, Math.min(x, ctx.width - w - 8));
+      const clampY = y => Math.max(8, Math.min(y, ctx.height - h - 8));
+      const left = clampX(sb.x1), above = sb.y1 - pad - h, below = sb.y2 + pad;
+      const obstacles = beautifying.obstacles ??= tagObstacles();
+      const place = (x, y) => frame.tag.setAttribute('transform', `translate(${x - sb.cx} ${y - sb.cy})`);
+      // 优先贴在选框左上角。贴边时换到下方或侧边，避开工具栏和选中的字。
+      const rows = [above, below, clampY(sb.y1)];
+      for (const y of rows) {
+        if (y !== clampY(y)) continue;
+        const blocked = obstacles.filter(r => y < r.bottom && y + h > r.top);
+        const beside = y > above && y < below;
+        const xs = [left, sb.x2 + pad, sb.x1 - pad - w, ...blocked.flatMap(r => [r.right, r.left - w])];
+        for (const x of xs) {
+          if (x !== clampX(x) || (beside && x < sb.x2 + pad && x + w > sb.x1 - pad)) continue;
+          if (blocked.every(r => x >= r.right || x + w <= r.left)) return place(x, y);
+        }
+        // 窄屏顶栏与笔盒可能连续占满整行，沿遮挡边缘寻找下一处空位。
+        for (const r of blocked) {
+          for (const edge of [r.bottom, r.top - h]) if (!rows.includes(edge)) rows.push(edge);
+        }
+      }
+      place(left, clampY(above >= 8 ? above : below));
     }
     function renderSelection(b, angle = 0) {
-      frame ??= createSelectionFrame();
+      const contour = freeRegion();
+      if (!frame || frame.contour !== contour) frame = createSelectionFrame(contour);
       const sb = screenBox(b), prev = frame.box;
+      const busy = beautifying?.source === selected;
       // 手柄相对选框中心定位，移动、旋转仅更新组变换。角度文字保持水平。
       if (!prev || prev.cx !== sb.cx || prev.cy !== sb.cy) frame.center.setAttribute('transform', `translate(${sb.cx} ${sb.cy})`);
       if (frame.angle !== angle) {
@@ -330,15 +400,32 @@
         frame.label.textContent = angle ? (deg > 180 ? deg - 360 : deg) + '°' : '';
         frame.angle = angle;
       }
-      if (!prev || prev.w !== sb.w || prev.h !== sb.h) {
-        frame.rect.setAttribute('x', -sb.w / 2);
-        frame.rect.setAttribute('y', -sb.h / 2);
-        frame.rect.setAttribute('width', sb.w);
-        frame.rect.setAttribute('height', sb.h);
+      if (frame.busy !== busy || frame.hasWords !== hasWords) {
+        frame.busy = busy;
+        frame.stem.style.display = frame.rot.style.display = hasWords || busy ? 'none' : '';
+        if (!busy && frame.tag) { frame.tag.remove(); frame.tag = null; }
+      }
+      if (busy && ctx.width && ctx.height) {
+        frame.tag ??= createBeautifyTag();
+        placeBeautifyTag(sb);
+      }
+      if (!prev || prev.rawW !== sb.rawW || prev.rawH !== sb.rawH || frame.hasWords !== hasWords) {
+        frame.hasWords = hasWords;
+        if (contour) {
+          const { minX, minY, maxX, maxY } = contour.bounds;
+          const sx = maxX > minX ? sb.rawW / (maxX - minX) : ctx.view.z;
+          const sy = maxY > minY ? sb.rawH / (maxY - minY) : ctx.view.z;
+          frame.outline.setAttribute('transform', `scale(${sx} ${sy})`);
+        } else {
+          frame.outline.setAttribute('x', -sb.w / 2);
+          frame.outline.setAttribute('y', -sb.h / 2);
+          frame.outline.setAttribute('width', sb.w);
+          frame.outline.setAttribute('height', sb.h);
+        }
         const handles = handlePositions(sb);
         const compact = isCompactBox(sb);
         for (const id of handleIds) {
-          frame.dots[id].style.display = compact && id.length === 1 ? 'none' : '';
+          frame.dots[id].style.display = hasWords || (compact && id.length === 1) ? 'none' : '';
           frame.dots[id].setAttribute('cx', handles[id].x - sb.cx);
           frame.dots[id].setAttribute('cy', handles[id].y - sb.cy);
         }
@@ -353,18 +440,20 @@
     function hitHandle(screenPt) {
       if (!box) return null;
       const sb = screenBox(box);
+      const contour = freeRegion();
+      const within = contour ? inside(ctx.toWorld(screenPt), contour.polygon)
+        : screenPt.x >= sb.x1 && screenPt.x <= sb.x2 && screenPt.y >= sb.y1 && screenPt.y <= sb.y2;
+      if (hasWords) return within ? 'move' : null;
       const handles = handlePositions(sb);
       const compact = isCompactBox(sb);
-      if (distance(screenPt, handles.rot) <= 18) return 'rot';
-      const inside = screenPt.x >= sb.x1 && screenPt.x <= sb.x2 && screenPt.y >= sb.y1 && screenPt.y <= sb.y2;
-      if (compact && inside) return 'move';
+      if (!frame.busy && distance(screenPt, handles.rot) <= 18) return 'rot';
+      if (compact && within) return 'move';
       const ids = compact ? ['nw', 'ne', 'sw', 'se'] : handleIds;
       const radius = compact ? 13 : 15;
       for (const id of ids) {
         if (distance(screenPt, handles[id]) <= radius) return id;
       }
-      if (inside) return 'move';
-      return null;
+      return within ? 'move' : null;
     }
     function show(items, chosen, withIcons = false) {
       bar.classList.toggle('mkc-shape-bar', withIcons);
@@ -376,8 +465,12 @@
       }).join('');
     }
     function render() {
+      hasWords = selected.some(e => e.kind === NS.NOTE_KIND);
       bar.hidden = !active();
-      if (bar.hidden || !selected.length || !canSelect()) svg.replaceChildren();
+      if (bar.hidden || !selected.length || !canSelect()) {
+        svg.replaceChildren();
+        if (frame?.contour) frame = null;
+      }
       if (bar.hidden) return;
       if (tools.tool === 'shape') {
         if (selected.length) {
@@ -390,7 +483,15 @@
       }
       bar.classList.remove('mkc-shape-bar');
       if (tools.tool === 'text') { bar.textContent = '轻点画布插入文本框'; return; }
-      const make = cardLasso() && region ? { card: '制卡' } : {};
+      if (ctx.screenshotOnly) {
+        if (!region) return show({ free: '自由圈选', rect: '矩形框选', close: '取消' }, mode);
+        preview([[...region.polygon, region.polygon[0]]]);
+        return show({ png: '保存截图', redraw: '重新圈选', close: '取消' }, 'png');
+      }
+      const make = {
+        ...(ctx.cards && region ? { card: '制卡' } : {}),
+        ...(ctx.screenshot && (region || selected.length) ? { png: '套索截图' } : {}),
+      };
       if (!selected.length) {
         box = null;
         if (region) preview([[...region.polygon, region.polygon[0]]]);
@@ -398,17 +499,25 @@
           ...(clip.length && !ctx.readOnly && ctx.layers?.writable !== false ? { paste: '粘贴' } : {}),
           ...(region ? { close: '完成' } : {}) }, mode);
       }
-      box = bounds(selected.flatMap(e => corners(e.bounds)));
+      box = freeRegion()?.bounds || selectionBounds(selected);
       renderSelection(box);
-      show({ ...make, ...(ctx.mindMap ? { mindmap: '转节点' } : {}), ...(words ? { word: '实时字迹美化' } : { natural: '实时字迹美化 ' + tools.natural.strength + '%' }), original: '恢复原迹',
+      // 美化字保留可编辑文字和原迹，不对文字载荷执行笔画专用的变形操作。
+      if (hasWords) {
+        show({ ...make, copy: '复制', cut: '剪切', paste: '粘贴', remove: '删除', close: '完成' });
+        bar.querySelector('[data-edit="paste"]').disabled = !clip.length;
+        return;
+      }
+      show({ ...make, ...(ctx.mindMap ? { mindmap: '转节点' } : {}), [natural.convert ? 'word' : 'natural']: beautifyLabel(), original: '恢复原迹',
         flipH: '水平翻转', rot90: '旋转90°', copy: '复制', cut: '剪切', paste: '粘贴', smaller: '缩小', larger: '放大',
-        color: '应用笔色', png: '圈选截图', remove: '删除', close: '完成' });
-      if (!words) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
+        color: '应用笔色', remove: '删除', close: '完成' });
+      if (!natural.convert) bar.querySelector('[data-edit="natural"]').insertAdjacentHTML('afterend',
         '<input type="range" aria-label="美化强度" min="1" max="100" value="' + tools.natural.strength + '">');
       bar.querySelector('[data-edit="paste"]').disabled = !clip.length;
+      if (beautifying?.source === selected) updateBeautifyButton();
     }
     function reset() {
       epoch++;
+      beautifying = null;
       region = null;
       drag?.session.cancel();
       selected = []; box = null;
@@ -419,6 +528,15 @@
       const tol = 24 / ctx.view.z;
       ctx.enqueue(async () => {
         if (ticket !== epoch || !active()) return;
+        // 套索拖动直接画选区。仅在确认是轻点后打开改字菜单。
+        if (tools.tool === 'lasso' && !ctx.readOnly && ctx.selectWord) {
+          const word = ctx.visible.findLast(entry => {
+            if (!entry.note?.handwriting || !editable(entry.element)) return false;
+            const b = ctx.wordBounds(entry);
+            return worldPt.x >= b.minX && worldPt.x <= b.maxX && worldPt.y >= b.minY && worldPt.y <= b.maxY;
+          });
+          if (word) { reset(); ctx.selectWord(word.element.elementId); return; }
+        }
         const candidates = ctx.visible
           .filter(({ element: e }) => e.kind === 'stroke' && editable(e)
             && worldPt.x >= e.bounds.minX - tol && worldPt.x <= e.bounds.maxX + tol
@@ -447,17 +565,34 @@
     function selectElements(list) {
       if (!active() || !canSelect() || !list?.length || !list.every(editable)) return;
       epoch++;
+      region = null;
       selected = list.slice();
       render();
     }
     function select(poly) {
       const ticket = ++epoch;
+      // 截图模式只选择空间范围，不选中、移动或干预待美化的笔迹。
+      if (ctx.screenshotOnly) {
+        region = { bounds: bounds(poly), polygon: poly };
+        return render();
+      }
       ctx.enqueue(async () => {
         if (ticket !== epoch) return;
-        const hits = ctx.readOnly ? [] : await strokesInSelection(ink, ctx.visible.filter(en => editable(en.element)), poly, () => ticket !== epoch);
+        const entries = ctx.readOnly ? [] : ctx.visible.filter(en => editable(en.element));
+        const hits = new Set(await strokesInSelection(ink, entries, poly, () => ticket !== epoch));
         if (ticket !== epoch) return;
-        if (cardLasso()) region = { bounds: bounds(poly), polygon: poly };
-        selected = hits;
+        const area = bounds(poly);
+        selected = [];
+        for (const entry of entries) {
+          if (entry.note?.handwriting) {
+            const { minX: x, minY: y, maxX: u, maxY: v } = ctx.wordBounds(entry);
+            if (u < area.minX || x > area.maxX || v < area.minY || y > area.maxY ||
+                !intersectsSelection([x, y, u, y, u, v, x, v], poly)) continue;
+          } else if (!hits.has(entry.element)) continue;
+          selected.push(entry.element);
+        }
+        if (regionLasso() || (mode === 'free' && selected.length)) region = { bounds: area, polygon: poly };
+        if (selected.length) natural.exclude(selected);
         render();
       });
     }
@@ -470,17 +605,20 @@
       await ctx.write([...removed.map(e => ({ op: 'delete', elementId: e.elementId, version: ctx.nextVersion() })),
         ...added.map(element => ({ op: 'add', element }))]);
     }
-    function replace(removed, prepare) {
+    function replace(removed, prepare, nextRegion = null) {
       const ticket = ++epoch;
       region = null;
       selected = []; box = null;
       render();
-      ctx.enqueue(async () => {
-        if (removed.some(e => !ctx.cache.has(e.elementId))) return;
+      return ctx.enqueue(async () => {
+        const current = () => !ctx.disposed && !ctx.readOnly && ctx.layers?.writable !== false && removed.every(e => currentStroke(ctx, e));
+        if (!current()) return;
         const added = await prepare();
-        await commitEdit(removed, added, await toEntries(added), () => {
+        const entries = await toEntries(added);
+        if (!current()) return;
+        await commitEdit(removed, added, entries, () => {
           ctx.record({ added, removed });
-          if (ticket === epoch && canSelect()) { selected = added.slice(); render(); }
+          if (ticket === epoch && canSelect()) { region = nextRegion; selected = added.slice(); render(); }
         });
       });
     }
@@ -511,10 +649,22 @@
       if (added.length) await commitEdit(removed, added, entries, () => onApply(replacements, added, removed));
       return true;
     }
-    // 同一批笔迹只进入一个队列。宿主支持识别时，拿不准的词保留原迹。
-    const words = ctx.recognizeHandwriting && NS.handwritingQueue(ctx, tools.natural,
-      (source, words, valid) => replaceWord(source, () => words, valid));
-    const natural = words || naturalQueue(ctx, tools, (source, strength, valid, updateHistory) => {
+    // 切换方式时原笔已经保存，旧队列的异步结果不能再替换它。
+    let natural = createQueue();
+    function createQueue() {
+      if (ctx.recognizeHandwriting && !tools.natural.preserveInk) {
+        return NS.handwritingQueue(ctx, tools.natural,
+          (source, words, valid, original) => replaceWord(source, () => words, valid, original));
+      }
+      return naturalQueue(ctx, tools, applyNatural);
+    }
+    function changeHandwriting() {
+      beautifying = null;
+      natural.dispose();
+      natural = createQueue();
+      render();
+    }
+    function applyNatural(source, strength, valid, updateHistory) {
       const ticket = epoch;
       return restyle(source, strength, () => ticket === epoch && valid(), replacements => {
         updateHistory(replacements);
@@ -523,9 +673,9 @@
           render();
         }
       });
-    });
+    }
     // 一次替换或恢复是一笔编辑。提交前再次检查所有原始 ID 和版本，防止识别覆盖撤销或擦除。
-    function replaceWord(source, makeElements, valid) {
+    function replaceWord(source, makeElements, valid, original) {
       const current = () => !ctx.disposed && !ctx.readOnly && valid() && source.every(e => currentStroke(ctx, e));
       return ctx.enqueue(async () => {
         if (!current()) return;
@@ -533,20 +683,32 @@
         const entries = await toEntries(added);
         if (!current()) return;
         await commitEdit(source, added, entries, () => {
-          ctx.record({ added, removed: source });
+          if (original) ctx.mergeWordHistory?.(source.filter(e => e !== original));
+          ctx.record({ added, removed: original ? [original] : source });
           if (selected.some(e => source.includes(e))) reset();
         });
+        return true;
       });
     }
+    async function correctWord(entry, text) {
+      const { element, note } = entry;
+      if (!note.handwriting || !NS.isWordText(text) || text === note.text) return;
+      const others = Array.isArray(note.handwriting.candidates) ? note.handwriting.candidates : [];
+      const candidates = [note.text, ...others.filter(v => v !== text && NS.isWordText(v))].slice(0, 5);
+      const next = { ...note, text, handwriting: { ...note.handwriting, candidates } };
+      delete next.handwriting.layout;
+      const payload = new TextEncoder().encode(JSON.stringify(next));
+      if (await replaceWord([element], () => [{ ...element, payload }], () => true)) NS.rememberChoice(ctx, entry, text);
+    }
     function restoreWord({ element, note }) {
-      if (note.handwriting) return replaceWord([element], () => note.handwriting.strokes.map(({ b, bounds, z }) =>
+      if (note.handwriting?.strokes.length) return replaceWord([element], () => note.handwriting.strokes.map(({ b, bounds, z }) =>
         ({ kind: 'stroke', z, bounds, payload: NS.noteInkBytes(b) })), () => true);
     }
     function restyleSelection(strength) {
       const ticket = ++epoch, source = selected;
       natural.exclude(source);
       // 已确认的美化独立于选框生命周期。完成、换笔或旋转屏幕只关闭选框。
-      ctx.enqueue(() => restyle(source, strength, () => !ctx.disposed && !ctx.readOnly, (replacements, added, removed) => {
+      return ctx.enqueue(() => restyle(source, strength, () => !ctx.disposed && !ctx.readOnly, (replacements, added, removed) => {
         ctx.record({ added, removed });
         // 同一选区连续点美化、恢复时，排队中的下一条命令也要拿到新 ID。
         source.forEach((e, i) => { source[i] = replacements.get(e.elementId) || e; });
@@ -554,11 +716,42 @@
       }));
     }
     function transform(source, change, copy = false) {
-      replace(copy ? [] : source, async () => {
-        const result = await ink.transform(source.map(e => e.payload), change);
-        if (result.length !== source.length) throw new Error('变换失败，请缩小选区');
-        return result.map((item, i) => strokeElement(item, copy ? ctx.nextZ() : source[i].z));
-      });
+      // 跨过边界的笔画会整笔移动，截图仍沿原套索裁剪。
+      let nextRegion = null;
+      if (region && !copy) {
+        const { x = 0, y = 0, dx = 0, dy = 0, scale = 1, sx = scale, sy = scale, angle = 0 } = change;
+        const matrix = new DOMMatrix().translate(x + dx, y + dy).rotate(angle * 180 / Math.PI).scale(sx, sy).translate(-x, -y);
+        const polygon = region.polygon.map(p => ({ x: matrix.a * p.x + matrix.c * p.y + matrix.e, y: matrix.b * p.x + matrix.d * p.y + matrix.f }));
+        nextRegion = { bounds: bounds(polygon), polygon };
+      }
+      return replace(copy ? [] : source, async () => {
+        // 原迹按世界坐标保存，和普通笔迹一起平移，恢复时才能落在新位置。
+        const payloads = [], words = new Map();
+        for (const e of source) {
+          if (e.kind === 'stroke') { payloads.push(e.payload); continue; }
+          if (e.kind !== NS.NOTE_KIND || !Number.isFinite(change.dx) || !Number.isFinite(change.dy)) {
+            throw new Error('美化字仅支持平移');
+          }
+          const note = JSON.parse(new TextDecoder().decode(e.payload));
+          words.set(e, note);
+          for (const s of note.handwriting.strokes) payloads.push(NS.noteInkBytes(s.b));
+        }
+        const result = payloads.length ? await ink.transform(payloads, change) : [];
+        if (result.length !== payloads.length) throw new Error('变换失败，请缩小选区');
+        let i = 0;
+        return source.map(e => {
+          const z = copy ? ctx.nextZ() : e.z, note = words.get(e);
+          if (!note) return strokeElement(result[i++], z);
+          for (const s of note.handwriting.strokes) {
+            const { bytes, bounds: [minX, minY, maxX, maxY] } = result[i++];
+            s.b = NS.noteInkBase64(bytes);
+            s.bounds = { minX, minY, maxX, maxY };
+            if (copy) s.z = ctx.nextZ();
+          }
+          return { ...e, elementId: ctx.newId(), version: ctx.nextVersion(), z,
+            bounds: shifted(e.bounds, change.dx, change.dy), payload: new TextEncoder().encode(JSON.stringify(note)) };
+        });
+      }, nextRegion);
     }
     const shapeTimers = new Set();
     function scheduleShapeSnap(source, shapePaths, baseStyle, selectionTicket) {
@@ -618,21 +811,53 @@
         });
       });
     }
+    function beautifyLabel() {
+      return natural.convert ? '实时字迹美化' : '实时字迹美化 ' + tools.natural.strength + '%';
+    }
+    function updateBeautifyButton() {
+      const button = bar.querySelector('[data-edit="word"], [data-edit="natural"]');
+      if (!button) return;
+      const busy = beautifying?.source === selected;
+      button.disabled = busy;
+      button.setAttribute('aria-busy', String(busy));
+      if (frame.busy !== busy) renderSelection(moving?.box || box);
+      const strength = bar.querySelector('input[type=range]');
+      if (strength) strength.disabled = busy;
+    }
+    async function beautifySelection() {
+      if (beautifying?.source === selected) return;
+      const job = beautifying = { source: selected };
+      updateBeautifyButton();
+      try {
+        if (natural.convert) {
+          natural.exclude(selected);
+          await natural.convert(selected.slice());
+        } else await restyleSelection(tools.natural.strength);
+      } finally {
+        // 换笔或重新圈选后，旧任务只能完成自身，不能改动新选区的按钮。
+        if (beautifying === job) {
+          beautifying = null;
+          if (job.source === selected) updateBeautifyButton();
+        }
+      }
+    }
     bar.addEventListener('input', e => {
       if (e.target.type !== 'range' || !selected.length) return;
       tools.setStrength(Number(e.target.value));
-      bar.querySelector('[data-edit="natural"]').textContent = '实时字迹美化 ' + tools.natural.strength + '%';
+      bar.querySelector('[data-edit="natural"]').textContent = beautifyLabel();
     });
     bar.addEventListener('click', e => {
       const id = e.target.closest('button')?.dataset.edit;
       if (!active() || !id) return;
       if (tools.tool === 'shape' && !selected.length) { shape = id; render(); return; }
       if (id === 'free' || id === 'rect') { mode = id; reset(); return; }
-      if (id === 'close') return reset();
-      if (id === 'card' && region && cardLasso()) return ctx.cards.create(region);
+      if (id === 'close') return ctx.screenshotOnly ? ctx.leaveScreenshot() : reset();
+      if (id === 'redraw') return reset();
+      if (id === 'card' && region && ctx.cards) return ctx.cards.create(region);
+      if (id === 'png') return ctx.screenshot();
       if (ctx.readOnly || ctx.layers?.writable === false) return;
       if (id === 'paste' && clip.length) {
-        const b = bounds(clip.flatMap(e => corners(e.bounds)));
+        const b = selectionBounds(clip);
         const p = ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
         return transform(clip, { dx: p.x - (b.minX + b.maxX) / 2, dy: p.y - (b.minY + b.maxY) / 2 }, true);
       }
@@ -644,24 +869,19 @@
       if (id === 'flipH') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: -1, sy: 1, keepWidth: true });
       if (id === 'flipV') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: 1, sy: -1, keepWidth: true });
       if (id === 'rot90') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, angle: Math.PI / 2, keepWidth: true });
-      if (id === 'word' && words) {
-        natural.exclude(selected);
-        return words.convert(selected.slice());
-      }
-      if (id === 'natural') return restyleSelection(tools.natural.strength);
+      if (id === 'word' || id === 'natural') return beautifySelection();
       if (id === 'original') return restyleSelection(0);
-      if (id === 'png') {
-        const list = selected.slice();
-        NS.exportCanvas({ queryViewport: async () => list, saveExport: ctx.store.saveExport?.bind(ctx.store) }, ink,
-          { title: '画布选区', format: 'png' }).catch(ctx.fail);
-        return;
-      }
       if (id === 'copy' || id === 'cut') { clip = selected.slice(); ctx.toast('已复制，可在画布中粘贴'); }
       if (id === 'copy') return render();
       if (id === 'cut' || id === 'remove') return replace(selected, async () => []);
       if (id === 'color') return transform(selected, { color: tools.strokeStyle({}).style.color });
       transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, scale: id === 'larger' ? 1.2 : 1 / 1.2 });
     });
+    function clearMove(preview) {
+      if (!preview || preview !== moving) return;
+      moving = null;
+      ctx.drawDryArea?.(preview.bounds, preview.origin);
+    }
     function down(e, p) {
       if (!active()) return false;
       if (drag && e.pointerType === 'touch') return true;
@@ -671,21 +891,35 @@
       const handle = hitHandle(p);
       if (!handle) reset();
       drag = { id: e.pointerId, start, handle, originBox: box ? { ...box } : null, points: [start],
-        session: ctx.sessions.open('edit', () => { clearTimeout(drag.timer); drag = null; render(); }) };
+        session: ctx.sessions.open('edit', () => { clearTimeout(drag.timer); clearMove(drag.translation); drag = null; render(); }) };
+      if (handle === 'move') {
+        // 跨出套索的笔迹仍要整笔重绘，避免在轮廓外留下残影。
+        const origin = freeRegion() ? selectionBounds(selected) : box;
+        drag.translation = { ids: new Set(selected.map(e => e.elementId)), origin, bounds: origin, box };
+      }
       return true;
     }
     function move(e, end = false) {
       if (!drag || e.pointerId !== drag.id) return false;
-      const { points, start, handle, originBox, snapped } = drag;
-      const p = ctx.toWorld(ctx.local(e));
+      const { points, start, handle, originBox, snapped, translation } = drag;
+      const p = e.type === 'lostpointercapture' ? (drag.last || start) : ctx.toWorld(ctx.local(e));
+      drag.last = p;
       const dx = p.x - start.x, dy = p.y - start.y;
       clearTimeout(drag.timer);
       if (end) { drag.session.close(); drag = null; }
-      if (e.type === 'pointercancel' || !active()) { render(); return true; }
-      if (handle === 'move' && originBox) {
-        if (end && Math.hypot(dx, dy) * ctx.view.z >= 2) transform(selected, { dx, dy });
-        else if (end) render();
-        else renderSelection({ minX: originBox.minX + dx, minY: originBox.minY + dy, maxX: originBox.maxX + dx, maxY: originBox.maxY + dy });
+      if (e.type === 'pointercancel' || !active()) { clearMove(translation); render(); return true; }
+      if (translation) {
+        if (end && Math.hypot(dx, dy) * ctx.view.z < 2) { clearMove(translation); render(); return true; }
+        // 拖动期间只重绘新旧位置，等 Worker 生成最终笔画后再撤下预览。
+        const previous = translation.bounds;
+        moving = translation;
+        moving.dx = dx;
+        moving.dy = dy;
+        moving.bounds = shifted(translation.origin, dx, dy);
+        moving.box = shifted(originBox, dx, dy);
+        ctx.drawDryArea?.(previous, moving.bounds);
+        if (end) transform(selected, { dx, dy }).finally(() => clearMove(translation));
+        else renderSelection(moving.box);
         return true;
       }
       if (handle === 'rot' && originBox) {
@@ -738,7 +972,7 @@
         } else preview(paths, false);
       } else if (end) {
         svg.replaceChildren();
-        if (movedPx < 14) { if (!ctx.readOnly) tapSelect(start); else reset(); return true; }
+        if (movedPx < 14) { if (!ctx.readOnly && !ctx.screenshotOnly) tapSelect(start); else reset(); return true; }
         const poly = mode === 'rect' ? corners(bounds([start, p])) : points;
         if (poly.length >= 3) select(poly);
         else reset();
@@ -754,13 +988,17 @@
       }
       return true;
     }
-    const disposeNatural = natural.dispose.bind(natural);
-    natural.dispose = () => {
+    function dispose() {
       for (const t of shapeTimers) clearTimeout(t);
       shapeTimers.clear();
-      disposeNatural();
-    };
-    return { natural, restoreWord, selectElements, scheduleShapeSnap, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
+      natural.dispose();
+      reset();
+    }
+    return { get natural() { return natural; }, changeHandwriting, dispose, restoreWord, correctWord, selectElements, scheduleShapeSnap, reset, down, move, owns: id => drag?.id === id, get dragging() { return !!drag; },
+      get moving() { return moving; },
+      get screenshotRegion() { return tools.tool === 'lasso' ? region || (box && { bounds: box }) : null; },
+      canMoveAt: p => tools.tool === 'lasso' && !drag && active() && hitHandle(p) === 'move',
+      cancel: id => { if (drag?.id === id) drag.session.cancel(); },
       get selecting() { return selected.length > 0; } };
   }
   // 实时图形美化：仅对明显的大尺寸几何图形（大括号、圆/椭圆、矩形、三角、长直线）自动规整，避免误触普通手写字迹。

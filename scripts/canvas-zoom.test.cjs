@@ -226,6 +226,43 @@ test('双指轻移后连续加速不误判，真正持续拉开指距仍能缩�
   assert.ok(scale(p(220), p(540), 32) > 1.3);
 });
 
+test('双指同向斜移时持续拉开或收拢，不能一直停在平移状态', () => {
+  const { api } = setup(), p = (x, y) => ({ x, y });
+  for (const sign of [-1, 1]) {
+    const scale = api.createPinchScale(p(100, 100), p(340, 100));
+    let prev = 1;
+    for (let i = 1; i <= 15; i++) {
+      const x = 100 + 10 * i, y = 100 + 5 * i;
+      const zoom = scale(p(x - sign * 2 * i, y), p(x + 240 + sign * 2 * i, y), i * 16);
+      if (i >= 3) assert.ok(sign * (zoom - prev) > 0, '移动中倍率停住或回跳 ' + i);
+      prev = zoom;
+    }
+    assert.equal(prev, 1 + sign * .25);
+  }
+});
+
+test('小幅缩放后立即回捏，不再卡在起步阈值内', () => {
+  const { api } = setup(), p = x => ({ x, y: 100 });
+  const scale = api.createPinchScale(p(0), p(240));
+  const ratios = [12, 8, 4, 0, -4].map((step, i) => scale(p(-step), p(240 + step), i * 16));
+  assert.equal(ratios[3], 1);
+  assert.ok(ratios.every((r, i) => !i || r < ratios[i - 1]));
+});
+
+test('已缩放后平移，迟到一帧的另一指不引起倍率往返跳动，单指仍可继续缩放', () => {
+  const { api } = setup(), p = x => ({ x, y: 200 });
+  const scale = api.createPinchScale(p(200), p(440));
+  const a = p(160), b = p(520);
+  assert.equal(scale(a, b, 16), 1.5);
+  const left = p(186), right = p(546);
+  assert.equal(scale(left, b, 32), null);
+  assert.equal(scale(left, right, 48), 1.5);
+  const wider = p(570);
+  assert.equal(scale(left, wider, 64), null);
+  assert.equal(scale(left, wider, 81), 1.6);
+  assert.equal(scale(left, p(594), 96, true), 1.7);
+});
+
 test('平移中自然指距缓慢漂移不累积，转为明确捏合后连续缩放', () => {
   const { api } = setup();
   const p = x => ({ x, y: 100 });

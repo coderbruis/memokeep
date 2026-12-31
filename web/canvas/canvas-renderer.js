@@ -39,18 +39,48 @@
     }
   }
 
+  function drawPaper(ctx, paper, view, width, height) {
+    if (NS.drawPaper) return NS.drawPaper(ctx, paper, view, width, height);
+    ctx.fillStyle = paper.background;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 干墨和截图共用纸张、接缝和页面裁剪。返回时为世界坐标，后续内容仍受纸面裁剪。
+  function paintPageSurface(ctx, paper, pages, view, width, height, k) {
+    const darkDesk = NS.isDarkPaper?.(paper.background);
+    // 桌面底色由最外层容器 .mkc 承担，dry 保持透明，只绘制可写纸张区域，避免 GPU 缩放时外层桌面跟着缩进。
+    // 纸张投影
+    ctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
+    ctx.fillStyle = darkDesk ? 'rgba(0,0,0,.35)' : 'rgba(30,50,90,.08)';
+    for (const p of pages.values()) {
+      const q = pages.rect(p);
+      ctx.fillRect(q.x + 2 / view.z, q.y + 4 / view.z, q.w, q.h);
+    }
+    // 在已拼好的纸面区域内裁剪并绘制纸张底纹、接缝细线，再绘制图片与笔迹（避免接缝线盖在图片上）
+    ctx.beginPath();
+    for (const p of pages.values()) { const q = pages.rect(p); ctx.rect(q.x, q.y, q.w, q.h); }
+    ctx.clip();
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawPaper(ctx, paper, view, width, height);
+    ctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
+    // 相邻页接缝细线（画在纸面上、图片与笔迹下方）
+    ctx.strokeStyle = darkDesk ? 'rgba(255,255,255,.12)' : 'rgba(120,135,160,.22)';
+    ctx.lineWidth = 1 / view.z;
+    ctx.beginPath();
+    for (const p of pages.values()) {
+      const q = pages.rect(p);
+      if (pages.has(p.c + 1, p.r)) { ctx.moveTo(q.x + q.w, q.y); ctx.lineTo(q.x + q.w, q.y + q.h); }
+      if (pages.has(p.c, p.r + 1)) { ctx.moveTo(q.x, q.y + q.h); ctx.lineTo(q.x + q.w, q.y + q.h); }
+    }
+    ctx.stroke();
+  }
+  NS.paintPageSurface = paintPageSurface;
+
   // 每一帧从编辑器读取最新视口、指针与图层，渲染器只维护帧调度。
   NS.createCanvasRenderer = function createCanvasRenderer(shared, scene) {
     const { paintStroke, rgba } = NS;
     const { dctx, wctx, dry, wet, pages, images, notes, tools, committing, erasing, report, placePageAdds } = scene;
     const pageRect = pages.rect;
-    function drawPaper(ctx) {
-      const { paper } = scene;
-      const { view, width, height } = shared;
-      if (NS.drawPaper) return NS.drawPaper(ctx, paper, view, width, height);
-      ctx.fillStyle = paper.background;
-      ctx.fillRect(0, 0, width, height);
-    }
     let dryFrame = null, dirtyArea = null;
     function canPatchDry() {
       if (scene.anchors.length || scene.aboveNotes?.width) return false;
@@ -113,46 +143,23 @@
         dctx.rect(0, 0, Math.round(shared.width * k), Math.round(shared.height * k));
         dctx.clip();
       }
-      const darkDesk = NS.isDarkPaper?.(paper.background);
-      // 桌面底色由最外层容器 .mkc 承担，dry 保持透明，只绘制可写纸张区域，避免 GPU 缩放时外层桌面跟着缩进。
-      // 纸张投影
-      dctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
-      dctx.fillStyle = darkDesk ? 'rgba(0,0,0,.35)' : 'rgba(30,50,90,.08)';
-      for (const p of pages.values()) {
-        const q = pageRect(p);
-        dctx.fillRect(q.x + 2 / view.z, q.y + 4 / view.z, q.w, q.h);
-      }
-      // 在已拼好的纸面区域内裁剪并绘制纸张底纹、接缝细线，再绘制图片与笔迹（避免接缝线盖在图片上）
-      dctx.beginPath();
-      for (const p of pages.values()) { const q = pageRect(p); dctx.rect(q.x, q.y, q.w, q.h); }
-      dctx.clip();
-      dctx.setTransform(k, 0, 0, k, 0, 0);
-      drawPaper(dctx);
+      paintPageSurface(dctx, paper, pages, view, shared.width, shared.height, k);
       // 横线和方格预览只存内容。松手复用像素时也要先铺好当前倍率的纸张。
-      // 当前层的文本、便利贴和编辑中的脑图交给 DOM。脑图批注和更高图层画在浮层上方。
+      // 美化字随普通笔迹缩放。当前层文本框、便利贴和编辑中的脑图仍由 DOM 显示。
       const upper = scene.aboveNotes;
       const editingMap = upper && visible.some(e => e.map && shared.editingMindMap?.(e));
       const annotation = e => editingMap && NS.isMindAnnotation(e.element) &&
         shared.layers.canEdit(e.element) && !shared.isMindAnnotationHidden?.(e);
       const split = upper && visible.length && (
-        (shared.layers.aboveActive(visible.at(-1).element) && (editingMap || visible.some(e => e.note && shared.layers.canEdit(e.element)))) ||
+        (shared.layers.aboveActive(visible.at(-1).element) && (editingMap || visible.some(e =>
+          e.note && !e.note.handwriting && shared.layers.canEdit(e.element)))) ||
         (editingMap && visible.some(annotation)));
       if (!split && upper?.width) upper.width = upper.height = 0;
-      if (!split && released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
+      const moving = shared.selectionMove;
+      if (!moving && !split && released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
         dctx.restore();
         return;
       }
-      dctx.setTransform(k * view.z, 0, 0, k * view.z, k * view.x, k * view.y);
-      // 相邻页接缝细线（画在纸面上、图片与笔迹下方）
-      dctx.strokeStyle = darkDesk ? 'rgba(255,255,255,.12)' : 'rgba(120,135,160,.22)';
-      dctx.lineWidth = 1 / view.z;
-      dctx.beginPath();
-      for (const p of pages.values()) {
-        const q = pageRect(p);
-        if (pages.has(p.c + 1, p.r)) { dctx.moveTo(q.x + q.w, q.y); dctx.lineTo(q.x + q.w, q.y + q.h); }
-        if (pages.has(p.c, p.r + 1)) { dctx.moveTo(q.x, q.y + q.h); dctx.lineTo(q.x + q.w, q.y + q.h); }
-      }
-      dctx.stroke();
       // visible 还包含四周预取的半屏，放大后可能保留整板。留出抗锯齿边缘再剔除屏外项。
       const left = (x / k - view.x - 2) / view.z, top = (y / k - view.y - 2) / view.z;
       const right = (rightPx / k - view.x + 2) / view.z, bottom = (bottomPx / k - view.y + 2) / view.z;
@@ -171,13 +178,16 @@
         foreground.clip();
       }
       for (const entry of visible) {
-        const b = entry.image && images.boundsOf?.(entry) || entry.element.bounds;
-        if (b && (b.maxX < left || b.minX > right || b.maxY < top || b.minY > bottom)) continue;
+        const b = entry.note?.handwriting ? NS.wordBounds(entry) : (entry.image && images.boundsOf?.(entry) || entry.element.bounds);
+        const moved = moving?.ids.has(entry.element.elementId);
+        const dx = moved ? moving.dx : 0, dy = moved ? moving.dy : 0;
+        if (b && (b.maxX + dx < left || b.minX + dx > right || b.maxY + dy < top || b.minY + dy > bottom)) continue;
         if (entry.path && shared.isMindAnnotationHidden?.(entry)) continue;
         if (foreground && ctx === dctx && (shared.layers.aboveActive(entry.element) || annotation(entry))) {
           ctx = foreground;
           plainColor = null;
         }
+        if (moved) ctx.translate(dx, dy);
         // 普通笔只需切换颜色。逐笔填充，保留交叉处的透明度；特殊笔与图片自行保存、恢复状态。
         if (entry.path && !NS.APPEARANCE[entry.tool]) {
           if (plainColor !== entry.color) {
@@ -187,10 +197,12 @@
           ctx.fill(entry.path);
         } else if (entry.path) paintStroke(ctx, entry.path, entry.tool, entry.color);
         else if (entry.image) NS.drawCanvasImage(ctx, b, entry.image, NS.decodeImage(entry.image, drawDry, images.getAsset));
-        else if (entry.note && shared.layers && !shared.layers.canEdit(entry.element)) NS.paintLayerNote(ctx, entry, shared.ink, drawDry);
-        else if (entry.map && !shared.editingMindMap?.(entry)) {
+        else if (entry.note && (entry.note.handwriting || (shared.layers && !shared.layers.canEdit(entry.element)))) {
+          NS.paintLayerNote(ctx, entry, shared.ink, drawDry);
+        } else if (entry.map && !shared.editingMindMap?.(entry)) {
           NS.paintLayerMindMap(ctx, entry, shared.ink, drawDry, { minX: left, minY: top, maxX: right, maxY: bottom });
         }
+        if (moved) ctx.translate(-dx, -dy);
       }
       foreground?.restore();
       dctx.restore();
@@ -348,7 +360,8 @@
       if (!preview) return;
       const raw = s.raw, count = raw.length / 6;
       const predicted = s.predicted || [];
-      if (s.shown === count && !predicted.length) { s.tip = null; return; }
+      const finish = s.finishTip && count <= liveLimit;
+      if (!finish && s.shown === count && !predicted.length) { s.tip = null; return; }
       const start = count <= liveLimit ? 0 : Math.max(0, s.shown - 1);
       const length = count - start;
       s.tip = null;
@@ -361,14 +374,17 @@
         scratch.copyWithin(offset, offset - 6, offset);
         scratch[offset] = predicted[i].x;
         scratch[offset + 1] = predicted[i].y;
+        if (predicted[i].t != null) scratch[offset + 5] = predicted[i].t;
       }
       // 格式中的 cut_start 让连接处不再收尖。
-      const style = start ? { ...s.style, flags: s.style.flags | NS.FLAG.CUT_START } : s.style;
+      const style = start ? { ...s.style, flags: s.style.flags | NS.FLAG.CUT_START }
+        : finish ? { ...s.style, finished: true } : s.style;
       const polygon = preview({ op: 'preview', style, gain: s.gain, stabilization: s.stabilization,
         minDistance: s.tolerance, points: scratch.subarray(0, (length + predicted.length) * 6) });
       if (!polygon?.length) return;
       const path = NS.polygonPath(polygon);
       if (!start && !predicted.length) {
+        s.finishTip = false;
         s.polygon = polygon;
         s.path = path;
         s.shown = count;
@@ -502,7 +518,7 @@
         // 最后一批已经是同一条精确路径，抬笔没有新坐标时保留原像素，直到干墨接管。
         const pending = committing[0];
         if (pending && last.stroke === pending && last.polygon && pending.polygon === last.polygon &&
-            pending.shown * 6 === pending.raw.length && !pending.tip) {
+            pending.shown * 6 === pending.raw.length && !pending.tip && !pending.finishTip) {
           previous = last;
           return;
         }
@@ -535,7 +551,7 @@
         for (let i = 0; i < g.trail.length; i += 2) { const r = g.trailRadii[i / 2]; wctx.moveTo(g.trail[i] + r, g.trail[i + 1]); wctx.arc(g.trail[i], g.trail[i + 1], r, 0, Math.PI * 2); }
         wctx.clip();
         wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawPaper(wctx);
+        drawPaper(wctx, scene.paper, view, shared.width, shared.height);
         wctx.restore();
       }
       wctx.setTransform(dpr, 0, 0, dpr, 0, 0);

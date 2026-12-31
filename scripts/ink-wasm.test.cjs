@@ -302,6 +302,95 @@ test('流线独立于稳定性，保留起止坐标，书法反差受笔尖方�
   assert.ok(pressure(1, 0) < pressure(0, 0) && pressure(1, Math.PI / 2) > pressure(0, 0));
 });
 
+for (const tool of [9, 10]) {
+test(`艺术钢笔 ${tool} 等压保留方向反差，压感可调，选区旋转和擦除保留笔尖`, async () => {
+  const handle = await core();
+  const run = request => handle(request).result;
+  const style = { ...PEN, tool, flags: 8, width: 4, nibFlatness: .5, nibAngle: 0, contrast: .5 };
+  const draw = (vertical, pressure, gain = 0, overrides = {}) => {
+    const points = flat(Array.from({ length: 61 }, (_, i) => ({ x: vertical ? 0 : i, y: vertical ? i : 0, pressure })));
+    const input = { style: { ...style, ...overrides }, points, gain };
+    const { polygon } = run({ op: 'preview', ...input });
+    const [{ bytes }] = run({ op: 'commit', ...input }).strokes;
+    const [saved] = run({ op: 'render', payloads: [bytes] }).strokes;
+    assert.equal(saved.tool, tool);
+    const width = poly => {
+      const across = poly.filter((_, i) => i % 2 === (vertical ? 0 : 1));
+      return Math.max(...across) - Math.min(...across);
+    };
+    assert.ok(Math.abs(width(polygon) - width(saved.polygon)) < .02);
+    return { bytes, width: width(saved.polygon) };
+  };
+  const horizontal = draw(false, .1), vertical = draw(true, .1);
+  assert.deepEqual(horizontal.bytes, draw(false, .9).bytes);
+  assert.ok(vertical.width > 2 * horizontal.width);
+  assert.ok(draw(false, .5, 0, { contrast: 0 }).width > horizontal.width);
+  assert.ok(draw(false, .5, 0, { nibAngle: Math.PI / 2 }).width > 2 * horizontal.width);
+  assert.ok(draw(true, .9, 1).width > draw(true, .1, 1).width);
+  const [rotated] = run({ op: 'transform', payloads: [horizontal.bytes], change: { angle: Math.PI / 2 } }).strokes;
+  const [turned] = run({ op: 'render', payloads: [rotated.bytes] }).strokes;
+  const xs = turned.polygon.filter((_, i) => i % 2 === 0);
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - horizontal.width) < .01);
+  const [cut] = run({ op: 'erase', items: [{ id: 'art', bytes: rotated.bytes }], circles: new Float64Array([0, 30]), r: 3 }).changes;
+  assert.equal(cut.pieces.length, 2);
+  for (const piece of cut.pieces) {
+    const decoded = ink.decodeStroke(piece.bytes), nib = decoded.style;
+    try {
+      assert.equal(nib.tool, tool);
+      assert.equal(nib.nibAngle, Math.PI / 2);
+      assert.ok(Math.abs(nib.nibFlatness - .5) < .01);
+    } finally { nib.free(); decoded.free(); }
+  }
+});
+
+test(`艺术钢笔 ${tool} 连续书写超过单笔上限，接缝不断墨，保留手写美化可以还原原迹`, async () => {
+  const handle = await core();
+  const run = request => handle(request).result;
+  const style = { ...PEN, tool, width: 2.8, flags: 8, nibFlatness: .45, nibAngle: Math.PI / 6, contrast: .45, streamline: .12, speed: .7 };
+  const points = flat(Array.from({ length: 5000 }, (_, i) => ({
+    x: i * .5, y: 12 * Math.sin(i / 8), pressure: .5 + .3 * Math.sin(i / 11), t: i * 4,
+  })));
+  const { strokes } = run({ op: 'commit', style, points, gain: .76, stabilization: .25 });
+  assert.equal(strokes.length, 2);
+  const payloads = strokes.map(s => s.bytes);
+  assert.ok(payloads[0][2] & 32);
+  assert.ok(payloads[1][2] & 16);
+  const [a, b] = run({ op: 'recognitionStrokes', payloads, maxPoints: 5100 }).strokes;
+  assert.deepEqual(a.slice(-2), b.slice(0, 2));
+  const styled = run({ op: 'restyle', payloads, strength: 65 }).strokes.map(s => s.bytes);
+  const rendered = run({ op: 'render', payloads: styled }).strokes;
+  assert.ok(rendered.every(s => s.tool === tool && s.polygon.length && s.polygon.every(Number.isFinite)));
+  assert.deepEqual(run({ op: 'restyle', payloads: styled, strength: 0 }).strokes.map(s => s.bytes), payloads);
+});
+}
+
+test('艺术钢笔短点不缩成细线，运笔前端保持笔腹，抬笔后的样字和落盘一致', async () => {
+  const handle = await core();
+  const style = { ...PEN, tool: 10, width: 2.6, speed: .45, flags: 8, nibFlatness: .4, nibAngle: Math.PI / 12, contrast: .35 };
+  const draw = (n, dt = 8, speed = .45) => {
+    const points = flat(Array.from({ length: n + 1 }, (_, i) => ({ x: i, y: 0, pressure: .5, t: i * dt })));
+    const input = { style: { ...style, speed }, points, gain: 0, stabilization: .375, minDistance: .5 };
+    const wet = handle({ op: 'preview', ...input }).result.polygon;
+    const sample = handle({ op: 'preview', ...input, style: { ...input.style, finished: true } }).result.polygon;
+    const [{ bytes }] = handle({ op: 'commit', ...input }).result.strokes;
+    const saved = ink.outlineBytes(bytes);
+    assert.equal(sample.length, saved.length);
+    assert.ok(sample.every((v, i) => Math.abs(v - saved[i]) < .025));
+    return { wet, saved };
+  };
+  const height = polygon => {
+    const ys = polygon.filter((_, i) => i % 2);
+    return Math.max(...ys) - Math.min(...ys);
+  };
+  const dot = height(draw(0).saved);
+  for (const n of [1, 2, 3, 4, 5]) assert.ok(Math.abs(height(draw(n).saved) / dot - 1) < .15);
+  const { wet, saved } = draw(60);
+  const reach = polygon => Math.max(...polygon.filter((_, i) => !(i % 2))) - 60;
+  assert.ok(reach(wet) > 1 && reach(saved) < reach(wet) * .8);
+  assert.ok(height(draw(60, 16).saved) > height(draw(60, 2).saved) * 1.09);
+  assert.deepEqual(draw(60, 2, 0).saved, draw(60, 16, 0).saved);
+});
+
 test('圆珠笔点线、虚线及划线笔波浪、锯齿、双线共用现有编码与回放', async () => {
   const handle = await core();
   const points = new Float64Array([0, 0, .5, 0, 0, 0, 120, 0, .5, 0, 0, 40]);

@@ -161,6 +161,19 @@ test('编辑工具不接管普通笔和只读输入，双指打断、指针取�
   assert.match(bar.innerHTML, /自由圈选/);
   assert.match(bar.innerHTML, /矩形框选/);
   assert.doesNotMatch(bar.innerHTML, /剪切/);
+  assert.equal(edit.screenshotRegion, null);
+  ctx.screenshot = () => {};
+  ctx.readOnly = true;
+  edit.down(e, a);
+  edit.move({ ...e, x: 40, y: 30 });
+  edit.move({ ...e, x: 40, y: 60 }, true);
+  await pending;
+  assert.equal(preview.children.length, 1);
+  assert.deepEqual(Array.from(edit.screenshotRegion.polygon, p => point(p.x, p.y)), [a, point(40, 30), point(40, 60)]);
+  assert.match(bar.innerHTML, /套索截图/);
+  assert.doesNotMatch(bar.innerHTML, /制卡|剪切|删除/);
+  edit.reset();
+  assert.equal(edit.screenshotRegion, null);
 });
 
 test('前一笔的美化任务已排队时，后一笔仍须等新的停笔计时结束', async () => {

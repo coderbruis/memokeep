@@ -4,12 +4,13 @@
   if (!root.addEventListener || root.MemoKeepDiagnostics) return;
   const key = 'memokeep.diagnostics.v1';
   const stages = new Set([
-    'runtime', 'promise', 'startup', 'operation', 'save', 'sync', 'canvas.sync', 'library.sync', 'canvas', 'ink.worker',
+    'runtime', 'promise', 'startup', 'operation', 'save', 'sync', 'canvas.sync', 'library.sync', 'canvas', 'canvas.draft', 'ink.worker',
     'ink.model', 'ink.trajectory', 'ink.vision', 'ink.timeout', 'ink.multiword', 'ink.disagree',
   ]);
   const codes = new Set([
     'TypeError', 'SyntaxError', 'RangeError', 'ReferenceError', 'NetworkError', 'TimeoutError',
     'QuotaExceededError', 'SecurityError', 'InvalidStateError', 'DataError', 'NotAllowedError',
+    'AbortError', 'UnknownError', 'TransactionInactiveError', 'DataCloneError',
     'INVALID_DATA', 'RECOGNITION_FAILED', 'CANVAS_READ_ONLY', 'CANVAS_QUOTA', 'NOT_FOUND',
     'PERMISSION_DENIED', 'WORKSPACE_MISMATCH', 'STORAGE_FAILURE', 'SQLITE_FULL', 'SQLITE_BUSY',
   ]);

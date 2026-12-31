@@ -78,11 +78,25 @@ for (const engine of [webkit, chromium]) {
       send(wet, 'move', 'pen', 61, 1, 500);
       send(wet, 'up', 'pen', 61, 1, 570);
     });
-    const before = await saved();
-    assert.equal(before.ink.length, 1);
+    assert.equal((await saved()).ink.length, 1);
     assert.equal(await drawer.isVisible(), false);
     await menu.click();
     await active('0,0');
+    // 系统只送达已抬笔的失捕事件时，保留已有笔迹，不能一直把菜单上的手指当作掌根。
+    await page.locator('.mkc-wet').evaluate(wet => {
+      for (const [type, x] of [['pointerdown', 430], ['pointermove', 480], ['lostpointercapture', 0]]) {
+        wet.dispatchEvent(new PointerEvent(type, { pointerType: 'pen', pointerId: 63, clientX: x, clientY: x ? 350 : 0,
+          buttons: x ? 1 : 0, bubbles: true, cancelable: true, pressure: .5 }));
+      }
+    });
+    await item('tab', 'fav').tap();
+    assert.equal(await item('tab', 'fav').getAttribute('aria-pressed'), 'true');
+    const before = await saved();
+    assert.equal(before.ink.length, 2);
+    assert.ok(await app.evaluate(async ({ store }) => {
+      const rows = await store.queryViewport('outline', { minX: 0, minY: 0, maxX: 700, maxY: 500 });
+      return rows.every(e => e.bounds.minX > 400 && e.bounds.minY > 280);
+    }), '失捕坐标被写入了笔迹');
     await addEntry('0,0', '一、计算 <A&B>');
     const dirs = ['-1,0', '1,0', '0,-1', '0,1'];
     for (const dir of dirs) {
@@ -170,6 +184,33 @@ for (const engine of [webkit, chromium]) {
     assert.deepEqual(final.layout.navigation.outline, [{ page: '-1,0', title: '1.1 前置问题' }]);
     assert.deepEqual(final.layout.pages, layout.pages);
     assert.deepEqual(final.ink, before.ink);
+    // 脑图复用左侧工具栏。全屏切分屏时导航不能挡住按钮，弹出的设置也应真正收到触摸。
+    await page.setViewportSize({ width: 1024, height: 768 });
+    assert.ok(await app.evaluate(async ({ board }) => {
+      localStorage.setItem('memokeep.canvas.dock', '"left"');
+      return await board.close() && await board.openById('outline');
+    }));
+    const tool = name => page.locator('.mkc-toolbar [data-tool="' + name + '"]').first();
+    await menu.tap();
+    await tool('mindmap').tap();
+    await page.locator('.mkc-mm-on').waitFor();
+    for (const width of [1024, 507, 320, 768]) {
+      await page.setViewportSize({ width, height: 768 });
+      await item('tab', 'pages').tap();
+      const nav = await drawer.boundingBox(), bar = await page.locator('.mkc-toolbar').boundingBox();
+      assert.ok(nav.x >= bar.x + bar.width && nav.x + nav.width <= width, '导航遮挡左栏或超出屏幕 ' + width);
+      await item('tab', 'fav').tap();
+    }
+    await tool('lasso').tap();
+    await tool('pen').tap();
+    await tool('pen').tap();
+    await drawer.waitFor({ state: 'hidden' });
+    await page.locator('.mkc-pen-pop.on [data-pmode=line]').tap();
+    await page.locator('.mkc-pen-pop.on [data-pmode=line].on').waitFor();
+    await menu.tap();
+    await page.locator('.mkc-toolbar [data-act=note]').tap();
+    await page.locator('[data-pick-confirm]').waitFor();
+    assert.deepEqual(await saved(), final);
     // 同一份已有内容以只读模式重开，保留导航，不能从抽屉修改布局。
     await page.setViewportSize({ width: 820, height: 600 });
     assert.ok(await app.evaluate(async ({ board, store }) => {

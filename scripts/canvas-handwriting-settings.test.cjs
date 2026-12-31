@@ -83,7 +83,7 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   const v = toolbar({ ...preset, natural: { auto: false, strength: 77, mode: 'natural' } });
   assert.equal(v.tools.natural.auto, false);
   v.input('auto', true);
-  assert.deepEqual(v.saved().natural, { auto: true, autoShape: false, strength: 77, font: 'wenkai-lite', dynamicBold: false, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, language: 'auto', snap: 80 });
+  assert.deepEqual(v.saved().natural, { auto: true, autoShape: false, strength: 77, preserveInk: false, font: 'wenkai-lite', dynamicBold: true, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, lineHeight: 1.4, language: 'auto', snap: 80 });
   v.click({ wordFont: 'serif' });
   assert.equal(v.$('[data-font-sample]').firstElementChild.style.fontFamily, 'Georgia');
   v.click({ wordLanguage: 'zh' });
@@ -96,7 +96,7 @@ test('实时字迹美化只保留一个开关，兼容旧偏好，关闭后重�
   assert.equal(prefs.ballpoint.size, 1.1);
   assert.equal(prefs.current, 'ballpoint');
   const reopened = toolbar(prefs);
-  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, autoShape: false, strength: 77, font: 'serif', dynamicBold: true, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, language: 'zh', snap: 0 });
+  assert.deepEqual({ ...reopened.tools.natural }, { auto: false, autoShape: false, strength: 77, preserveInk: false, font: 'serif', dynamicBold: true, uniform: true, snapPaper: true, fixedSize: 0, letterSpacing: 0, lineHeight: 1.4, language: 'zh', snap: 0 });
 });
 
 test('实时图形美化独立于字迹美化，切换后重开保留设置', () => {
@@ -284,4 +284,32 @@ test('不支持模型的宿主不显示下载项，也不会发起检查', () =>
     assert.doesNotMatch(v.$('.mkc-writing-pop').innerHTML, /ink-model|mkc-model-notice/);
   }
   assert.equal(checks, 0);
+});
+
+test('保留手写时只调强度，不加载模型，切回转字保留字体和语言', () => {
+  const warmed = [], model = { status: async () => true, warmup: lang => warmed.push(lang) };
+  const v = toolbar({ natural: { auto: true, font: 'serif', language: 'en' } }, true, model);
+  v.click({ beautify: 'ink' });
+  v.input('strength', '68');
+  v.settle();
+  const reopened = toolbar(v.saved(), true, model);
+  reopened.open();
+  reopened.settle();
+  assert.deepEqual(warmed, []);
+  assert.equal(reopened.$('[data-word-options]').hidden, true);
+  assert.equal(reopened.$('[data-ink-options]').hidden, false);
+  assert.equal(reopened.tools.natural.strength, 68);
+  reopened.click({ beautify: 'font' });
+  reopened.settle();
+  assert.equal(reopened.saved().natural.font, 'serif');
+  assert.equal(reopened.saved().natural.preserveInk, false);
+  assert.deepEqual(warmed, ['en']);
+});
+
+test('动态加粗默认开启，尊重已有关闭设置和用户再次关闭的选择', () => {
+  const v = toolbar({});
+  assert.equal(v.tools.natural.dynamicBold, true);
+  assert.equal(toolbar({ natural: { dynamicBold: false } }).tools.natural.dynamicBold, false);
+  v.input('dynamicBold', false);
+  assert.equal(toolbar(v.saved()).tools.natural.dynamicBold, false);
 });

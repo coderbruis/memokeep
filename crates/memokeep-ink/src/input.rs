@@ -1,5 +1,5 @@
 //! 只在书写阶段处理。保存最终的坐标和压力，回放、擦除不再平滑。
-use crate::{adjust_pressure, InkPoint, Stroke, ToolStyle};
+use crate::{adjust_pressure, InkPoint, Stroke, Tool, ToolStyle};
 
 /// 两遍对称滤波，等速直线没有相位滞后。首尾锁定，追加点只影响末端局部。
 pub fn stabilize(points: &[InkPoint], amount: f64) -> Vec<InkPoint> {
@@ -44,6 +44,31 @@ fn speed_bias(a: InkPoint, b: InkPoint, scale: f64) -> f64 {
     0.16 * (0.45 - speed) / (0.45 + speed)
 }
 
+// 在原始采样上估算屏幕速度。只看已经走过的路程，连续补点不改变前一段的速度。
+// 按时间滤波，重复时间沿用上一段，长时间停笔后重置。
+fn art_pressure(points: &mut [InkPoint], gain: f64, speed: f64, scale: f64) {
+    let sensitivity = if gain.is_finite() { 0.205 * gain.clamp(0.0, 2.0).sqrt() } else { 0.0 };
+    let mut motion: Option<f64> = None;
+    for i in 0..points.len() {
+        let p = points[i];
+        if speed > 0.0 && i > 0 {
+            let prev = points[i - 1];
+            let dt = p.t - prev.t;
+            if (1.0..=64.0).contains(&dt) {
+                let v = (p.x - prev.x).hypot(p.y - prev.y) * scale / dt;
+                let bias = (0.35 - v) / (0.35 + v);
+                motion = Some(motion.map_or(bias, |old| old + (bias - old) * dt / (dt + 9.0)));
+            } else if !(0.0..1.0).contains(&dt) {
+                motion = None;
+            }
+        }
+        // 中压附近灵敏，极轻和极重处平缓。速度单独作用，关闭压感仍能提按。
+        let x = 2.0 * p.pressure.clamp(0.0, 1.0) - 1.0;
+        let pressure = sensitivity * 1.8 * x / (1.0 + 0.8 * x * x);
+        points[i].pressure = 0.5 + pressure + 0.16 * speed * motion.unwrap_or(0.0);
+    }
+}
+
 pub fn shape_input(
     stroke: &mut Stroke,
     gain: f64,
@@ -63,26 +88,102 @@ pub fn shape_input(
         0.0
     };
     let pts = &mut stroke.points;
-    for i in 0..pts.len() {
-        let bias = if speed > 0.0 {
-            speed
-                * speed_bias(
-                    pts[i.saturating_sub(1)],
-                    pts[(i + 1).min(pts.len() - 1)],
-                    scale,
-                )
-        } else {
-            0.0
-        };
-        pts[i].pressure = adjust_pressure(pts[i].pressure + bias, gain);
+    if stroke.tool == Tool::ART_PEN {
+        art_pressure(pts, gain, speed, scale);
+    } else {
+        for i in 0..pts.len() {
+            let bias = if speed > 0.0 {
+                speed
+                    * speed_bias(
+                        pts[i.saturating_sub(1)],
+                        pts[(i + 1).min(pts.len() - 1)],
+                        scale,
+                    )
+            } else {
+                0.0
+            };
+            pts[i].pressure = adjust_pressure(pts[i].pressure + bias, gain);
+        }
     }
     *pts = smooth(std::mem::take(pts), amount, scale);
     if tolerance > 0.0 {
         crate::geometry::compact_points(pts, tolerance);
     }
-    let span = ToolStyle::of(stroke.tool).taper * stroke.width;
+    let span = if stroke.tool == Tool::ART_PEN { ART_TAPER } else { ToolStyle::of(stroke.tool).taper } * stroke.width;
     if span > tolerance.max(0.0) && pts.len() >= 2 {
         complete_taper(pts, span, tolerance.max(0.0));
+    }
+}
+
+// 快划出锋最长占 1.5 个笔宽，稀疏采样的补点范围与之保持一致。
+const ART_TAPER: f64 = 1.5;
+
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+// 沿末段回看一至三个笔宽。提笔、斜撇和折后上挑多收锋，重按顿笔少收锋。
+// 在叠加笔尖方向反差之前判断提按，避免横转竖本身被误判为加压。
+fn release(points: &[InkPoint], width: f64, zoom: f64, speed: f64) -> f64 {
+    let last = points.len() - 1;
+    let end = points[last];
+    let mut pivot = last;
+    let mut i = last;
+    let mut arc = 0.0;
+    while i > 0 && arc < 3.0 * width {
+        let (a, b) = (points[i - 1], points[i]);
+        arc += (b.x - a.x).hypot(b.y - a.y);
+        i -= 1;
+        if pivot == last && arc >= width { pivot = i; }
+    }
+    let p = points[pivot];
+    let (dx, dy) = (end.x - p.x, end.y - p.y);
+    let len = dx.hypot(dy).max(1e-6);
+    let (ax, ay) = (p.x - points[i].x, p.y - points[i].y);
+    let before = ax.hypot(ay);
+    let turn = if before > 1e-6 { 1.0 - (ax * dx + ay * dy) / (before * len) } else { 0.0 };
+    let hook = (-dy / len).max(0.0) * turn.min(1.0);
+    let diagonal = (2.0 * dx * dy / (len * len)).abs();
+    let dt = end.t - p.t;
+    let motion = if dt >= 1.0 && zoom.is_finite() && zoom > 0.0 && speed.is_finite() {
+        let v = len * zoom / dt;
+        speed * (v - 0.25) / (v + 0.25)
+    } else { 0.0 };
+    let lift = (p.pressure - end.pressure).max(0.0);
+    (0.46 + 0.46 * motion + 1.4 * (0.5 - end.pressure) + 1.2 * lift
+        + 0.14 * diagonal + 0.20 * hook).clamp(0.08, 0.82)
+}
+
+/// 把实际出墨宽度写进压力。运笔时保持笔腹，完成后才收尾；短点没有首尾重叠的收锋区。
+pub fn shape_art_tip(stroke: &mut Stroke, contrast: f64, angle: f64, zoom: f64, speed: f64, finished: bool) {
+    let points = &stroke.points;
+    if points.len() < 2 || stroke.width <= 0.0 { return; }
+    let width = stroke.width;
+    let distance = |a: InkPoint, b: InkPoint| (b.x - a.x).hypot(b.y - a.y);
+    let total: f64 = points.windows(2).map(|p| distance(p[0], p[1])).sum();
+    // 长笔的临时续写段即使只有两个点，也应延续整笔的方向反差。
+    let strength = if stroke.cut_start || stroke.cut_end { 1.0 } else { ease((total / width - 0.45) / 1.8) };
+    let start = if stroke.cut_start { 0.0 } else { (0.24 + 1.3 * (0.5 - points[0].pressure)).clamp(0.06, 0.52) };
+    let end = if finished && !stroke.cut_end && total > width {
+        release(points, width, zoom, speed.clamp(0.0, 1.0)) * ease(total / width - 1.0)
+    } else { 0.0 };
+    // 顿笔只收最末一小段，提笔越明显，出锋越长。
+    let tail = width * (0.65 + end).min(ART_TAPER);
+    let thinning = ToolStyle::of(stroke.tool).thinning;
+    // 保留原有横竖反差，在更宽的压力范围里为提按和收锋留出空间。
+    let original = ToolStyle::of(Tool::ART_PEN_V1).thinning;
+    apply_contrast(stroke, contrast.min(1.0) * strength * original / thinning, angle);
+    let points = &mut stroke.points;
+    let mut run = 0.0;
+    for i in 0..points.len() {
+        if i > 0 { run += distance(points[i - 1], points[i]); }
+        let entry = start * (1.0 - ease(run / (0.8 * width)));
+        let exit = end * (1.0 - ease((total - run) / tail));
+        let p = &mut points[i].pressure;
+        let body = (1.0 + 2.0 * thinning * (*p - 0.5)).clamp(0.40, 1.65);
+        let factor = body * (1.0 - strength * entry.max(exit));
+        *p = (0.5 + (factor - 1.0) / (2.0 * thinning)).clamp(0.0, 1.0);
     }
 }
 
@@ -169,6 +270,24 @@ pub fn apply_contrast(stroke: &mut Stroke, contrast: f64, angle: f64) {
     if !contrast.is_finite() || contrast <= 0.0 || !angle.is_finite() { return; }
     let (sin, cos) = angle.sin_cos();
     let points = &mut stroke.points;
+    if stroke.tool.is_art_pen() {
+        // 分别计算入笔和出笔的反差再取平均。快慢不一的折角不会偏向长边，回钩也不会抵消。
+        let mut incoming = None;
+        for i in 0..points.len() {
+            let outgoing = points.get(i + 1).and_then(|q| {
+                let (dx, dy) = (q.x - points[i].x, q.y - points[i].y);
+                let d2 = dx * dx + dy * dy;
+                (d2 > 1e-12).then(|| (dx * sin - dy * cos).powi(2) / d2 - 0.5)
+            });
+            let bias = match (incoming, outgoing) {
+                (Some(a), Some(b)) => (a + b) * 0.5,
+                (a, b) => a.or(b).unwrap_or(0.0),
+            };
+            points[i].pressure = (points[i].pressure + contrast.min(1.0) * bias).clamp(0.0, 1.0);
+            incoming = outgoing;
+        }
+        return;
+    }
     for i in 0..points.len() {
         let a = points[i.saturating_sub(1)];
         let b = points[(i + 1).min(points.len() - 1)];

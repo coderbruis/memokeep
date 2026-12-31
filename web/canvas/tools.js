@@ -5,18 +5,19 @@
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
 
-  const TOOL = { PEN: 0, PENCIL: 1, HIGHLIGHTER: 2, BALLPOINT: 3, FINELINER: 4, BRUSH: 5, CALLIGRAPHY: 6, MARKER: 7, CRAYON: 8 };
+  const TOOL = { PEN: 0, PENCIL: 1, HIGHLIGHTER: 2, BALLPOINT: 3, FINELINER: 4, BRUSH: 5, CALLIGRAPHY: 6, MARKER: 7, CRAYON: 8, ART_PEN_V1: 9, ART_PEN: 10 };
   const FLAG = { TILT: 1, AZIMUTH: 2, TIME: 4, NIB: 8, CUT_START: 16 };
 
   // 每种笔记住自己的设置；sens 0–1（界面百分比，0.5 为原始压力），stab 防抖 0–1，angle 为度。
   const PEN_TYPES = [
     { key: 'fountain', tool: TOOL.PEN, name: '钢笔', def: { size: 2.6, sharpness: 0.5, sens: 0.65, flat: 0.15, angle: 45, stab: 0.32 }, icon: '<path d="M12 3l4 7-4 11-4-11z"/><path d="M12 10v4"/>' },
+    // 沿用书法笔的设置键。旧书法笔和初版艺术钢笔仍按各自的编号回放。
+    { key: 'calligraphy', tool: TOOL.ART_PEN, name: '艺术钢笔', def: { size: 2.6, contrast: 0.35, sens: 0.24, speed: 0.45, flat: 0.4, angle: 15, stab: 0.375 }, icon: '<path d="M12 3l6 9-4 8h-4l-4-8zM12 3v8"/><path d="M12 11l2 2-2 2-2-2z"/>' },
     { key: 'dynamic', tool: TOOL.PEN, name: '灵动笔', def: { size: 2.8, sharpness: 0.6, sens: 0.82, flat: 0.12, angle: 42, stab: 0.24, speed: 0.65 }, icon: '<path d="M12 3l3.5 8-3.5 10-3.5-10z"/><circle cx="12" cy="11" r="1.5"/>' },
     { key: 'ballpoint', tool: TOOL.BALLPOINT, name: '圆珠笔', def: { size: 2.0, pattern: 0, sens: 0.15, flat: 0, angle: 45, stab: 0.35 }, icon: '<path d="M9 3h6v11l-3 7-3-7z"/>' },
     { key: 'fineliner', tool: TOOL.FINELINER, name: '针管笔', fixed: true, def: { size: 1.6, sens: 0, flat: 0, angle: 45, stab: 0.3 }, icon: '<path d="M9.5 3h5v11h-5z"/><path d="M11 14h2v5l-1 2-1-2z"/>' },
     { key: 'pencil', tool: TOOL.PENCIL, name: '铅笔', def: { size: 2.2, sens: 0.6, flat: 0, angle: 45, stab: 0.2 }, icon: '<path d="M9 3h6v12l-3 6-3-6z"/><path d="M9 15h6"/>' },
     { key: 'brush', tool: TOOL.BRUSH, name: '毛笔', def: { size: 7, sharpness: 0.8, sens: 0.8, flat: 0, angle: 45, stab: 0.5 }, icon: '<path d="M14 3c2 2 2 6-1 10l-2 2c-2 1-3 3-3 6 3 0 5-1 6-3l1-2c3-4 2-9-1-13z"/>' },
-    { key: 'calligraphy', tool: TOOL.CALLIGRAPHY, name: '书法笔', def: { size: 6, contrast: 0, sens: 0.3, flat: 0.85, angle: 40, stab: 0.4 }, icon: '<path d="M9 3h6v9l-2 3h-2l-2-3z"/><path d="M7 21l10-4"/>' },
     { key: 'marker', tool: TOOL.MARKER, name: '马克笔', def: { size: 6, sens: 0.1, flat: 0.55, angle: 90, stab: 0.3 }, icon: '<path d="M8 3h8v10H8z"/><path d="M9 13h6l-1 5h-4z"/>' },
     { key: 'crayon', tool: TOOL.CRAYON, name: '蜡笔', def: { size: 5, sens: 0.3, flat: 0, angle: 45, stab: 0.2 }, icon: '<path d="M9 8h6v13H9z"/><path d="M9 8l3-5 3 5"/><path d="M9 12h6M9 17h6"/>' },
     { key: 'underline', tool: TOOL.FINELINER, name: '划线笔', fixed: true,
@@ -52,8 +53,7 @@
     return {
       style: {
         tool: type.tool,
-        // 速度响应只在灵动笔输入时使用，保留原来的 v1 钢笔格式。
-        ...(type.key === 'dynamic' ? { speed: settings.speed ?? type.def.speed } : {}),
+        ...(type.def.speed != null ? { speed: settings.speed ?? type.def.speed } : {}),
         ...(type.def.sharpness != null ? { sharpness: settings.sharpness ?? type.def.sharpness } : {}),
         ...(settings.streamline ? { streamline: settings.streamline } : {}),
         ...(settings.contrast ? { contrast: settings.contrast } : {}),

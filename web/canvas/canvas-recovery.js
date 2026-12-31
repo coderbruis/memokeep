@@ -2,32 +2,52 @@
 (function (global) {
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
+  const transient = new Set(['InvalidStateError', 'TransactionInactiveError', 'AbortError', 'UnknownError']);
   let opening;
   function database() {
-    if (!opening) opening = new Promise((resolve, reject) => {
+    if (opening) return opening;
+    const forget = () => { if (opening === pending) opening = null; };
+    const pending = new Promise((resolve, reject) => {
       const request = global.indexedDB.open('memokeep-canvas-recovery', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('pending');
       request.onerror = () => reject(request.error);
       request.onblocked = () => reject(new Error('草稿库正被其他窗口占用'));
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => { db.close(); opening = null; };
+        if (opening !== pending) return db.close(); // 已报阻塞的请求仍可能稍后成功。
+        db.onclose = forget;
+        db.onversionchange = () => { forget(); db.close(); };
         resolve(db);
       };
-    }).catch(error => { opening = null; throw error; });
-    return opening;
+    });
+    opening = pending;
+    pending.catch(forget);
+    return pending;
   }
 
-  async function access(mode, run) {
-    const db = await database();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('pending', mode);
-      tx.onabort = () => reject(tx.error || new Error('画布草稿事务中断'));
-      try {
-        const request = run(tx.objectStore('pending'));
-        tx.oncomplete = () => resolve(request?.result);
-      } catch (error) { tx.abort(); reject(error); }
-    });
+  async function access(mode, run, retry = true) {
+    const pending = database();
+    let db;
+    try {
+      db = await pending;
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('pending', mode);
+        tx.onabort = () => reject(tx.error || new DOMException('画布草稿事务中断', 'AbortError'));
+        try {
+          const request = run(tx.objectStore('pending'));
+          tx.oncomplete = () => resolve(request?.result);
+        } catch (error) { tx.abort(); reject(error); }
+      });
+    } catch (error) {
+      global.MemoKeepDiagnostics?.record('canvas.draft', error);
+      // 关闭通知可能晚于下一笔。只淘汰出错的连接，并发落笔共用新连接。
+      // 只按原键重试草稿事务，不重放笔迹计算和资料库写入。
+      if (transient.has(error?.name)) {
+        if (opening === pending) { opening = null; db?.close(); }
+        if (retry) return access(mode, run, false);
+      }
+      throw error;
+    }
   }
 
   // 兼容旧四段键。新增会话与批次号，重试时在同一事务内替换本会话的上一批。
@@ -169,7 +189,7 @@
       try {
         await log.replace(key, input);
         strokes.set(input.elementId, key);
-      } catch { warning('无法保存原始笔迹草稿，请留在画布内重试。'); }
+      } catch { warning('本机未能暂存笔迹，正在尝试直接保存到资料库。'); }
     }
     async function clearStroke(id) {
       const key = strokes.get(id);

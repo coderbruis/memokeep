@@ -37,17 +37,26 @@
   // 拟物立体笔盒：每支笔默认笔尖朝上（竖排工具栏时旋转 90° 朝右），笔身带圆柱明暗渐变与金属/橡胶质感，色环与笔尖跟随 --mkc-pen。
   const PEN = 'var(--mkc-pen)';
   // 每种笔自己的笔身颜色，一眼能认出是哪支；色环和笔尖仍跟随当前颜色。
-  const PEN_BODY = { underline: '#0D9488', laser: '#454D61', fountain: '#1E2A44', dynamic: '#0EA5E9', ballpoint: '#2563EB', fineliner: '#272B33', pencil: '#FACC15', brush: '#B88B58', calligraphy: '#9F1239', marker: '#CBD5E1', crayon: '#F1EEE6', highlighter: '#FDE047', eraser: '#E2E8F0' };
+  const PEN_BODY = { underline: '#0D9488', laser: '#454D61', fountain: '#1E2A44', dynamic: '#0EA5E9', ballpoint: '#2563EB', fineliner: '#272B33', pencil: '#FACC15', brush: '#B88B58', calligraphy: '#272C36', marker: '#CBD5E1', crayon: '#F1EEE6', highlighter: '#FDE047', eraser: '#E2E8F0' };
   const shade = (hex, k) => {
     const n = parseInt(hex.slice(1), 16), f = c => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
     return `#${[n >> 16, (n >> 8) & 255, n & 255].map(c => f(c).toString(16).padStart(2, '0')).join('')}`;
   };
-  const penDefs = (key, id) => { const c = PEN_BODY[key] || '#F3F5F8'; return `<defs>
-    <linearGradient id="mkc-body-${id}" x1="0" y1="0" x2="1" y2="0">
-      <stop class="mkc-b0" offset="0%" stop-color="${shade(c, -0.24)}"/><stop class="mkc-b1" offset="32%" stop-color="${shade(c, 0.36)}"/><stop class="mkc-b2" offset="72%" stop-color="${c}"/><stop class="mkc-b3" offset="100%" stop-color="${shade(c, -0.32)}"/>
-    </linearGradient>
+  const penDefs = (key, id) => {
+    const c = PEN_BODY[key] || '#F3F5F8';
+    const bodyStops = key === 'calligraphy'
+      ? '<stop class="mkc-b0" offset="0%" stop-color="#181c24"/><stop class="mkc-b1" offset="32%" stop-color="#4b5563"/><stop class="mkc-b2" offset="72%" stop-color="#272c36"/><stop class="mkc-b3" offset="100%" stop-color="#0f1218"/>'
+      : `<stop class="mkc-b0" offset="0%" stop-color="${shade(c, -0.24)}"/><stop class="mkc-b1" offset="32%" stop-color="${shade(c, 0.36)}"/><stop class="mkc-b2" offset="72%" stop-color="${c}"/><stop class="mkc-b3" offset="100%" stop-color="${shade(c, -0.32)}"/>`;
+    return `<defs>
+    <linearGradient id="mkc-body-${id}" x1="0" y1="0" x2="1" y2="0">${bodyStops}</linearGradient>
     <linearGradient id="mkc-gold-${id}" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#8c671e"/><stop offset="35%" stop-color="#f7df94"/><stop offset="68%" stop-color="#d4a744"/><stop offset="100%" stop-color="#785616"/>
+    </linearGradient>
+    <linearGradient id="mkc-champ-${id}" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b59457"/><stop offset="34%" stop-color="#fbf0cc"/><stop offset="68%" stop-color="#e3c57c"/><stop offset="100%" stop-color="#9c7b3e"/>
+    </linearGradient>
+    <linearGradient id="mkc-darkgrip-${id}" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1e293b"/><stop offset="35%" stop-color="#475569"/><stop offset="72%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/>
     </linearGradient>
     <linearGradient id="mkc-metal-${id}" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#64748b"/><stop offset="36%" stop-color="#f1f5f9"/><stop offset="66%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/>
@@ -55,19 +64,32 @@
     <linearGradient id="mkc-rubber-${id}" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#f9a8d4"/><stop offset="35%" stop-color="#f472b6"/><stop offset="100%" stop-color="#be185d"/>
     </linearGradient>
-  </defs>`; };
+  </defs>`;
+  };
   function penArt(key, id = key) {
-    const b = `url(#mkc-body-${id})`, g = `url(#mkc-gold-${id})`, m = `url(#mkc-metal-${id})`, r = `url(#mkc-rubber-${id})`;
-    const arts = {
-      // 钢笔：深色漆杆 + 金色双环 + 经典分叉金属尖与气孔
-      fountain: `<rect x="4" y="32" width="18" height="32" rx="2" fill="${b}"/>
+    const b = `url(#mkc-body-${id})`, g = `url(#mkc-gold-${id})`, ch = `url(#mkc-champ-${id})`, dg = `url(#mkc-darkgrip-${id})`, m = `url(#mkc-metal-${id})`, r = `url(#mkc-rubber-${id})`;
+    // 两支钢笔共用握位和双金环，靠笔尖轮廓和漆色区分。
+    const fountainBody = `<rect x="4" y="32" width="18" height="32" rx="2" fill="${b}"/>
         <rect x="4" y="42" width="18" height="3" fill="${g}"/>
         <rect x="4" y="34" width="18" height="4.5" fill="${g}"/>
-        <path d="M5 32 L8 23 L18 23 L21 32 Z" fill="${b}"/>
+        <path d="M5 32 L8 23 L18 23 L21 32 Z" fill="${b}"/>`;
+    const arts = {
+      fountain: `${fountainBody}
         <path d="M8 23 L12.2 4 L13.8 4 L18 23 Z" fill="${m}"/>
         <line x1="13" y1="4" x2="13" y2="16" stroke="#1f2937" stroke-width="1"/>
         <circle cx="13" cy="17" r="1.5" fill="#1f2937"/>
         <circle cx="13" cy="3.5" r="1.4" fill="${PEN}"/>`,
+      // 艺术钢笔（方案 2）：曜石哑光黑杆 + 纤细香槟金双环 + 精工流金斜切宽尖，斜切锋口显示当前墨色。
+      calligraphy: `<rect x="4.5" y="31" width="17" height="33" rx="2" fill="${b}"/>
+        <rect x="4.5" y="34" width="17" height="2.2" fill="${ch}"/>
+        <rect x="4.5" y="38.2" width="17" height="1.4" fill="${ch}" opacity=".72"/>
+        <path d="M5.2 31 L8.2 22 L17.8 22 L20.8 31 Z" fill="${dg}"/>
+        <rect x="8.2" y="21" width="9.6" height="1.5" rx=".5" fill="${ch}"/>
+        <path d="M8.7 21 L8.4 14.5 C8.8 10.4 9.9 7.0 10.7 4.2 L15.5 5.9 C16.3 8.5 17.3 11.2 17.6 14.5 L17.3 21 Z" fill="${ch}" stroke="#8d6e35" stroke-width=".45" stroke-linejoin="round"/>
+        <path d="M10.6 19.5 L10.9 14.5 L13 7.5 L15.1 14.5 L15.4 19.5" fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".75"/>
+        <line x1="13" y1="5.1" x2="13" y2="14.0" stroke="#473517" stroke-width=".95" stroke-linecap="round"/>
+        <circle cx="13" cy="15.0" r="1.3" fill="#473517"/>
+        <path d="M10.5 4.1 L15.7 5.9" stroke="${PEN}" stroke-width="2.2" stroke-linecap="round"/>`,
       // 灵动笔：湖蓝流线金属漆杆 + 银色双环 + 灵动笔锋尖
       dynamic: `<rect x="4.5" y="31" width="17" height="33" rx="2" fill="${b}"/>
         <rect x="4.5" y="34" width="17" height="3.5" fill="${m}"/>
@@ -102,12 +124,6 @@
         <rect x="4.5" y="46" width="17" height="3" rx="1" fill="#6b4423"/>
         <rect x="5" y="25" width="16" height="6" fill="#1e293b"/>
         <path d="M7 25 C5.5 16 9.5 8 13 2.5 C16.5 8 20.5 16 19 25 Z" fill="${PEN}"/>`,
-      // 书法笔：复古酒红漆杆 + 金环 + 宽扁金色鸭嘴斜尖
-      calligraphy: `<rect x="4.5" y="30" width="17" height="34" rx="2" fill="${b}"/>
-        <rect x="4.5" y="32" width="17" height="4.5" fill="${g}"/>
-        <path d="M5.5 30 L8.5 20 L17.5 20 L20.5 30 Z" fill="#1e293b"/>
-        <path d="M8.5 20 L9.5 5.5 L17 8 L17.5 20 Z" fill="${g}"/>
-        <line x1="9.5" y1="5.5" x2="17" y2="8" stroke="${PEN}" stroke-width="2.4" stroke-linecap="round"/>`,
       // 马克笔：粗壮方扁银灰工业杆 + 宽色环 + 斜切粗纤维头
       marker: `<rect x="3" y="28" width="20" height="36" rx="2" fill="${b}"/>
         <rect x="3" y="34" width="20" height="7" fill="${PEN}"/>
@@ -159,18 +175,22 @@
     fineliner: [['0.3', ['工整'], { size: 1.0, sens: 0, stab: 0.3, ink: 1 }], ['0.5', ['日常'], { size: 1.6, sens: 0, stab: 0.3, ink: 1 }], ['0.8', ['标题'], { size: 2.6, sens: 0, stab: 0.35, ink: 1 }]],
     pencil: [['素描', ['草稿'], { size: 1.6, sens: 0.8, stab: 0.05, ink: 0.75 }], ['标准', ['日常'], { size: 2.2, sens: 0.6, stab: 0.2, ink: 1 }], ['粗', ['涂色'], { size: 3.6, sens: 0.5, stab: 0.2, ink: 1 }]],
     brush: [['小楷', ['书法', '字帖'], { size: 4.5, sens: 0.85, stab: 0.45, ink: 1 }], ['标准', ['书法'], { size: 7, sens: 0.8, stab: 0.5, ink: 1 }], ['大字', ['标题'], { size: 12, sens: 0.9, stab: 0.55, ink: 0.95 }]],
-    calligraphy: [['细', ['英文'], { size: 4, sens: 0.25, stab: 0.4, ink: 1 }], ['标准', ['手账'], { size: 6, sens: 0.3, stab: 0.4, ink: 1 }], ['粗', ['标题'], { size: 9, sens: 0.3, stab: 0.45, ink: 1 }]],
+    calligraphy: [
+      ['日常楷书', ['横细竖粗'], {}],
+      ['行书', ['连笔'], { size: 2.8, angle: 30, flat: 0.45, contrast: 0.45, sens: 0.38, speed: 0.7, stab: 0.25, streamline: 0.12 }],
+      ['标题', ['横粗竖细'], { size: 5, angle: 75, flat: 0.62, contrast: 0.25, sens: 0.18, speed: 0.25, stab: 0.5 }],
+    ],
     marker: [['细', ['批注'], { size: 4, sens: 0.1, stab: 0.3, ink: 1 }], ['标准', ['日常'], { size: 6, sens: 0.1, stab: 0.3, ink: 1 }], ['粗', ['标题'], { size: 10, sens: 0.1, stab: 0.35, ink: 1 }]],
     crayon: [['细', ['可爱'], { size: 3.5, sens: 0.3, stab: 0.2, ink: 1 }], ['标准', ['手账'], { size: 5, sens: 0.3, stab: 0.2, ink: 1 }], ['涂色', ['涂鸦'], { size: 9, sens: 0.3, stab: 0.15, ink: 0.85 }]],
   };
-  // 设备卡片放在原有推荐之后，旧的自定义预设索引在读取时顺延。
+  // 设备卡片放在原有推荐之后。
   const devicePresets = {
     fountain: [['原装笔', ['压感'], { size: 1.2, sens: 0.35, sharpness: 0.58, stab: 0.25, streamline: 0.12 }],
       ['平替笔', ['等压'], { size: 1.5, sens: 0, sharpness: 0.3, stab: 0.5, streamline: 0.32 }]],
     dynamic: [['原装笔', ['压感'], { size: 1.5, sens: 0.4, sharpness: 0.6, speed: 0.45, stab: 0.125, streamline: 0.1 }],
       ['平替笔', ['无压感'], { size: 1.8, sens: 0.45, sharpness: 0.27, speed: 0.8, stab: 0.375, streamline: 0.25 }]],
-    calligraphy: [['原装笔', ['压感'], { size: 4, angle: 30, contrast: 0.8, flat: 0.55, sens: 0.4 }],
-      ['平替笔', ['等压'], { size: 4, angle: 15, contrast: 0.55, flat: 0.5, sens: 0 }]],
+    calligraphy: [['原装笔', ['压感'], { size: 4, angle: 30, contrast: 0.8, flat: 0.55, sens: 0.4, speed: 0.4 }],
+      ['平替笔', ['无压感'], { size: 4, angle: 15, contrast: 0.55, flat: 0.5, sens: 0, speed: 0.65 }]],
   };
   // 从笔型默认值补全所有参数，匹配、预览、应用与重置使用同一组字段。
   function presetSettings(t, values) {
@@ -187,7 +207,7 @@
         <span class="mkc-grip" title="拖动工具栏，吸附到四边">${GRIP}</span>
         <span class="mkc-group mkc-actions">
           <button class="mkc-tool mkc-note-btn" data-act="note" title="便利贴">${svg(ICON.note)}<span class="mk-tb-lbl">便签</span></button>
-          <button class="mkc-tool" data-tool="lasso" title="套索选择笔迹">${svg(ICON.lasso)}<span class="mk-tb-lbl">套索</span></button>
+          <button class="mkc-tool" data-tool="lasso" title="套索选择与截图">${svg(ICON.lasso)}<span class="mk-tb-lbl">套索</span></button>
           <button type="button" class="mkc-tool" data-tool="tape" title="胶带自测" aria-label="胶带自测">${svg(ICON.tape)}<span class="mk-tb-lbl">胶带</span></button>
           <button class="mkc-tool" data-tool="mindmap" title="手写脑图" aria-label="手写脑图">${svg(ICON.mindmap)}<span class="mk-tb-lbl">脑图</span></button>
           <button class="mkc-tool" data-tool="shape" title="图形与手绘规整">${svg(ICON.shape)}<span class="mk-tb-lbl">图形</span></button>
@@ -215,10 +235,18 @@
   const popsMarkup = () => `
       <div class="mkc-pop mkc-writing-pop" role="group" aria-label="书写设置"></div>
       <div class="mkc-pop mkc-pen-pop">
-        <div class="mkc-pop-head"><button data-act="pen-reset">重置</button><h3 class="mkc-pop-title">钢笔</h3><button data-act="pen-adv">高级</button></div>
-        <canvas class="mkc-preview"></canvas>
-        <div class="mkc-rec-head"><span>推荐与自定义参数</span><button data-act="rec-fold" title="收起或展开">⌃</button></div>
+        <div class="mkc-pop-head mkc-pop-drag" title="按住顶部可拖动并固定位置"><button data-act="pen-reset">重置</button><h3 class="mkc-pop-title">钢笔</h3><span class="mkc-pop-head-r"><button type="button" class="mkc-pin-btn" data-act="pen-pin" title="固定在画布上，边写边调参数">固定</button><button data-act="pen-adv">高级</button></span></div>
+        <div class="mkc-preview-wrap">
+          <canvas class="mkc-preview"></canvas>
+          <div class="mkc-preview-modes">
+            <button type="button" data-pmode="山水" class="on">山水</button>
+            <button type="button" data-pmode="日月">日月</button>
+            <button type="button" data-pmode="line">曲线</button>
+          </div>
+        </div>
+        <div class="mkc-rec-head"><span>自定义优先 · 全部参数</span><span class="mkc-rec-head-r"><button type="button" class="mkc-rec-save" data-act="preset-add">＋ 另存为</button><button data-act="rec-fold" title="收起或展开">⌃</button></span></div>
         <div class="mkc-presets"></div>
+        <button type="button" class="mkc-presets-more" data-act="presets-more" hidden></button>
         <div class="mkc-zoom-rec" hidden><span>推荐书写缩放</span><button type="button" data-act="preset-zoom"></button></div>
         <div class="mkc-preset-naming" hidden>
           <input type="text" class="mkc-preset-input" placeholder="输入配置名称，如：笔记 2.0" maxlength="20">
@@ -241,7 +269,7 @@
           </div>
           <label class="mkc-row" data-row="waveHeight" hidden><span><span class="mkc-wave-label">波高</span><em data-v="waveHeight"></em></span><input type="range" data-s="waveHeight" min="0.5" max="16" step="0.5"></label>
           <label class="mkc-row" data-row="waveWidth" hidden><span>波宽<em data-v="waveWidth"></em></span><input type="range" data-s="waveWidth" min="1" max="32" step="0.5"></label>
-          <label class="mkc-row" data-row="speed" hidden title="慢写饱满，快写纤细。压力灵敏度为零时保持等压"><span>速度响应<em data-v="speed"></em></span><input type="range" data-s="speed" min="0" max="1" step="0.01"></label>
+          <label class="mkc-row" data-row="speed" hidden><span>速度响应<em data-v="speed"></em></span><input type="range" data-s="speed" min="0" max="1" step="0.01"></label>
           <label class="mkc-row" data-row="sens"><span>压力灵敏度<em data-v="sens"></em></span><input type="range" data-s="sens" min="0" max="1" step="0.01"></label>
           <div class="mkc-row"><span>粗细<span class="mkc-step"><button data-step="-0.1" aria-label="变细"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button><em data-v="size"></em><button data-step="0.1" aria-label="变粗"><svg viewBox="0 0 16 16"><path d="M4 8h8M8 4v8"/></svg></button></span></span><input type="range" data-s="sizePos" min="0" max="1" step="0.001"></div>
           <label class="mkc-row" data-row="ink"><span>浓度<em data-v="ink"></em></span><input type="range" data-s="ink" min="0.2" max="1" step="0.01"></label>
@@ -298,11 +326,13 @@
     const savedNatural = savedPens.natural || {};
     const natural = {
       auto: savedNatural.auto === true, autoShape: savedNatural.autoShape === true, strength: 50,
+      preserveInk: savedNatural.preserveInk === true,
       font: typeof savedNatural.font === 'string' && savedNatural.font || 'wenkai-lite',
-      dynamicBold: savedNatural.dynamicBold === true, uniform: savedNatural.uniform !== false,
+      dynamicBold: savedNatural.dynamicBold !== false, uniform: savedNatural.uniform !== false,
       snapPaper: savedNatural.snapPaper !== false,
       fixedSize: Number.isInteger(savedNatural.fixedSize) && savedNatural.fixedSize >= 0 && savedNatural.fixedSize <= 64 ? savedNatural.fixedSize : 0,
       letterSpacing: Number.isInteger(savedNatural.letterSpacing) && savedNatural.letterSpacing >= -2 && savedNatural.letterSpacing <= 8 ? savedNatural.letterSpacing : 0,
+      lineHeight: Number.isFinite(savedNatural.lineHeight) && savedNatural.lineHeight >= 1.1 && savedNatural.lineHeight <= 2.0 ? +Number(savedNatural.lineHeight).toFixed(1) : 1.4,
       language: Object.keys(WORD_LANGUAGES).includes(savedNatural.language) ? savedNatural.language : 'auto',
       snap: Number.isInteger(savedNatural.snap) && savedNatural.snap >= 0 && savedNatural.snap <= 100 ? savedNatural.snap : 80,
     };
@@ -316,14 +346,28 @@
       const t = brushes.find(item => item.key === key);
       if (t && /^pen_[a-z0-9-]+$/.test(id)) slots.set(id, t);
     }
+    const customPresets = (savedPens.customPresets && typeof savedPens.customPresets === 'object') ? savedPens.customPresets : {};
+    const oldCalligraphy = { size: 6, sens: 0.3, flat: 0.85, angle: 40, stab: 0.4 };
     const pens = Object.fromEntries(Array.from(slots, ([id, t]) => {
       const saved = savedPens[id] || {};
       const base = t.key === 'highlighter' ? highlightYellow : t === laser ? COLORS[8] : legacyColor;
-      let preset = saved.preset;
-      if (!savedPens.deviceCards && devicePresets[t.key] && preset >= PRESETS[t.key].length) preset += devicePresets[t.key].length;
-      return [id, { ...presetSettings(t, saved), preset, color: saved.color ?? base }];
+      // 旧版连没用过的笔也会写入默认值。只升级原笔位的出厂参数，保留颜色、副本和已调参数。
+      const untouched = id === 'calligraphy' && !savedPens.customFirst
+        && (saved.preset == null || (saved.preset === 1 && !customPresets[id]?.length))
+        && Object.entries(oldCalligraphy).every(([k, v]) => saved[k] === v)
+        && !saved.contrast && !saved.streamline && (saved.ink ?? 1) === 1;
+      // 旧版自定义卡在推荐卡后，位置还随设备卡数量变化。首次打开按实际参数重新匹配。
+      const rematch = !savedPens.customFirst && customPresets[id]?.length && saved.preset >= 0;
+      const preset = untouched || rematch ? undefined : saved.preset;
+      const settings = presetSettings(t, untouched ? {} : saved);
+      // 已选过行书、标题或设备卡的旧笔位，按原卡补全新增的速度参数。
+      if (t.key === 'calligraphy' && saved.speed == null && preset >= 0) {
+        const index = preset - (customPresets[id]?.length || 0);
+        const card = [...PRESETS.calligraphy, ...devicePresets.calligraphy][index];
+        settings.speed = card?.[2].speed ?? settings.speed;
+      }
+      return [id, { ...settings, preset, color: saved.color ?? base }];
     }));
-    const customPresets = (savedPens.customPresets && typeof savedPens.customPresets === 'object') ? savedPens.customPresets : {};
     const MAX_CUSTOM_COLORS = 6;
     const customColors = Array.isArray(savedPens.customColors)
       ? savedPens.customColors.map(c => Number(c) >>> 0).filter((c, i, a) => c > 0 && !COLORS.includes(c) && a.indexOf(c) === i).slice(0, MAX_CUSTOM_COLORS)
@@ -347,7 +391,7 @@
       pens[penKey].color = color;
       const copies = Object.fromEntries(Array.from(slots, ([id, t]) => [id, t.key]).filter(([id, key]) => id !== key));
       ctx.writeJson(PENS_KEY, {
-        ...pens, copies, customPresets, customColors, deviceCards: true, eraser, current: penKey, color, recFold,
+        ...pens, copies, customPresets, customColors, deviceCards: true, customFirst: true, eraser, current: penKey, color, recFold,
         // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
         natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, autoShape: natural.autoShape, strength: natural.strength },
       });
@@ -454,9 +498,10 @@
       $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === name && (!b.dataset.slot || b.dataset.slot === penKey)));
       ctx.onToolChange();
     }
-    /** 收起所有弹窗；返回刚才有没有弹窗开着。 */
-    function closePops() {
-      const open = $$('.mkc-pop.on');
+    let penPinned = false, penPopPos = ctx.readJson('memokeep.canvas.penPopPos', null);
+    /** 收起所有弹窗；返回刚才有没有弹窗开着。已固定的笔设置面板在写字时不自动关闭。 */
+    function closePops(force = false) {
+      const open = $$('.mkc-pop.on').filter(p => force || !p.classList.contains('mkc-pop-pinned'));
       if (open.includes(writingPop)) ctx.writingBtn.setAttribute('aria-expanded', 'false');
       open.forEach(p => p.classList.remove('on'));
       $$('.mkc-note-selected').forEach(n => n.classList.remove('mkc-note-selected'));
@@ -471,8 +516,15 @@
       pop.style.top = `${Math.min(Math.max(12, ctx.height - ph - 12), Math.max(12, curT))}px`;
     }
     function openPop(pop, button) {
-      closePops();
+      ctx.outline?.close();
+      closePops(pop.classList.contains('mkc-pen-pop'));
       pop.classList.add('on');
+      if (pop.classList.contains('mkc-pen-pop') && penPopPos && Number.isFinite(penPopPos.x) && Number.isFinite(penPopPos.y)) {
+        pop.style.left = `${penPopPos.x}px`;
+        pop.style.top = `${penPopPos.y}px`;
+        clampPop(pop);
+        return;
+      }
       const r = root.getBoundingClientRect(), b = button.getBoundingClientRect();
       const bx = b.left - r.left, by = b.top - r.top, pw = pop.offsetWidth, ph = pop.offsetHeight;
       let x, y;
@@ -483,15 +535,16 @@
       pop.style.left = `${Math.min(Math.max(12, ctx.width - pw - 12), Math.max(12, x))}px`;
       pop.style.top = `${Math.min(Math.max(12, ctx.height - ph - 12), Math.max(12, y))}px`;
     }
-    // 粗细滑块按对数刻度：常用的细笔（1–4）占滑块大半，不会全挤在最左边。范围随笔型：0.5 到默认粗细的 4 倍。
-    const sizeRange = () => [0.5, Math.max(6, type().def.size * 4)];
+    // 粗细按对数刻度。艺术钢笔保留旧书法笔的 24pt 上限，兼容已有的粗笔预设。
+    const sizeRange = () => [0.5, type().key === 'calligraphy' ? 24 : Math.max(6, type().def.size * 4)];
     const sizeToPos = v => { const [a, b] = sizeRange(); return Math.log(Math.min(b, Math.max(a, v)) / a) / Math.log(b / a); };
     const posToSize = t => { const [a, b] = sizeRange(); return +(a * Math.pow(b / a, t)).toFixed(1); };
     const customOf = () => Array.isArray(customPresets[penKey]) ? customPresets[penKey] : [];
     const presetsOf = () => [
-      ...[...PRESETS[type().key], ...(devicePresets[type().key] || [])].map(([name, tags, p]) => ({ name, tag: tags.join(' · '), custom: false, zoom: devicePresets[type().key] ? 3 : null, p: presetSettings(type(), p) })),
       ...customOf().map(c => ({ id: c.id, name: c.name, tag: '自定义', custom: true, p: presetSettings(type(), c) })),
+      ...[...PRESETS[type().key], ...(devicePresets[type().key] || [])].map(([name, tags, p]) => ({ name, tag: tags.join(' · '), custom: false, zoom: devicePresets[type().key] ? 3 : null, p: presetSettings(type(), p) })),
     ];
+    let showAllPresets = false, previewMode = '山水';
     function matchPreset(presets) {
       const s = pens[penKey];
       const matches = item => item && Object.entries(item.p).every(([k, v]) => s[k] === v);
@@ -502,7 +555,7 @@
     const writingPop = $('.mkc-writing-pop');
     function positionWriting() {
       const r = root.getBoundingClientRect(), b = ctx.writingBtn.getBoundingClientRect();
-      writingPop.style.right = Math.max(12, r.right - b.right - 6) + 'px';
+      writingPop.style.setProperty('--mkc-writing-right', (r.right - b.right - 6) + 'px');
       writingPop.style.setProperty('--mkc-writing-top', Math.max(12, b.bottom - r.top + 12) + 'px');
     }
     const handwriting = mountHandwriting();
@@ -513,10 +566,10 @@
       function warmup() {
         if (!model?.warmup) return;
         clearTimeout(warmupTimer);
-        if (!natural.auto || ctx.readOnly) return;
+        if (!natural.auto || natural.preserveInk || ctx.readOnly) return;
         // 给开页后立即落笔留出时间。已经书写时改走正常识别，不并发加载多套模型。
         warmupTimer = setTimeout(() => {
-          if (natural.auto && !ctx.readOnly && ctx.idle()) model.warmup(natural.language);
+          if (natural.auto && !natural.preserveInk && !ctx.readOnly && ctx.idle()) model.warmup(natural.language);
         }, 400);
       }
       warmup();
@@ -549,27 +602,84 @@
           </label>
         </div>
         <div class="mkc-natural-pages" hidden>
-          <div class="mkc-natural-head"><button type="button" data-act="natural-back" aria-label="返回上一级">${svg('<path d="M16 3l-9 9 9 9"/>')}</button><h3></h3></div>
+          <div class="mkc-natural-head">
+            <button type="button" data-act="natural-back" aria-label="返回上一级">${svg('<path d="M16 3l-9 9 9 9"/>')}</button>
+            <h3></h3>
+            <span class="mkc-natural-head-r"><input type="checkbox" class="mkc-switch mkc-hw-head-sw" data-natural="auto" aria-label="实时字迹美化"></span>
+          </div>
           <div data-pen-page="实时字迹美化">
-            <div class="mkc-setting-card">${row('auto', '实时字迹美化')}</div>
             ${canRecognize ? `
-              <div class="mkc-setting-card">${link('word-fonts', '书写字体')}${row('dynamicBold', '动态加粗')}</div>
-              <div class="mkc-setting-card">${link('word-language', '书写语言')}
-                ${models.map(m => `<button type="button" class="mkc-setting-link" data-act="${m.act}" disabled>${m.name}模型<span aria-live="polite">检查中…</span></button>`).join('')}
+              <div class="mkc-seg mkc-hw-mode-seg" role="group" aria-label="美化方式">
+                <button type="button" data-beautify="font">转手写字体</button>
+                <button type="button" data-beautify="ink">保留手写</button>
               </div>
-              <div class="mkc-setting-card">${row('uniform', '统一字号及行间距')}${row('snapPaper', '吸附纸张横线/网格')}</div>
-              <div class="mkc-setting-card">
-                <label class="mkc-row"><span>吸附强度<em data-v="snap"></em></span><input type="range" data-natural="snap" min="0" max="100" step="5"></label>
-                <label class="mkc-row"><span>固定字号<em data-v="fixedSize"></em></span><input type="range" data-natural="fixedSize" min="0" max="56" step="2"></label>
-                <label class="mkc-row"><span>字间距<em data-v="letterSpacing"></em></span><input type="range" data-natural="letterSpacing" min="-2" max="8" step="1"></label>
-                ${scale}
+              <div data-word-options class="mkc-hw-s1">
+                <div class="mkc-hw-preview" data-hw-preview-box>
+                  <div class="mkc-hw-preview-text" data-hw-preview>春风入画，字迹整齐清晰\nMemoKeep 实时排版预览</div>
+                  <span class="mkc-hw-preview-badge" data-hw-badge></span>
+                </div>
+                <div class="mkc-hw-quick2">
+                  <button type="button" class="mkc-hw-chip" data-act="word-fonts"><small>书写字体</small><b><span></span><i>›</i></b></button>
+                  <button type="button" class="mkc-hw-chip" data-act="word-language"><small>书写语言</small><b><span></span><i>›</i></b></button>
+                </div>
+                ${models.length ? `<div class="mkc-hw-models">${models.map(m => `<button type="button" class="mkc-hw-model-pill" data-act="${m.act}" disabled>${m.name}模型<span aria-live="polite">检查中…</span></button>`).join('')}</div>` : ''}
+                <div class="mkc-hw-card">
+                  <div class="mkc-hw-slider">
+                    <div class="mkc-hw-slider-top">
+                      <span>字号大小</span>
+                      <span class="mkc-hw-step">
+                        <button type="button" data-hw-step="fixedSize" data-d="-2" aria-label="减小字号">−</button>
+                        <em data-v="fixedSize">自动</em>
+                        <button type="button" data-hw-step="fixedSize" data-d="2" aria-label="增大字号">+</button>
+                      </span>
+                    </div>
+                    <input type="range" data-natural="fixedSize" min="0" max="48" step="2">
+                  </div>
+                  <div class="mkc-hw-slider">
+                    <div class="mkc-hw-slider-top">
+                      <span>字间距</span>
+                      <span class="mkc-hw-step">
+                        <button type="button" data-hw-step="letterSpacing" data-d="-1" aria-label="减小字间距">−</button>
+                        <em data-v="letterSpacing">标准</em>
+                        <button type="button" data-hw-step="letterSpacing" data-d="1" aria-label="增大字间距">+</button>
+                      </span>
+                    </div>
+                    <input type="range" data-natural="letterSpacing" min="-2" max="8" step="1">
+                  </div>
+                  <div class="mkc-hw-slider">
+                    <div class="mkc-hw-slider-top">
+                      <span>行间距</span>
+                      <span class="mkc-hw-step">
+                        <button type="button" data-hw-step="lineHeight" data-d="-0.1" aria-label="减小行间距">−</button>
+                        <em data-v="lineHeight">1.4×</em>
+                        <button type="button" data-hw-step="lineHeight" data-d="0.1" aria-label="增大行间距">+</button>
+                      </span>
+                    </div>
+                    <input type="range" data-natural="lineHeight" min="1.1" max="2.0" step="0.1">
+                  </div>
+                  <div class="mkc-hw-slider">
+                    <div class="mkc-hw-slider-top">
+                      <span>吸附强度</span>
+                      <span class="mkc-hw-step">
+                        <button type="button" data-hw-step="snap" data-d="-10" aria-label="减弱吸附">−</button>
+                        <em data-v="snap">80%</em>
+                        <button type="button" data-hw-step="snap" data-d="10" aria-label="增强吸附">+</button>
+                      </span>
+                    </div>
+                    <input type="range" data-natural="snap" min="0" max="100" step="5">
+                  </div>
+                </div>
+                <div class="mkc-setting-card mkc-hw-switches">
+                  ${row('snapPaper', '吸附纸张横线 / 网格')}
+                  ${row('uniform', '统一整行字号')}
+                  ${row('dynamicBold', '动态加粗')}
+                </div>
               </div>
-            ` : `
-              <div class="mkc-setting-card">
-                <label class="mkc-row"><span>美化强度<em data-v="natural"></em></span><input type="range" data-natural="strength" min="1" max="100" step="1"></label>
-                ${scale}
-              </div>
-            `}
+            ` : ''}
+            <div class="mkc-setting-card" data-ink-options>
+              <label class="mkc-row"><span>美化强度<em data-v="natural"></em></span><input type="range" data-natural="strength" min="1" max="100" step="1"></label>
+              ${scale}
+            </div>
           </div>
           ${canRecognize ? `
           <div data-pen-page="书写字体" hidden>
@@ -597,7 +707,7 @@
       boardHost.classList.toggle('mkc-hide-labels', !readShowLabels());
       const file = $('[data-word-import]'), importBtn = $('[data-act="import-word-font"]');
       for (const m of models) m.button = $(`[data-act="${m.act}"]`);
-      const visibleModel = m => natural.language === 'auto' || natural.language === m.language;
+      const visibleModel = m => !natural.preserveInk && (natural.language === 'auto' || natural.language === m.language);
       async function updateModel(m, download) {
         if (m.loading || !visibleModel(m)) return;
         m.loading = true;
@@ -626,7 +736,16 @@
         if (labelsToggle) labelsToggle.checked = readShowLabels();
         if (pomoToggle) pomoToggle.checked = readShowPomo();
         if (petToggle) petToggle.checked = readShowPet();
-        if (!canRecognize) {
+        if (canRecognize) {
+          $('[data-word-options]').hidden = natural.preserveInk;
+          $('[data-ink-options]').hidden = !natural.preserveInk;
+          for (const b of pages.querySelectorAll('[data-beautify]')) {
+            const on = b.dataset.beautify === (natural.preserveInk ? 'ink' : 'font');
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-pressed', String(on));
+          }
+        }
+        if (!canRecognize || natural.preserveInk) {
           $('[data-natural="strength"]').value = natural.strength;
           $('[data-v="natural"]').textContent = natural.strength + '%';
           return;
@@ -646,10 +765,33 @@
         $('[data-v="fixedSize"]').textContent = natural.fixedSize ? natural.fixedSize + 'px' : '自动';
         $('[data-natural="letterSpacing"]').value = natural.letterSpacing;
         $('[data-v="letterSpacing"]').textContent = natural.letterSpacing ? natural.letterSpacing + 'px' : '标准';
+        const lh = Number.isFinite(natural.lineHeight) ? natural.lineHeight : 1.4;
+        const lhInput = $('[data-natural="lineHeight"]');
+        if (lhInput) lhInput.value = lh;
+        const lhVal = $('[data-v="lineHeight"]');
+        if (lhVal) lhVal.textContent = lh.toFixed(1) + '×';
         $('[data-act="word-language"] span').textContent = WORD_LANGUAGES[natural.language];
         for (const m of models) m.button.hidden = !visibleModel(m);
         const font = NS.wordFonts().find(f => f.id === natural.font) || { id: 'hand', name: '手写体' };
         $('[data-act="word-fonts"] span').textContent = font.name;
+        const livePrev = $('[data-hw-preview]');
+        if (livePrev) {
+          const sz = natural.fixedSize || 22;
+          livePrev.textContent = '春风入画，字迹整齐清晰\nMemoKeep 实时排版预览';
+          livePrev.style.fontFamily = NS.wordFont(font.id);
+          livePrev.style.fontSize = Math.min(34, Math.max(14, sz)) + 'px';
+          livePrev.style.letterSpacing = (natural.letterSpacing || 0) + 'px';
+          livePrev.style.lineHeight = String(lh);
+          livePrev.style.fontWeight = natural.dynamicBold ? '600' : '400';
+        }
+        const liveBox = $('[data-hw-preview-box]');
+        if (liveBox) liveBox.classList.toggle('is-plain', !natural.snapPaper);
+        const liveBadge = $('[data-hw-badge]');
+        if (liveBadge) {
+          const szLabel = natural.fixedSize ? natural.fixedSize + 'px' : '自动';
+          const lsLabel = natural.letterSpacing ? natural.letterSpacing + 'px' : '标准';
+          liveBadge.textContent = `${szLabel} · 字距 ${lsLabel} · 行距 ${lh.toFixed(1)}×`;
+        }
         const curName = $('[data-font-cur]');
         if (curName) curName.textContent = font.name;
         const curSample = $('[data-font-sample]');
@@ -686,6 +828,8 @@
         pages.hidden = !page;
         if (page) {
           $('.mkc-natural-head h3').textContent = page;
+          const headSw = $('.mkc-hw-head-sw');
+          if (headSw) headSw.hidden = page !== '实时字迹美化';
           for (const el of pages.querySelectorAll('[data-pen-page]')) el.hidden = el.dataset.penPage !== page;
           if (page === '书写字体') fonts();
           if (page === '实时字迹美化') for (const m of models) updateModel(m, false);
@@ -732,7 +876,32 @@
       pages.addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b || ctx.readOnly) return;
-        const { act, wordFont, wordLanguage } = b.dataset;
+        const { act, wordFont, wordLanguage, hwStep } = b.dataset;
+        if (hwStep) {
+          const d = Number(b.dataset.d);
+          if (hwStep === 'fixedSize') {
+            if (d > 0) natural.fixedSize = natural.fixedSize === 0 ? 24 : Math.min(48, natural.fixedSize + d);
+            else natural.fixedSize = natural.fixedSize <= 14 ? 0 : Math.max(14, natural.fixedSize + d);
+          } else if (hwStep === 'letterSpacing') {
+            natural.letterSpacing = Math.min(8, Math.max(-2, (natural.letterSpacing || 0) + d));
+          } else if (hwStep === 'lineHeight') {
+            natural.lineHeight = Math.min(2.0, Math.max(1.1, +((natural.lineHeight || 1.4) + d).toFixed(1)));
+          } else if (hwStep === 'snap') {
+            natural.snap = Math.min(100, Math.max(0, (natural.snap || 0) + d));
+          }
+          savePens();
+          sync();
+          return;
+        }
+        if (b.dataset.beautify) {
+          const preserve = b.dataset.beautify === 'ink';
+          if (preserve === natural.preserveInk) return;
+          natural.preserveInk = preserve;
+          ctx.onHandwritingChange?.();
+          savePens();
+          warmup();
+          return open('实时字迹美化');
+        }
         if (act === 'natural-back') return open(page === '实时字迹美化' ? '' : '实时字迹美化');
         if (act === 'word-fonts') return open('书写字体');
         if (act === 'word-language') return open('书写语言');
@@ -753,14 +922,18 @@
         if (ctx.readOnly) return;
         const key = e.target.dataset.natural;
         if (key === 'strength') return setStrength(Number(e.target.value));
-        if (key === 'snap' || key === 'fixedSize' || key === 'letterSpacing') {
-          natural[key] = Number(e.target.value);
+        if (key === 'snap' || key === 'fixedSize' || key === 'letterSpacing' || key === 'lineHeight') {
+          let v = Number(e.target.value);
+          if (key === 'fixedSize' && v > 0 && v < 14) v = v <= 6 ? 0 : 14;
+          if (key === 'lineHeight') v = +Math.min(2.0, Math.max(1.1, v)).toFixed(1);
+          natural[key] = v;
           sync();
         } else if (key === 'auto' || key === 'dynamicBold' || key === 'uniform' || key === 'snapPaper') {
           natural[key] = e.target.checked;
+          sync();
         } else return;
         savePens();
-        if (key === 'auto') { warmup(); sync(); }
+        if (key === 'auto') warmup();
       });
       file?.addEventListener('change', async () => {
         const item = file.files?.[0];
@@ -847,34 +1020,41 @@
       pop.querySelector('[data-v="angle"]').textContent = `${s.angle}°`;
       pop.querySelector('[data-v="stab"]').textContent = String(Math.round(s.stab * 8));
       pop.querySelector('[data-v="ink"]').textContent = `${Math.round(s.ink * 100)}%`;
-      pop.querySelector('[data-row="speed"]').hidden = t.key !== 'dynamic';
-      if (t.key === 'dynamic') {
+      const speedRow = pop.querySelector('[data-row="speed"]');
+      speedRow.hidden = t.def.speed == null;
+      if (!speedRow.hidden) {
+        speedRow.title = t.key === 'calligraphy' ? '慢写饱满，快写纤细。无压感笔也能使用' : '慢写饱满，快写纤细。压力灵敏度为零时保持等压';
         const speed = pop.querySelector('[data-s="speed"]');
         speed.value = s.speed;
-        speed.disabled = !s.sens;
-        pop.querySelector('[data-v="speed"]').textContent = s.sens ? `${Math.round(s.speed * 100)}%` : '等压';
+        speed.disabled = t.key === 'dynamic' && !s.sens;
+        pop.querySelector('[data-v="speed"]').textContent = speed.disabled ? '等压' : `${Math.round(s.speed * 100)}%`;
       }
       pop.querySelector('[data-row="sens"]').hidden = !!t.fixed;
       pop.querySelector('[data-row="adv"]').hidden = !advanced || line || pointer;
       pop.querySelector('[data-row="angle"]').hidden = t.key !== 'calligraphy' && (!advanced || s.flat < 0.02);
       pop.querySelector('[data-act="rec-fold"]').classList.toggle('folded', recFold);
       const list = pop.querySelector('.mkc-presets');
+      const moreBtn = pop.querySelector('.mkc-presets-more');
       list.hidden = recFold;
-      // 拖动参数时保留已有样字和焦点，只在切换笔型或增删预设时重建列表。
-      if (list.dataset.pen !== penKey || list.childElementCount !== presets.length + 1) {
-        list.dataset.pen = penKey;
-        list.scrollLeft = 0;
-        list.innerHTML = presets.map((item, i) => `
-          <div class="mkc-preset${i === hit ? ' on' : ''}" role="button" tabindex="0" data-preset="${i}">
+      const visiblePresets = showAllPresets ? presets : presets.slice(0, 6);
+      if (moreBtn) {
+        moreBtn.hidden = recFold || presets.length <= 6;
+        moreBtn.textContent = showAllPresets ? '收起部分推荐 ⌃' : `展开全部 (${presets.length}) ⌄`;
+      }
+      const sig = `${penKey}:${presets.length}:${visiblePresets.length}:${presets.map(p => p.id || p.name).join(',')}`;
+      if (list.dataset.sig !== sig) {
+        list.dataset.sig = sig;
+        list.innerHTML = visiblePresets.map((item, i) => `
+          <div class="mkc-preset${i === hit ? ' on' : ''}" role="button" tabindex="0" data-preset="${i}"${item.custom ? ` data-custom-id="${escHtml(item.id)}"` : ''}>
             ${item.custom ? `<button type="button" class="mkc-preset-del" data-preset-del="${escHtml(item.id)}" aria-label="删除预设">×</button>` : ''}
             <canvas></canvas>
             <div class="mkc-preset-name" title="${escHtml(item.name)}">${escHtml(item.name)}</div>
             <div class="mkc-preset-meta"><i class="${item.custom ? 'is-custom' : ''}">${escHtml(item.tag)}</i><em>${Number(item.p.size).toFixed(1)}pt</em></div>
-          </div>`).join('')
-          + `<button type="button" class="mkc-preset mkc-preset-add" data-act="preset-add"><span>＋</span><b>另存为</b></button>`;
+          </div>`).join('');
       } else {
-        presets.forEach((item, i) => {
+        visiblePresets.forEach((item, i) => {
           const card = list.children[i];
+          if (!card) return;
           card.classList.toggle('on', i === hit);
           if (item.custom && i === s.preset) card.querySelector('em').textContent = Number(item.p.size).toFixed(1) + 'pt';
         });
@@ -949,7 +1129,7 @@
       if (previews.get(c) === key) return;
       previews.set(c, key);
       const sample = text ? sampleGlyphs(text, w, h) : Float64Array.from(points(w, h));
-      ctx.ink.preview(style, sample, gain, stabilization).then(polygon => {
+      ctx.ink.preview({ ...style, finished: true }, sample, gain, stabilization).then(polygon => {
         if (ctx.disposed || !c.isConnected || previews.get(c) !== key) return;
         c.width = w * dpr; c.height = h * dpr;
         const g = c.getContext('2d');
@@ -958,8 +1138,12 @@
       }, () => { if (previews.get(c) === key) previews.delete(c); });
     }
     function drawPresetSamples(list) {
-      presetsOf().forEach(({ p }, i) => {
-        const canvas = list.children[i].querySelector('canvas');
+      const presets = presetsOf();
+      Array.from(list.children).forEach((card, i) => {
+        const item = presets[i];
+        const canvas = card?.querySelector('canvas');
+        if (!item || !canvas) return;
+        const { p } = item;
         const highlight = isHighlight() || type().key === 'underline' || type() === laser || !!p.pattern;
         const text = highlight ? null : ['山水', '日月', '大小'][i % 3];
         canvas.setAttribute('aria-label', text || type().name + '线型');
@@ -991,15 +1175,23 @@
       const name = (input?.value || '').trim() || `${type().name} ${s.size.toFixed(1)}`;
       if (!Array.isArray(customPresets[penKey])) customPresets[penKey] = [];
       const entry = { id: `cp_${Date.now()}`, name, ...presetSettings(type(), s) };
-      customPresets[penKey].push(entry);
-      s.preset = presetsOf().length - 1;
+      customPresets[penKey].unshift(entry);
+      s.preset = 0;
       namingPreset = false;
       savePens(); syncPenPop();
       ctx.toast(`已保存预设「${name}」`);
     }
-    // 预览曲线用真实的笔迹核心计算，与写出来的完全一样。
+    // 预览区用真实的笔迹核心计算完整汉字或曲线，与实际写出来的效果完全一致。
     function drawPreview() {
-      const config = penStyle(type(), { ...pens[penKey], size: Math.min(pens[penKey].size * 1.6, 18) }, inked());
+      const s = pens[penKey], isLineOnly = isHighlight() || type().key === 'underline' || type() === laser || !!s.pattern;
+      const modesEl = $('.mkc-pen-pop .mkc-preview-modes');
+      if (modesEl) {
+        modesEl.hidden = isLineOnly;
+        modesEl.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.pmode === previewMode));
+      }
+      const text = !isLineOnly && previewMode !== 'line' ? previewMode : null;
+      const scaleSize = text ? Math.min(s.size * 1.15, 7) : Math.min(s.size * 1.6, 18);
+      const config = penStyle(type(), { ...s, size: scaleSize }, inked());
       paintPreview($('.mkc-preview'), config, (w, h) => {
         const pts = [];
         for (let i = 0; i <= 80; i++) {
@@ -1007,7 +1199,7 @@
           pts.push(30 + t * (w - 60), h / 2 - Math.sin(t * Math.PI * 2) * (config.style.straight ? 0 : 20), 0.25 + 0.7 * Math.sin(t * Math.PI), 0, 0, i * 8);
         }
         return pts;
-      });
+      }, text);
     }
     function syncEraserPop() {
       const pop = $('.mkc-eraser-pop');
@@ -1055,7 +1247,7 @@
     toolbar.addEventListener('click', e => {
       if (suppressClick) { suppressClick = false; return; }
       const b = e.target.closest('button');
-      if (!b || (ctx.readOnly && !['tape', 'laser'].includes(b.dataset.tool) && !(ctx.cards && b.dataset.tool === 'lasso'))) return;
+      if (!b || (ctx.readOnly && !['tape', 'laser', 'lasso'].includes(b.dataset.tool))) return;
       if (b.dataset.color) { color = Number(b.dataset.color) >>> 0; savePens(); renderSwatches(); return; }
       if (b.dataset.size) { pens[penKey].size = Number(b.dataset.size); autoSaveCustomIfActive(); savePens(); renderSwatches(); return; }
       if (b.dataset.act === 'cur') {
@@ -1101,6 +1293,7 @@
       if (card) { applyPreset(Number(card.dataset.preset)); return; }
       const b = e.target.closest('button');
       if (!b) return;
+      if (b.dataset.pmode) { previewMode = b.dataset.pmode; drawPreview(); return; }
       const act = b.dataset.act, s = pens[penKey];
       if (act === 'color-edit') { editingColors = !editingColors; rebuildSwatches(); return; }
       if (act === 'preset-zoom') {
@@ -1120,8 +1313,17 @@
         Object.assign(s, presetSettings(type(), {}), { preset: -1 });
         savePens(); renderSwatches(); syncPenPop();
       }
+      else if (act === 'pen-pin') {
+        penPinned = !penPinned;
+        const penPop = $('.mkc-pen-pop');
+        penPop.classList.toggle('mkc-pop-pinned', penPinned);
+        b.classList.toggle('on', penPinned);
+        b.textContent = penPinned ? '已固定' : '固定';
+        if (!penPinned) { penPopPos = null; ctx.writeJson('memokeep.canvas.penPopPos', null); }
+      }
       else if (act === 'pen-adv') { advanced = !advanced; syncPenPop(); }
       else if (act === 'rec-fold') { recFold = !recFold; savePens(); syncPenPop(); }
+      else if (act === 'presets-more') { showAllPresets = !showAllPresets; syncPenPop(); }
       else if (act === 'preset-add') {
         namingPreset = true;
         syncPenPop();
@@ -1135,6 +1337,112 @@
       if (e.key === 'Enter') { e.preventDefault(); saveCurrentCustomPreset(); }
       else if (e.key === 'Escape') { namingPreset = false; syncPenPop(); }
     });
+    // 按住笔设置面板顶部标题栏可自由拖动到画布任意位置，松手后自动固定，方便边写字边调参。
+    const penPopEl = $('.mkc-pen-pop'), penDragHead = penPopEl?.querySelector('.mkc-pop-drag');
+    if (penPopEl && penDragHead) {
+      let popDrag = null;
+      penDragHead.addEventListener('pointerdown', e => {
+        if (e.target.closest('button')) return;
+        const curL = parseFloat(penPopEl.style.left) || 12;
+        const curT = parseFloat(penPopEl.style.top) || 12;
+        popDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: curL, oy: curT, moved: false };
+        penDragHead.setPointerCapture(e.pointerId);
+      });
+      penDragHead.addEventListener('pointermove', e => {
+        if (!popDrag || popDrag.id !== e.pointerId) return;
+        const dx = e.clientX - popDrag.sx, dy = e.clientY - popDrag.sy;
+        if (Math.hypot(dx, dy) > 4) popDrag.moved = true;
+        if (!popDrag.moved) return;
+        const x = Math.min(Math.max(12, ctx.width - penPopEl.offsetWidth - 12), Math.max(12, popDrag.ox + dx));
+        const y = Math.min(Math.max(12, ctx.height - penPopEl.offsetHeight - 12), Math.max(12, popDrag.oy + dy));
+        penPopEl.style.left = `${x}px`;
+        penPopEl.style.top = `${y}px`;
+      });
+      const endPopDrag = () => {
+        if (!popDrag) return;
+        if (popDrag.moved) {
+          penPopPos = { x: Math.round(parseFloat(penPopEl.style.left) || 12), y: Math.round(parseFloat(penPopEl.style.top) || 12) };
+          ctx.writeJson('memokeep.canvas.penPopPos', penPopPos);
+          if (!penPinned) {
+            penPinned = true;
+            penPopEl.classList.add('mkc-pop-pinned');
+            const pinBtn = penPopEl.querySelector('[data-act="pen-pin"]');
+            if (pinBtn) { pinBtn.classList.add('on'); pinBtn.textContent = '已固定'; }
+          }
+        }
+        popDrag = null;
+      };
+      penDragHead.addEventListener('pointerup', endPopDrag);
+      penDragHead.addEventListener('pointercancel', endPopDrag);
+    }
+    // 推荐与自定义参数区：支持手指/笔/鼠标横向平滑拖动浏览，以及长按自定义卡片左右拖动排序。
+    const presetStrip = $('.mkc-pen-pop .mkc-presets');
+    if (presetStrip) {
+      let pDrag = null, suppressClick = false;
+      presetStrip.addEventListener('pointerdown', e => {
+        if (e.target.closest('[data-preset-del]')) return;
+        const card = e.target.closest('.mkc-preset[data-custom-id]');
+        pDrag = { id: e.pointerId, sx: e.clientX, sl: presetStrip.scrollLeft, moved: false, card, reordering: false, timer: null };
+        if (card) {
+          pDrag.timer = setTimeout(() => {
+            if (!pDrag || pDrag.moved) return;
+            pDrag.reordering = true;
+            card.classList.add('reordering');
+            presetStrip.classList.add('dragging');
+            try { presetStrip.setPointerCapture(pDrag.id); } catch {}
+          }, 300);
+        }
+      });
+      presetStrip.addEventListener('pointermove', e => {
+        if (!pDrag || pDrag.id !== e.pointerId) return;
+        const dx = e.clientX - pDrag.sx;
+        if (pDrag.reordering && pDrag.card) {
+          const list = customOf();
+          const curId = pDrag.card.dataset.customId;
+          const curIdx = list.findIndex(c => c.id === curId);
+          if (curIdx < 0) return;
+          const cards = Array.from(presetStrip.querySelectorAll('.mkc-preset[data-custom-id]'));
+          const hitIdx = cards.findIndex(el => {
+            const r = el.getBoundingClientRect();
+            return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+          });
+          if (hitIdx >= 0 && hitIdx !== curIdx) {
+            const [moved] = list.splice(curIdx, 1);
+            list.splice(hitIdx, 0, moved);
+            if (pens[penKey].preset === curIdx) pens[penKey].preset = hitIdx;
+            customPresets[penKey] = list;
+            savePens();
+            presetStrip.dataset.sig = '';
+            syncPenPop();
+            pDrag.card = presetStrip.querySelector(`.mkc-preset[data-custom-id="${curId}"]`);
+            pDrag.card?.classList.add('reordering');
+          }
+          return;
+        }
+        if (Math.abs(dx) > 6) {
+          if (!pDrag.moved) {
+            pDrag.moved = true;
+            clearTimeout(pDrag.timer);
+            presetStrip.classList.add('dragging');
+            try { presetStrip.setPointerCapture(pDrag.id); } catch {}
+          }
+          presetStrip.scrollLeft = pDrag.sl - dx;
+        }
+      });
+      const endPresetDrag = () => {
+        if (!pDrag) return;
+        clearTimeout(pDrag.timer);
+        if (pDrag.moved || pDrag.reordering) suppressClick = true;
+        pDrag.card?.classList.remove('reordering');
+        presetStrip.classList.remove('dragging');
+        pDrag = null;
+      };
+      presetStrip.addEventListener('pointerup', endPresetDrag);
+      presetStrip.addEventListener('pointercancel', endPresetDrag);
+      presetStrip.addEventListener('click', e => {
+        if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); }
+      }, true);
+    }
     $('.mkc-cur-pop').addEventListener('input', e => {
       if (e.target.classList.contains('mkc-color-picker')) applyCustomHex(e.target.value, false);
     });
@@ -1170,6 +1478,7 @@
     $('.mkc-eraser-pop').addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b) return;
+      if (b.dataset.pmode) { previewMode = b.dataset.pmode; drawPreview(); return; }
       if (b.dataset.mode) { eraser.mode = b.dataset.mode; syncEraserPop(); }
       else if (b.dataset.estep) { eraser.size = Math.min(60, Math.max(4, eraser.size + Number(b.dataset.estep))); syncEraserPop(); }
       else if (b.dataset.act === 'eraser-reset') { Object.assign(eraser, eraserDefaults); syncEraserPop(); }
@@ -1193,9 +1502,9 @@
     function orientToolbar(edge) {
       const vertical = edge === 'left' || edge === 'right';
       toolbar.classList.toggle('vertical', vertical);
-      // 分屏时以画布可用空间为准，放不下完整的一支笔时让笔盒独占一排。
-      toolbar.classList.toggle('compact', !vertical && ctx.width <= 900);
-      toolbar.classList.toggle('wrapped', vertical ? ctx.height < 580 : ctx.width < 500);
+      // 分屏时以画布可用空间为准，放不下两支钢笔时让笔盒独占一排。
+      toolbar.classList.toggle('compact', !vertical && ctx.width < 1024);
+      toolbar.classList.toggle('wrapped', vertical ? ctx.height < 580 : ctx.width < 540);
     }
     function layoutToolbar(snap = false) {
       if (!ctx.width) return;

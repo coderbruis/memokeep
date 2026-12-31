@@ -99,7 +99,7 @@ fn hit_and_erase_work_on_stored_bytes() {
 
 #[test]
 fn hit_path_includes_the_exact_edge_for_dots_and_pressure_strokes() {
-    for tool in 0..=8 {
+    for tool in 0..=10 {
         for n in [1, 12] {
             let mut points = line(n);
             points[2] = 0.95;

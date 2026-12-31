@@ -94,6 +94,23 @@ test('整板预览只把当前可编辑便签交给 DOM，切层后无需重读�
   overview.dispose();
 });
 
+test('当前层美化字随整板预览绘制且保留点选，删除后预览不残留', async () => {
+  const { api, layers, ink, canvas, draws, tick } = setup();
+  const entry = { element: element('word', '2', 'note'), note: { style: 'textbox', text: '识别',
+    w: 100, h: 30, size: 24, foreground: '#252a36', handwriting: { font: 'serif' } } };
+  const overview = api.createOverview({ layers, ink, canvas, pages: api.createPages(), busy: () => false,
+    paper: () => ({ background: '#fff' }), store: { queryViewport: async () => [entry] }, render: e => e });
+  await overview.load();
+  tick();
+  assert.deepEqual(draws, ['识别']);
+  assert.deepEqual([...overview.notesIn(bounds)], [entry]);
+  overview.remove(['word']);
+  tick();
+  assert.deepEqual(draws, []);
+  assert.equal(overview.notesIn(bounds).length, 0);
+  overview.dispose();
+});
+
 test('非编辑层便利贴的内嵌笔迹仅解码一次，完成后同时刷新干墨和手势预览', async () => {
   const { api, ink, ctx, draws } = setup();
   const e = element('n', '9~L~base', 'note', { text: '便签', ink: [{ b: 'AQ==', ox: 0, oy: 0 }] });

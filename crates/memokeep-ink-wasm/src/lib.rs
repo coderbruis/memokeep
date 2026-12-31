@@ -24,6 +24,7 @@ pub struct StrokeStyle(Header, BrushInput);
 
 #[derive(Clone, Copy, Default)]
 struct BrushInput {
+    finished: bool,
     sharpness: Option<f64>,
     pattern: u8,
     streamline: f64,
@@ -39,6 +40,8 @@ impl StrokeStyle {
     pub fn new(tool: u8, color: u32, width: f64, flags: u8, nib_flatness: f64, nib_angle: f64) -> StrokeStyle {
         StrokeStyle(Header { tool, color, width, flags, nib_flatness, nib_angle }, BrushInput::default())
     }
+    #[wasm_bindgen(setter)]
+    pub fn set_finished(&mut self, value: bool) { self.1.finished = value; }
     #[wasm_bindgen(setter)]
     pub fn set_sharpness(&mut self, value: f64) { self.1.sharpness = Some(value); }
     #[wasm_bindgen(setter)]
@@ -74,6 +77,13 @@ impl StrokeStyle {
     #[wasm_bindgen(getter, js_name = nibAngle)]
     pub fn nib_angle(&self) -> f64 {
         self.0.nib_angle
+    }
+    /// 艺术钢笔的笔尖方向跟随选区旋转、翻转，保留已写好的粗细关系。
+    #[wasm_bindgen(js_name = transformedNibAngle)]
+    pub fn transformed_nib_angle(&self, sx: f64, sy: f64, angle: f64) -> f64 {
+        if !memokeep_ink::Tool(self.0.tool).is_art_pen() { return self.0.nib_angle; }
+        let (sin, cos) = self.0.nib_angle.sin_cos();
+        (sy * sin).atan2(sx * cos) + angle
     }
 }
 
@@ -135,7 +145,9 @@ fn writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f6
     let mut stroke = flat::to_stroke(style.0, points).map_err(js_err)?;
     memokeep_ink::streamline(&mut stroke.points, style.1.streamline, zoom);
     memokeep_ink::shape_input(&mut stroke, gain, amount, zoom, speed, tolerance);
-    if stroke.tool == memokeep_ink::Tool::CALLIGRAPHY {
+    if stroke.tool == memokeep_ink::Tool::ART_PEN {
+        memokeep_ink::shape_art_tip(&mut stroke, style.1.contrast, style.0.nib_angle, zoom, speed, style.1.finished);
+    } else if matches!(stroke.tool, memokeep_ink::Tool::CALLIGRAPHY | memokeep_ink::Tool::ART_PEN_V1) {
         memokeep_ink::apply_contrast(&mut stroke, style.1.contrast, style.0.nib_angle);
     }
     if let Some(sharpness) = style.1.sharpness { memokeep_ink::shape_tip(&mut stroke, sharpness); }
@@ -171,7 +183,9 @@ pub fn preview_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f
 
 #[wasm_bindgen(js_name = commitWriting)]
 pub fn commit_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<EncodedStroke>, JsError> {
-    let stroke = writing(style, points, gain, amount, zoom, speed, tolerance)?;
+    let mut input = *style;
+    input.1.finished = true;
+    let stroke = writing(&input, points, gain, amount, zoom, speed, tolerance)?;
     let Some(pieces) = patterned(style, &stroke)? else { return flat::encode_writing(&stroke).map(wrap).map_err(js_err); };
     let mut encoded = Vec::new();
     for piece in pieces {

@@ -21,10 +21,18 @@ impl Tool {
     pub const FINELINER: Tool = Tool(4);
     /// 毛笔：粗细变化大，两头收尖。
     pub const BRUSH: Tool = Tool(5);
-    /// 书法笔：默认扁笔尖。
+    /// 旧书法笔，保留原轮廓用于回放。
     pub const CALLIGRAPHY: Tool = Tool(6);
     pub const MARKER: Tool = Tool(7);
     pub const CRAYON: Tool = Tool(8);
+    /// 初版艺术钢笔，回放时使用固定收锋。
+    pub const ART_PEN_V1: Tool = Tool(9);
+    /// 艺术钢笔，实际笔锋随压力保存，回放时只绘制椭圆笔尖。
+    pub const ART_PEN: Tool = Tool(10);
+
+    pub fn is_art_pen(self) -> bool {
+        matches!(self, Self::ART_PEN_V1 | Self::ART_PEN)
+    }
 }
 
 /// 扁笔尖。笔画方向与笔尖角度平行时最细，垂直时最粗。

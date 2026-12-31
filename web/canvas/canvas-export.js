@@ -24,6 +24,7 @@
   }
   async function visibleElements(store, canvasId, layout, region) {
     let rows = await store.queryViewport(canvasId, region?.bounds || EVERYTHING);
+    if (region?.hideAnnotations) rows = rows.filter(e => !NS.isMindAnnotation(e));
     if (region?.polygon) rows = rows.filter(({ bounds: { minX: x, minY: y, maxX: u, maxY: v } }) =>
       NS.intersectsSelection([x, y, u, y, u, v, x, v], region.polygon));
     const model = NS.createCanvasLayers?.(layout);
@@ -68,7 +69,7 @@
       const rendered = await ink.render(elements.slice(i, i + BATCH).map(e => e.payload));
       rendered.forEach((r, k) => {
         if (!r?.polygon || r.polygon.length < 6) return;
-        if (region && !NS.intersectsSelection(r.polygon, region.polygon)) return;
+        if (region?.polygon && !NS.intersectsSelection(r.polygon, region.polygon)) return;
         const e = elements[i + k], stroke = { ...r, z: e.z, id: e.elementId };
         strokes.push(stroke);
         decoded.set(e, { stroke });
@@ -166,9 +167,19 @@
       const t = n.layout || NS.wordLayout(n.note);
       ctx.save();
       ctx.translate(n.x + t.x, n.y + t.y); ctx.scale(t.scale, t.scale);
+      if (t.matrix) ctx.transform(...t.matrix);
       ctx.font = t.font; ctx.fillStyle = n.note.foreground; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      if (t.offsets) Array.from(n.note.text).forEach((ch, i) => ctx.fillText(ch, t.offsets[i], 0));
-      else ctx.fillText(n.note.text, 0, 0);
+      if (t.outline) {
+        ctx.strokeStyle = n.note.foreground;
+        ctx.lineWidth = t.outline;
+        ctx.lineJoin = 'round';
+      }
+      const draw = (text, x) => {
+        ctx.fillText(text, x, 0);
+        if (t.outline) ctx.strokeText(text, x, 0);
+      };
+      if (t.offsets) Array.from(n.note.text).forEach((ch, i) => draw(ch, t.offsets[i]));
+      else draw(n.note.text, 0);
       ctx.restore();
       return;
     }
@@ -220,15 +231,19 @@
       ctx.restore();
     }
   }
-  // 干墨和整板预览共用非编辑层便签的字体与墨迹。条目换版后旧结果随条目回收。
+  // 干墨和整板预览共用字迹排版与非编辑层便签的墨迹。条目换版后旧结果随条目回收。
   const layerNotes = new WeakMap();
   function paintLayerNote(ctx, entry, ink, onReady) {
+    if (entry.note.handwriting) {
+      const n = noteFrame(entry.element, entry.note);
+      n.layout = NS.displayWordLayout(entry.note, onReady);
+      return paintNote(ctx, n);
+    }
     let n = layerNotes.get(entry);
     if (!n) {
       n = noteFrame(entry.element, entry.note);
       layerNotes.set(entry, n);
-      const loading = n.note.handwriting ? NS.loadWordFont(n.note)
-        : n.note.ink?.length && !n.note.collapsed && ink && renderNoteInk(n, ink);
+      const loading = n.note.ink?.length && !n.note.collapsed && ink && renderNoteInk(n, ink);
       if (loading) {
         n.waiting = new Set();
         loading.catch(error => global.MemoKeepDiagnostics?.record('canvas', error)).then(() => {
@@ -247,8 +262,11 @@
     if (n.note.handwriting) {
       const t = n.layout || NS.wordLayout(n.note);
       const lang = /\p{Script=Han}/u.test(n.note.text) ? 'zh-CN' : 'en';
+      const matrix = t.matrix ? ' matrix(' + t.matrix.join(' ') + ')' : '';
+      const features = t.variant ? ' style="font-feature-settings:&quot;calt&quot; 1,&quot;salt&quot; ' + t.variant + '"' : '';
+      const outline = t.outline ? ' stroke="' + esc(n.note.foreground) + '" stroke-width="' + t.outline + '" stroke-linejoin="round"' : '';
       const positions = t.offsets ? ` x="${t.offsets.join(' ')}"` : '';
-      return `<text xml:lang="${lang}"${positions} transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})" font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
+      return `<text xml:lang="${lang}"${positions} transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})${matrix}"${features}${outline} font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
     }
     if (n.note.style === 'textbox') {
       const t = textLayout(n), anchor = { left: 'start', center: 'middle', right: 'end' }[t.align];
@@ -345,20 +363,27 @@
     return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}" height="${f.h}" viewBox="0 0 ${f.w} ${f.h}">${defs}${back}<g>${paths.join('')}</g></svg>\n`;
   }
 
+  function clipPolygon(ctx, points) {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.closePath();
+    ctx.clip('evenodd');
+  }
+
   /** 把笔画画到一个 canvas 上：画布坐标 (f.x, f.y) 对到左上角，再按 scale 缩放。 */
   function paint(canvas, data, f, scale, background, clip) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('无法生成图片，请缩小范围后重试');
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     ctx.setTransform(scale, 0, 0, scale, -f.x * scale, -f.y * scale);
-    if (clip) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(clip[0].x, clip[0].y);
-      for (let i = 1; i < clip.length; i++) ctx.lineTo(clip[i].x, clip[i].y);
-      ctx.closePath();
-      ctx.clip('evenodd');
-    }
+    if (clip) { ctx.save(); clipPolygon(ctx, clip); }
+    paintLayers(ctx, data);
+    if (clip) ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  function paintLayers(ctx, data) {
     for (const layer of paintOrder(data)) {
       if (layer.tape) {
         const { x, y, w, h, color } = layer.tape;
@@ -372,8 +397,61 @@
       const { tool, color, polygon } = layer.stroke;
       NS.paintStroke(ctx, NS.polygonPath(polygon), tool, color);
     }
-    if (clip) ctx.restore();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  // 截图保留当前胶带的遮挡与揭晓，制卡和自测版导出的规则不变。
+  function paintScreenTapes(ctx, tapes) {
+    const counts = new Map();
+    for (const t of tapes.items) {
+      const page = NS.tapeModel.pageKey(t), index = (counts.get(page) || 0) + 1;
+      counts.set(page, index);
+      const [fill, ink] = NS.tapeModel.palette[t.color];
+      if (tapes.revealed.has(t.id)) {
+        ctx.save();
+        ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = ink;
+        ctx.strokeRect(t.x, t.y, t.w, t.h);
+        ctx.restore();
+        continue;
+      }
+      ctx.fillStyle = fill;
+      ctx.fillRect(t.x, t.y, t.w, t.h);
+      ctx.fillStyle = ink;
+      ctx.font = '600 ' + Math.min(18, t.h * .48, t.w * .4) + 'px -apple-system, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(index).padStart(2, '0'), t.x + t.w / 2, t.y + t.h / 2, t.w);
+    }
+  }
+
+  // 按点击时的世界坐标重绘，保留视口留白和纸纹。只查询包围盒，套索统一在像素层裁剪。
+  async function captureScreenshot({ store, ink, canvasId, layout, paper, bounds, polygon, zoom, dpr, desk, tapes, hideAnnotations }) {
+    const width = (bounds.maxX - bounds.minX) * zoom, height = (bounds.maxY - bounds.minY) * zoom;
+    if (!(width > 0 && height > 0 && Number.isFinite(width * height)) || (polygon && polygon.length < 3)) {
+      throw new Error('截图范围太小，请重新圈选');
+    }
+    const view = { x: -bounds.minX * zoom, y: -bounds.minY * zoom, z: zoom };
+    // 大尺寸分屏或选区限制单次离屏分配，编码后立即释放像素缓冲。
+    const k = Math.min(dpr, 8192 / Math.max(width, height), Math.sqrt(12e6 / (width * height)));
+    const data = await collectStrokes(store, ink, canvasId, layout, { bounds, hideAnnotations });
+    const canvas = global.document.createElement('canvas');
+    try {
+      canvas.width = Math.max(1, Math.round(width * k));
+      canvas.height = Math.max(1, Math.round(height * k));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('无法生成截图，请缩小范围后重试');
+      if (polygon) {
+        ctx.setTransform(k * zoom, 0, 0, k * zoom, k * view.x, k * view.y);
+        clipPolygon(ctx, polygon);
+        ctx.resetTransform();
+      }
+      ctx.fillStyle = desk;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      NS.paintPageSurface(ctx, paper, NS.createPages(layout), view, width, height, k);
+      paintLayers(ctx, data);
+      if (tapes) paintScreenTapes(ctx, tapes);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('生成截图失败，请缩小范围后重试');
+      return blob;
+    } finally { canvas.width = canvas.height = 0; }
   }
 
   // 只对制卡快照检查实际像素，排除仅圈到文本框空白或全透明图片的情况。
@@ -523,5 +601,6 @@
     return { path: await saveExport(store, { title, format, blob }), scale };
   }
 
-  Object.assign(NS, { collectStrokes, toSvg, toPng, drawThumbnail, exportCanvas, captureCardRegion, cardRegionChanged, paintLayerNote, exportFileStem: fileStem });
+  Object.assign(NS, { collectStrokes, toSvg, toPng, drawThumbnail, exportCanvas, captureScreenshot, saveCanvasExport: saveExport,
+    captureCardRegion, cardRegionChanged, paintLayerNote, exportFileStem: fileStem });
 })(typeof window !== 'undefined' ? window : globalThis);

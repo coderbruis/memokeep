@@ -178,7 +178,7 @@ fn prepare_for_commit_dedupes_and_splits_long_strokes() {
 #[test]
 fn bounds_contain_the_outline() {
     let points: Vec<InkPoint> = (0..40).map(|i| InkPoint::new(f64::from(i) * 2.0, (f64::from(i) * 0.4).sin() * 10.0, f64::from(i % 10) / 10.0)).collect();
-    let tools = [Tool::PEN, Tool::PENCIL, Tool::HIGHLIGHTER, Tool::BALLPOINT, Tool::FINELINER, Tool::BRUSH, Tool::CALLIGRAPHY, Tool::MARKER, Tool::CRAYON];
+    let tools = [Tool::PEN, Tool::PENCIL, Tool::HIGHLIGHTER, Tool::BALLPOINT, Tool::FINELINER, Tool::BRUSH, Tool::CALLIGRAPHY, Tool::MARKER, Tool::CRAYON, Tool::ART_PEN_V1, Tool::ART_PEN];
     for (tool, nib) in tools.iter().flat_map(|&t| [(t, None), (t, Some(Nib { flatness: 0.9, angle: 0.7 }))]) {
         let stroke = Stroke { nib, ..Stroke::new(tool, 0, 4.0, points.clone()) };
         let b = bounds(&stroke).unwrap_or(Rect { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0 });
@@ -188,6 +188,96 @@ fn bounds_contain_the_outline() {
             assert!(x >= b.min_x - 1e-9 && x <= b.max_x + 1e-9 && y >= b.min_y - 1e-9 && y <= b.max_y + 1e-9, "{tool:?} 轮廓点 ({x}, {y}) 超出包围盒");
         }
     }
+}
+
+#[test]
+fn art_pen_rotates_the_whole_nib_but_old_calligraphy_dots_stay_round() {
+    let mut dot = Stroke::new(Tool::ART_PEN, 0, 4.0, vec![InkPoint::new(0.0, 0.0, 0.5)]);
+    let extent = |s: &Stroke| outline(s).iter().fold([0.0_f64; 2], |[x, y], p| {
+        [x.max(p[0].abs()), y.max(p[1].abs())]
+    });
+    dot.nib = Some(Nib { flatness: 1.0, angle: 0.0 });
+    let [wide, thin] = extent(&dot);
+    assert!(close(wide, 2.0) && thin > 0.0 && thin < 0.5);
+    dot.nib = Some(Nib { flatness: 1.0, angle: std::f64::consts::FRAC_PI_2 });
+    let [x, y] = extent(&dot);
+    assert!(close(x, thin) && close(y, wide));
+    dot.tool = Tool::CALLIGRAPHY;
+    assert_eq!(extent(&dot), [2.0, 2.0]);
+}
+
+#[test]
+fn original_art_pen_handles_corners_reversals_and_cut_ends() {
+    let points = [(0., 0.), (20., 0.), (20., 8.), (20., 0.), (40., 0.)]
+        .map(|(x, y)| InkPoint::new(x, y, 0.5));
+    let mut s = Stroke::new(Tool::ART_PEN_V1, 0, 4.0, points.to_vec());
+    apply_contrast(&mut s, 0.6, 0.0);
+    // 长短不一的两段在转角处平滑过渡，原路折返时保持竖画力度。
+    assert!(close(s.points[1].pressure, 0.5) && close(s.points[2].pressure, 0.8));
+    let poly = outline(&s);
+    assert!(poly.iter().flatten().all(|v| v.is_finite()));
+    assert!(poly.iter().any(|[x, y]| close(*x, 20.) && *y > 10.));
+    let ends = |stroke: &Stroke| outline(stroke).iter().fold([0.0_f64; 2], |[a, b], p| {
+        [a.max(-p[0]), b.max(p[0] - 40.)]
+    });
+    let [start, end] = ends(&s);
+    assert!(start > end && end > 0.);
+    s.cut_end = true;
+    let [same, cut] = ends(&s);
+    assert!(close(same, start) && cut > start);
+    s.cut_start = true;
+    assert!(close(ends(&s)[0], cut));
+}
+
+#[test]
+fn art_pen_separates_pressure_speed_and_direction() {
+    let write = |pressure, gain, speed, step: f64, dt: f64, zoom| {
+        let points = (0..41).map(|i| InkPoint {
+            t: f64::from(i) * dt, ..InkPoint::new(f64::from(i) * step, 0.0, pressure)
+        }).collect();
+        let mut s = Stroke::new(Tool::ART_PEN, 0, 2.0, points);
+        shape_input(&mut s, gain, 0.3, zoom, speed, 0.25);
+        shape_art_tip(&mut s, 0.35, 0.0, zoom, speed, true);
+        s.points[20].pressure
+    };
+    let pressure = |p| write(p, 0.48, 0.0, 1.0, 4.0, 1.0);
+    let samples = [0.0, 0.25, 0.5, 0.75, 1.0].map(pressure);
+    assert!(samples.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(samples[2] - samples[1] > samples[1] - samples[0]);
+    let speed = |step, dt, zoom| write(0.8, 0.0, 0.65, step, dt, zoom);
+    assert!(speed(1.0, 16.0, 1.0) > speed(1.0, 2.0, 1.0));
+    assert!(close(speed(1.0, 4.0, 1.0), speed(0.5, 2.0, 1.0)));
+    assert!(close(speed(1.0, 4.0, 1.0), speed(0.5, 4.0, 2.0)));
+    assert!(close(speed(1.0, 0.0, 1.0), pressure(0.5)));
+    assert!(close(speed(1.0, 4.0, 1.0), write(0.1, 0.0, 0.65, 1.0, 4.0, 1.0)));
+}
+
+#[test]
+fn art_pen_release_distinguishes_hooks_flicks_stops_and_cuts() {
+    let write = |dx, dy, pressure, pause, cut_end| {
+        let mut points: Vec<_> = (0..=20).map(|i| InkPoint {
+            t: f64::from(i) * 4.0, ..InkPoint::new(0.0, f64::from(i), 0.5)
+        }).collect();
+        for i in 1..=4 {
+            let t = f64::from(i);
+            points.push(InkPoint {
+                t: 80.0 + t * 4.0 + if i == 4 { pause } else { 0.0 },
+                ..InkPoint::new(dx * t, 20.0 + dy * t, 0.5 + (pressure - 0.5) * t / 4.0)
+            });
+        }
+        let mut s = Stroke::new(Tool::ART_PEN, 0, 3.0, points);
+        s.cut_end = cut_end;
+        shape_input(&mut s, 0.48, 0.0, 1.0, 0.45, 0.25);
+        shape_art_tip(&mut s, 0.0, 0.0, 1.0, 0.45, true);
+        s.points[24].pressure
+    };
+    let regular = write(0.0, 1.0, 0.5, 0.0, false);
+    let diagonal = write(0.8, 0.6, 0.5, 0.0, false);
+    assert!(diagonal < regular && write(0.8, -0.6, 0.5, 0.0, false) < diagonal);
+    assert!(write(0.0, 1.0, 0.1, 0.0, false) < regular);
+    assert!(write(0.0, 1.0, 0.5, 90.0, false) > regular);
+    assert!(write(0.0, 1.0, 0.9, 0.0, false) > regular);
+    assert!(write(0.0, 1.0, 0.5, 0.0, true) > regular);
 }
 
 #[test]

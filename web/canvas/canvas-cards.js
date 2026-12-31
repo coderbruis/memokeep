@@ -214,8 +214,6 @@
     }
     function toolChanged() {
       if (tools.tool === 'cards') return;
-      const lasso = tools.tool === 'lasso';
-      root.classList.toggle('mkc-card-lasso', lasso);
       if (!panel.hidden) {
         ++epoch;
         button.setAttribute('aria-expanded', 'false');
@@ -234,7 +232,6 @@
       ++epoch;
       prepare();
       if (tools.tool !== 'cards') tools.selectTool('cards');
-      root.classList.remove('mkc-card-lasso');
       current = source; active = card;
       inlineAnchor = inline && source ? source : null;
       panel.hidden = marks.hidden = false;

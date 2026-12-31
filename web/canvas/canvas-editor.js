@@ -46,7 +46,11 @@
       const w = world(p);
       if (s.style?.horizontal && !s.guide) w.y = raw[1];
       if (!Number.isFinite(w.x) || !Number.isFinite(w.y)) continue;
-      if (up && w.x === raw.at(-6) && w.y === raw.at(-5)) continue;
+      if (up && w.x === raw.at(-6) && w.y === raw.at(-5)) {
+        // 原地顿笔没有新坐标，保留停顿时间，避免把最后一次移动当成甩笔。
+        if (s.style?.tool === TOOL.ART_PEN && p.timeStamp - s.start - raw.at(-1) >= 32) raw[raw.length - 1] = p.timeStamp - s.start;
+        continue;
+      }
       // 抬笔报告的零压力不应把细尾突然加粗到中压。
       const pt = samplePoint(p, s.start, w, raw.at(-4));
       // 直线模式始终以落笔位置为起点，沿尺时仍采用尺边投影。
@@ -81,7 +85,7 @@
       if (!(dt > 0 && dt <= 12 && Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) <= 6)) break;
       const next = world(p);
       if (s.images?.length && imageLimit(s.images, raw.at(-6), raw.at(-5), next) <= 1) break;
-      s.predicted.push(next);
+      s.predicted.push(s.style?.tool === TOOL.ART_PEN ? { ...next, t: p.timeStamp - s.start } : next);
       if (s.predicted.length === 2) break;
     }
   };
@@ -119,7 +123,7 @@
       <canvas class="mkc-dry"></canvas>
       <div class="mkc-paper-input"><canvas class="mkc-wet"></canvas></div>
       <svg class="mkc-laser" aria-hidden="true" hidden><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><circle fill="currentColor"/></svg>
-      <div class="mkc-notes"><div class="mkc-notes-world"></div><canvas class="mkc-notes-ink"></canvas></div>
+      <div class="mkc-notes"><div class="mkc-words-world"></div><div class="mkc-notes-world"></div><canvas class="mkc-notes-ink"></canvas></div>
       <canvas class="mkc-above-notes" width="0" height="0" aria-hidden="true"></canvas>
       <div class="mkc-imgedit"><div class="mkc-imgsel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
       <div class="mkc-imgbar mkc-glass"></div>
@@ -129,8 +133,8 @@
         <button class="mkc-round mkc-glass mkc-finger" data-act="finger">${NS.svg(NS.ICON.finger)}<span class="mk-tb-lbl">手写</span></button>
         <button type="button" class="mkc-round mkc-glass" data-act="layers" title="图层" aria-label="图层" aria-expanded="false"></button>
         <button type="button" class="mkc-round mkc-glass" data-act="outline" title="大纲" aria-label="大纲" aria-expanded="false">${NS.svg('<path d="M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2"/>')}<span class="mk-tb-lbl">大纲</span></button>
-        <button class="mkc-round mkc-glass" data-act="undo" title="撤销">${NS.svg(NS.ICON.undo)}</button>
-        <button class="mkc-round mkc-glass" data-act="redo" title="重做">${NS.svg(NS.ICON.redo)}</button>
+        <button class="mkc-round mkc-glass" data-act="undo" title="撤销" disabled>${NS.svg(NS.ICON.undo)}</button>
+        <button class="mkc-round mkc-glass" data-act="redo" title="重做" disabled>${NS.svg(NS.ICON.redo)}</button>
         <button type="button" class="mkc-round mkc-glass" data-act="writing" title="书写设置" aria-label="书写设置" aria-expanded="false">${NS.svg('<circle cx="12" cy="12" r="9.5"/><path d="M7.5 12h9M12 7.5v9"/>')}<span class="mk-tb-lbl">美化</span></button>
       </div>
       <div class="mkc-toast mkc-glass"></div>
@@ -187,7 +191,7 @@
     let queryTimer = 0, querySeq = 0, mutationRevision = 0;
     let clock = 0;
     const history = [], redoStack = [];
-    let historyTask = null;
+    let historyTask = null, pendingStrokes = 0;
     const layers = NS.createCanvasLayers(options.layout, currentLayout);
     const byLayer = layers.compare;
     const orderEntries = (a, b) => byLayer(a.element, b.element);
@@ -200,11 +204,28 @@
     // 通过 shared 使用编辑器的视图、元素缓存、写入队列和撤销记录；模块之间不直接互相调用，需要时经这里转一下。
     // 一个指针上正在进行的操作（拖便利贴、拖图片、等长按）登记在 sessions 里，双指缩放开始时一起放弃。
     const sessions = NS.createSessions();
+    let screenshotTool = null, capturing = false;
+    function leaveScreenshot() {
+      if (screenshotTool) tools.selectTool(screenshotTool);
+    }
     const shared = {
-      root, store, ink, cache, layers, readJson, writeJson, sessions, writingBtn, idle, newId: uuidv7, PAN_SLOP,
+      root, store, ink, cache, layers, canvasId, readJson, writeJson, sessions, writingBtn, idle, newId: uuidv7, PAN_SLOP,
       recognizeHandwriting: store.recognizeHandwriting, recognizeInk: store.recognizeInk,
-      chineseInk: !!store.inkModel?.chinese,
+      chineseInk: !!store.inkModel?.chinese, inkContext: !!store.inkModel?.context,
+      get paper() { return paper; },
+      onHandwritingChange: () => edits.changeHandwriting(),
       restoreWord: entry => edits.restoreWord(entry),
+      wordBounds: entry => notes.wordBounds(entry),
+      selectWord: id => notes.select(id),
+      correctWord: (entry, text) => edits.correctWord(entry, text),
+      mergeWordHistory(strokes) {
+        // 覆盖手势的原笔已先保存。合并其独立落笔记录，撤销时只还原被覆盖的字。
+        const ids = new Set(strokes.map(s => s.elementId));
+        for (let i = history.length - 1; i >= 0; i--) {
+          const step = history[i];
+          if (!step.removed?.length && step.added?.length && step.added.every(e => ids.has(e.elementId))) history.splice(i, 1);
+        }
+      },
       editingMindMap: entry => shared.mindMap?.editing(entry),
       renderMindMap: () => shared.mindMap?.render(),
       isMindAnnotationHidden: entry => shared.mindMap?.hidden(entry),
@@ -221,6 +242,10 @@
       enqueue: task => enqueue(task), write: ops => write(ops), record: entry => record(entry),
       addEntries: entries => addEntries(entries), removeIds: ids => removeIds(ids), putEntry: (next, opts) => putEntry(next, opts),
       drawDry: () => drawDry(), toast: text => toast(text), closePops: () => tools.closePops(),
+      screenshot: options.onRegionScreenshot || (() => screenshot(true)),
+      get screenshotOnly() { return !!screenshotTool; }, leaveScreenshot,
+      get selectionMove() { return edits.moving; },
+      drawDryArea: (from, to) => drawDryArea(from, to),
       drawImageMove(from, to) {
         if (coverEntries([{ element: { bounds: to } }])) drawDry();
         else drawDryArea(from, to);
@@ -237,9 +262,10 @@
       // 换工具、选中便利贴时退出图片模式。
       onPick: () => images.exit(), onSelect: () => images.exit(),
       onToolChange: () => {
+        screenshotTool = null;
         stopLaser();
         root.classList.toggle('mkc-pointing', tools.tool === 'laser');
-        $('.mkc-notes').classList.toggle('mkc-eraser-active', tools.tool === 'eraser');
+        root.classList.toggle('mkc-card-lasso', tools.tool === 'lasso');
         shared.cards?.toolChanged();
         shared.mindMap?.toolChanged();
         shared.tapes?.toolChanged();
@@ -359,6 +385,7 @@
       toast(`「${layer.name}」${layer.visible ? '已锁定，请先解锁' : '已隐藏，请先显示'}`);
     }
     function refreshLayers(previous = null) {
+      syncHistoryButtons();
       shared.mindMap?.reset();
       tools.closePops();
       images.exit();
@@ -589,9 +616,9 @@
       const margin = 2 / view.z;
       for (let i = start + entries.length; i < visible.length; i++) {
         const upper = visible[i];
-        if (upper.note && layers.canEdit(upper.element)) continue;
-        if (!upper.path && !upper.image) return false;
-        const b = upper.image ? images.boundsOf(upper) : upper.element.bounds;
+        if (upper.note && !upper.note.handwriting && layers.canEdit(upper.element)) continue;
+        if (!upper.path && !upper.image && !upper.note?.handwriting) return false;
+        const b = upper.note?.handwriting ? notes.wordBounds(upper) : upper.image ? images.boundsOf(upper) : upper.element.bounds;
         for (const { element: { bounds: a } } of entries) {
           if (a.maxX + margin >= b.minX && a.minX - margin <= b.maxX &&
               a.maxY + margin >= b.minY && a.minY - margin <= b.maxY) return false;
@@ -827,12 +854,14 @@
       active = null;
       pageAddsEl?.classList.remove('writing');
       s.predicted = [];
+      s.finishTip = s.style.tool === TOOL.ART_PEN;
       committing.push(s);
       drawWet(true);
       // 图形和字迹都是 stroke。进入书写流程后，原地点笔、短笔也要直接保存。
       const t0 = performance.now();
       const freehand = !s.style.underline && !s.style.pattern && !s.mind && !s.noteId && !s.guide && s.style.tool !== TOOL.HIGHLIGHTER;
-      const autoShapePath = freehand && tools.natural?.autoShape
+      const word = freehand && tools.natural?.auto && edits.natural.convert ? notes.rewriteTarget(s.raw) : null;
+      const autoShapePath = freehand && !word && tools.natural?.autoShape
         ? NS.recognizeAutoShape?.(s.raw, 1 / view.z)
         : null;
       const input = {
@@ -840,7 +869,7 @@
         raw: s.raw, gain: s.gain, stabilization: s.stabilization, tolerance: s.tolerance,
         ...(s.noteId ? { noteId: s.noteId, noteBounds: cache.get(s.noteId)?.element.bounds } : {}),
       };
-      persistence.enqueueStroke(input, async () => {
+      const saved = persistence.enqueueStroke(input, async () => {
         const elements = await NS.strokeElements(ink, input);
         if (!elements.length) await store.clearStroke?.(input.elementId);
         const addedEntries = await toEntries(elements);
@@ -865,8 +894,15 @@
         record(step);
         if (s.mind) s.mind.elements?.push(...elements);
         else if (autoShapePath) edits.scheduleShapeSnap(elements, [autoShapePath], s.style);
-        else if (freehand) edits.natural.add(step, s.raw, s.start, liftedAt);
+        else if (freehand) edits.natural.add(step, s.raw, s.start, liftedAt, word);
         stats.commitMs = performance.now() - t0;
+      });
+      // 抬笔即可排队撤销，慢写入时也不必等首笔保存完。
+      pendingStrokes++;
+      syncHistoryButtons();
+      saved.finally(() => {
+        pendingStrokes--;
+        syncHistoryButtons();
       });
     }
 
@@ -879,8 +915,24 @@
       }
       return false;
     }
+    // 三种橡皮共用逐字命中与分段。只在确定命中后给剩余片段分配新 ID。
+    function cutWords(words, hit) {
+      const removed = [], pieces = [];
+      for (const entry of words) {
+        if (!entry.note?.handwriting || cache.get(entry.element.elementId)?.element !== entry.element) continue;
+        const kept = NS.eraseWord(entry, hit);
+        if (!kept) continue;
+        removed.push(entry.element);
+        for (const piece of kept) {
+          piece.element.elementId = uuidv7();
+          piece.element.version = nextVersion();
+          pieces.push(piece);
+        }
+      }
+      return { removed, pieces };
+    }
     // 调用方已经进入写队列。删除和撤销必须使用同一批元素。
-    async function deleteStrokes(removed, tapes = null) {
+    async function deleteStrokes(removed, tapes = null, pieces = []) {
       if (readOnly) return;
       if (!removed.length) {
         if (tapes) record({ added: [], removed, tapes });
@@ -888,9 +940,12 @@
       }
       const ids = removed.map(e => e.elementId);
       removeIds(ids);
+      if (pieces.length) addEntries(pieces);
       drawDry();
-      await write(ids.map(elementId => ({ op: 'delete', elementId, version: nextVersion() })));
-      record({ added: [], removed, tapes });
+      const added = pieces.map(p => p.element);
+      await write(ids.map(elementId => ({ op: 'delete', elementId, version: nextVersion() }))
+        .concat(added.map(element => ({ op: 'add', element }))));
+      record({ added, removed, tapes });
     }
     function clearCurrentPage(annotationsOnly = false) {
       if (readOnly) return;
@@ -1040,16 +1095,24 @@
         const b = en.note?.handwriting ? notes.wordBounds(en) : e.bounds;
         if (b.minX > area.maxX || b.maxX < area.minX || b.minY > area.maxY || b.maxY < area.minY) continue;
         if (e.kind === 'stroke') items.push({ id: e.elementId, bytes: e.payload });
-        else if (en.note?.handwriting && hitsRect(b, circles, r)) words.push(e.elementId);
+        else if (en.note?.handwriting) words.push(en);
       }
       const forget = id => {
         const entry = cache.get(id);
         if (g.added.has(id)) g.added.delete(id); else if (entry) g.removed.set(id, entry.element);
       };
       if (words.length) {
-        words.forEach(forget);
-        removeIds(words);
-        drawDry();
+        const { removed, pieces } = cutWords(words, b => hitsRect(b, circles, r));
+        if (removed.length) {
+          const ids = removed.map(e => e.elementId);
+          ids.forEach(forget);
+          removeIds(ids);
+          if (pieces.length) {
+            for (const { element } of pieces) g.added.set(element.elementId, element);
+            addEntries(pieces);
+          }
+          drawDry();
+        }
       }
       if (!items.length) { settle(); if (g.circles.length) queueMicrotask(() => flushErase(g)); return; }
       g.flushing = (async () => {
@@ -1108,12 +1171,9 @@
           enqueue(async () => {
             const candidates = visible.filter(en => layers.canEdit(en.element) && (!g.hlOnly || en.tool === TOOL.HIGHLIGHTER));
             const hits = await NS.strokesInSelection(ink, candidates, g.lasso);
-            for (const entry of candidates) {
-              if (!entry.note?.handwriting) continue;
-              const { minX: x, minY: y, maxX: u, maxY: v } = notes.wordBounds(entry);
-              if (NS.intersectsSelection([x, y, u, y, u, v, x, v], g.lasso)) hits.push(entry.element);
-            }
-            await deleteStrokes(hits.filter(e => cache.get(e.elementId)?.element === e), tapes);
+            const { removed, pieces } = cutWords(candidates, ({ minX: x, minY: y, maxX: u, maxY: v }) =>
+              NS.intersectsSelection([x, y, u, y, u, v, x, v], g.lasso));
+            await deleteStrokes(hits.filter(e => cache.get(e.elementId)?.element === e).concat(removed), tapes, pieces);
           });
         }
         if (tools.tool === 'eraser' && tools.eraser.autoDeselect) tools.restorePrevTool();
@@ -1134,6 +1194,24 @@
     }
 
     // ---------- 写入与撤销 ----------
+    function historyIndex(stack) {
+      let i = stack.length - 1;
+      while (i >= 0 && stack[i].layerId !== layers.active) i--;
+      return i;
+    }
+    function syncHistoryButtons() {
+      const tapes = shared.tapes;
+      const canApply = stack => {
+        if (readOnly) return false;
+        if (tapes?.enabled) return tapes.canApplyHistory(stack === redoStack);
+        if (!layers.writable) return false;
+        if (pendingStrokes) return stack === history;
+        return historyIndex(stack) >= 0;
+      };
+      const undoDisabled = !canApply(history), redoDisabled = !canApply(redoStack);
+      if (undoBtn.disabled !== undoDisabled) undoBtn.disabled = undoDisabled;
+      if (redoBtn.disabled !== redoDisabled) redoBtn.disabled = redoDisabled;
+    }
     function record(entry) {
       entry.layerId = layers.active;
       history.push(entry);
@@ -1161,6 +1239,7 @@
       for (let i = redoStack.length - 1; i >= 0; i--) {
         if (redoStack[i].layerId === entry.layerId) redoStack.splice(i, 1);
       }
+      syncHistoryButtons();
     }
     // 反做一步：删除 added；removed 用新 ID 复制回来（已删 ID 有墓碑）。返回可再次反做的记录。
     async function invert(entry) {
@@ -1217,13 +1296,13 @@
       if (!layers.writable) return showLayerBlock();
       shared.mindMap?.finishText();
       const task = enqueue(async () => {
-        let i = from.length - 1;
-        while (i >= 0 && from[i].layerId !== layers.active) i--;
+        const i = historyIndex(from);
         if (i < 0) return;
         const inverse = await invert(from[i]);
         if (!inverse) return;
         to.push({ ...inverse, layerId: layers.active });
         from.splice(i, 1);
+        syncHistoryButtons();
       });
       historyTask = task;
       return task.finally(() => { if (historyTask === task) historyTask = null; });
@@ -1312,7 +1391,7 @@
       shared.mindMap?.moveView();
       shared.tapes?.moveView();
       shared.ruler?.syncScale();
-      // 文字与便签独立于干墨，跨出预取区时同步取已解码的条目。预览不改编辑缓存或写入队列。
+      // 预取点击区和可编辑便签。美化字本身随干墨和整板预览缩放。
       const rect = viewRect();
       if (!contains(noteRegion, rect)) {
         noteRegion = padded(rect);
@@ -1409,7 +1488,7 @@
       // 一旦捏合就按原始锚点缩放。即使捏回原倍率，也不继承平移的起步补偿和惯性。
       pinch.zoomed = true;
       pinch.start = null;
-      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, pinch.startZ * scale));
+      const z = scale === null ? view.z : Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, pinch.startZ * scale));
       view.x = x - pinch.offsetX * (z / pinch.startZ);
       view.y = y - pinch.offsetY * (z / pinch.startZ);
       view.z = z;
@@ -1617,9 +1696,9 @@
     const pensDown = new Set(), ignored = new Set();
     let penUpAt = -Infinity;
     const penBusy = () => pensDown.size > 0 || performance.now() - penUpAt < PALM_AFTER_PEN;
-    // 抬笔后可立即操作已打开的制卡面板。笔还在落下或接触面过大时，面板同样防误触。
-    const isPalm = (e, inCardPanel = false) => e.pointerType === 'touch' &&
-      (touchSize(e) > PALM_SIZE || (inCardPanel ? pensDown.size > 0 : penBusy()));
+    // 制卡面板和已选中内容可在抬笔后立即拖动，仍拒绝掌根和笔未抬起时的触摸。
+    const isPalm = (e, allowAfterPen = false) => e.pointerType === 'touch' &&
+      (touchSize(e) > PALM_SIZE || (allowAfterPen ? pensDown.size > 0 : penBusy()));
     // 拇指按实后可能跨过 80px。按相对之前最大接触宽度的增量拦截突变，避免轻触起步时被小基数放大。
     const fitsThumb = (start, size) => size <= THUMB_MAX && size - start.size <= THUMB_MAX_GROWTH;
     // 宽触点只能启动平移，不补发按下事件，以免误写、误擦或选中元素。
@@ -1653,6 +1732,7 @@
       rulerPair = null;
       shared.ruler?.finish();
       for (const id of touches.keys()) {
+        edits.cancel(id);
         shared.mindMap?.cancel(id);
         shared.tapes?.cancel(id);
         if (anchorDrag.owns(id)) anchorDrag.cancel();
@@ -1748,7 +1828,7 @@
         else endGesture();
       }
       if (e.pointerType === 'pen') beginPen(e);
-      else if (isPalm(e)) {
+      else if (isPalm(e, touch && touches.size === 1 && edits.canMoveAt(touch))) {
         ignored.add(e.pointerId);
         const contact = bigTouches.get(e.pointerId);
         if (contact && touchSize(e) <= THUMB_MAX && (shared.tapes?.enabled || readOnly || !layers.writable || !fingerDraws || spaceDown)) {
@@ -1797,7 +1877,7 @@
           else anchorDrag.start(anchor, e.pointerId, p, view.z);
           return;
         }
-        if (((!readOnly && layers.writable) || (tools.tool === 'lasso' && shared.cards)) && edits.down(e, p)) return;
+        if (edits.down(e, p)) return;
         if (!readOnly && layers.writable && shared.mindMap?.down(e, p)) return;
       }
       const onImage = tools.tool !== 'mindmap' && images.pointerDown(e, p);
@@ -1836,7 +1916,8 @@
       if (Math.hypot(p.x - d.x, p.y - d.y) < DISMISS_SLOP) return true;
       d.session.close(); dismissTap = null;
       if (active) return true;
-      if (tools.tool === 'eraser') beginErase(d.down); else beginStroke(d.down);
+      if (tools.tool === 'eraser') beginErase(d.down);
+      else beginStroke(d.down);
       return false;
     }
     function dismissUp(e) {
@@ -1847,10 +1928,10 @@
     }
     function onMove(e) {
       if (ignored.has(e.pointerId)) return;
-      if (edits.dragging && edits.move(e)) return;
       if (e.pointerType === 'touch' && !pinch && touchSize(e) > PALM_SIZE &&
           (pan?.id !== e.pointerId || !fitsThumb(pan, touchSize(e)))) {
         if (laserId === e.pointerId) stopLaser();
+        edits.cancel(e.pointerId);
         if (anchorDrag.owns(e.pointerId)) anchorDrag.cancel();
         shared.mindMap?.cancel(e.pointerId);
         shared.tapes?.cancel(e.pointerId);
@@ -1860,6 +1941,7 @@
         if (active?.id === e.pointerId && !active.eraser) { active = null; drawWet(); }
         return;
       }
+      if (edits.dragging && edits.move(e)) return;
       const p = local(e);
       if (laserId === e.pointerId) { pointLaser(p); return; }
       if (anchorDrag.owns(e.pointerId)) { anchorDrag.move(p); return; }
@@ -1946,7 +2028,7 @@
         }
         endErase();
         if (e.pointerType !== 'mouse' || tools.tool !== 'eraser') { hover = null; drawWet(); }
-      } else endStroke(e);
+      } else endStroke(e.type === 'pointerup' ? e : undefined);
     }
     // 待解码的便签笔迹仍在便签之上，但不拦截下一次落笔。空白处由下方的输入面接收。
     // 在同一处捕获，兼容便签转发的不冒泡滚轮事件。
@@ -1966,7 +2048,15 @@
       }
       shared.mindMap?.cancel(e.pointerId);
       if (anchorDrag.owns(e.pointerId)) anchorDrag.cancel();
-      if (laserId === e.pointerId || (active?.lasso && active.id === e.pointerId)) onUp(e);
+      // WebKit 有时只报告已抬笔的失捕事件。解除防掌触并用最后一个真实采样收笔，
+      // 不把失捕事件的默认坐标 (0, 0) 接到笔迹上。仍按着笔时允许捕获转交。
+      if (!e.buttons && edits.owns(e.pointerId)) {
+        pinchUp(e);
+        onUp(e);
+        return;
+      }
+      if (laserId === e.pointerId || (active?.lasso && active.id === e.pointerId) ||
+          (!e.buttons && pensDown.has(e.pointerId))) onUp(e);
     });
     const strayUp = e => { if (laserId === e.pointerId || shared.tapes?.owns(e.pointerId) || shared.mindMap?.owns(e.pointerId) || anchorDrag.owns(e.pointerId) || (active && e.pointerId === active.id) || edits.owns(e.pointerId)) onUp(e); };
     global.addEventListener('pointerup', strayUp);
@@ -2052,6 +2142,7 @@
       }
       if (!onCanvas || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
       if (e.key === 'Escape') {
+        if (screenshotTool) return leaveScreenshot();
         if (tools.tool === 'laser') tools.selectTool('pen');
         stopLaser();
         anchorDrag.cancel();
@@ -2071,7 +2162,9 @@
     // ---------- 按钮 ----------
     for (const b of slotted) b.addEventListener('click', onRootClick);
     function onRootClick(e) {
-      const act = e.target.closest('[data-act]')?.dataset.act;
+      const btn = e.target.closest('[data-act]');
+      if (btn?.disabled) return;
+      const act = btn?.dataset.act;
       if (['layers', 'cards', 'outline', 'writing'].includes(act)) shared.tapes?.collapse();
       if (shared.tapes?.enabled && ['note', 'image'].includes(act)) shared.tapes.switchMode('write');
       if (act === 'outline') return shared.outline.toggle();
@@ -2132,9 +2225,10 @@
       syncAnchorPermissions();
       edits.reset();
       root.classList.toggle('mkc-is-readonly', readOnly);
-      [...$$('.mkc-toolbar button'), undoBtn, redoBtn, fingerBtn, writingBtn].forEach(b => {
-        b.disabled = (readOnly && !['tape', 'laser'].includes(b.dataset.tool) && !(shared.cards && b.dataset.tool === 'lasso')) || b.hasAttribute('data-soon');
+      [...$$('.mkc-toolbar button'), fingerBtn, writingBtn].forEach(b => {
+        b.disabled = (readOnly && !['tape', 'laser', 'lasso'].includes(b.dataset.tool)) || b.hasAttribute('data-soon');
       });
+      syncHistoryButtons();
       if (readOnly) { active = null; wet.classList.remove('mkc-wet-top'); tools.closePops(); drawWet(); images.exit(); }
     }
 
@@ -2286,7 +2380,7 @@
     // 外部变更只替换涉及的元素，不重建编辑器，不触发布局回写或本地撤销记录。
     let disposed = false, applyingExternal = false, refreshTimer = 0;
     function idle(forChange = true) {
-      return !disposed && !deletingLayer && !shared.inkBusy && !pan && !pinch && !sessions.active && !images.importing &&
+      return !disposed && !capturing && !deletingLayer && !shared.inkBusy && !pan && !pinch && !sessions.active && !images.importing &&
         !edits.natural.pending && !persistence.unsavedCount && !notes.pendingCount &&
         (!forChange || (!shared.outline.editing && !shared.tapes?.busy && !shared.mindMap?.busy && !edits.selecting && !root.querySelector('textarea:focus, input:focus, [contenteditable]:focus')));
     }
@@ -2343,7 +2437,7 @@
           root.classList.toggle('mkc-dark-paper', NS.isDarkPaper(paper.background));
           shared.outline.render();
           refreshLayers();
-        }
+        } else if (ids.size) syncHistoryButtons();
         if (!contains(loaded, viewRect())) scheduleQuery();
         repaintExternal();
       };
@@ -2359,6 +2453,48 @@
       await edits.natural.flush();
       const result = await persistence.flush();
       return edits.natural.pending ? { ...result, success: false, pendingOperations: result.pendingOperations + 1 } : result;
+    }
+
+    async function screenshot(selection, isCurrent = () => true) {
+      if (disposed || capturing) return;
+      if (active || pinch || pan || edits.dragging || shared.tapes?.busy) return toast('请先结束当前操作');
+      const region = selection && edits.screenshotRegion;
+      if (selection && !region) {
+        const previous = screenshotTool || tools.tool;
+        shared.outline.close(); layerPanel.close(); tools.closePops(); images.exit();
+        tools.selectTool('lasso');
+        screenshotTool = ['pen', 'highlighter', 'eraser', 'lasso', 'shape', 'text'].includes(previous) ? previous : 'pen';
+        edits.reset();
+        return toast('在画布上圈出要保存的范围');
+      }
+      const shot = {
+        store, ink, canvasId, paper, zoom: view.z, dpr, desk: getComputedStyle(root).backgroundColor,
+        bounds: region?.bounds || viewRect(), polygon: region?.polygon, tapes: shared.tapes?.screenshot,
+        hideAnnotations: shared.mindMap?.annotationsHidden,
+        layout: { ...currentLayout(), ...layers.layoutFields },
+      };
+      const title = (options.info?.title || '画布') + (selection ? ' · 套索截图' : ' · 全屏截图');
+      capturing = true;
+      root.classList.add('mkc-capturing');
+      try {
+        const result = await flushEditor();
+        if (disposed || !isCurrent()) return;
+        if (!result.success || persistence.unsavedCount || active) return toast('画布尚未保存，请稍后重试截图');
+        // 最后一笔可能补页。视口、图层显隐和胶带揭晓仍沿用点击时的状态。
+        shot.layout.pages = pages.toPages();
+        const blob = await NS.captureScreenshot(shot);
+        if (disposed || !isCurrent()) return;
+        const path = await NS.saveCanvasExport(store, { title, format: 'png', blob });
+        if (path && !disposed && isCurrent()) {
+          if (selection && edits.screenshotRegion === region) leaveScreenshot();
+          toast('截图已保存到 ' + path);
+        }
+      } catch (error) {
+        if (!disposed && isCurrent()) toast('截图失败：' + error.message);
+      } finally {
+        capturing = false;
+        root.classList.remove('mkc-capturing');
+      }
     }
 
     function locate(target, left = 0) {
@@ -2414,6 +2550,7 @@
     });
     shared.tapes = NS.mountTapes?.(shared, {
       tools, pages, layer: layoutExtra.tapeLayer, locate, isPalm, info: options.info, cards: options.cards, flush: flushEditor,
+      onHistoryChange: syncHistoryButtons,
       settleView() {
         // 第二指按下时先取消胶带预览、再开始双指手势，中间不能重置画面。
         if (pan || pinch || touches.size > 1) return false;
@@ -2458,7 +2595,7 @@
     scheduleQuery(0);
 
     return {
-      setReadOnly,
+      setReadOnly, screenshot,
       get hasTapes() { return !!shared.tapes?.layer.items.length; },
       // 回到原题时按当前可见层导出自测图，临时显隐不写回布局。
       get exportLayout() { return { ...currentLayout(), ...layers.layoutFields }; },
@@ -2496,7 +2633,7 @@
         root.removeEventListener('pointermove', pinchMove, true);
         root.removeEventListener('pointerup', pinchUp, true);
         root.removeEventListener('pointercancel', pinchUp, true);
-        edits.natural.dispose(); edits.reset(); overview.dispose(); gesture.end();
+        edits.dispose(); overview.dispose(); gesture.end();
         clearTimeout(wheelEnd);
         cancelGestureFrame();
         disposeWet();

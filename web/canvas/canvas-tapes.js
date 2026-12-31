@@ -135,6 +135,7 @@
       return el;
     }
     function render() {
+      options.onHistoryChange();
       world.hidden = !shown();
       const counts = new Map(), live = new Set(layer.items.map(t => t.id));
       for (const [id, el] of nodes) {
@@ -306,6 +307,7 @@
       const { node, kind, item } = drag;
       drag = null;
       if (ctx.disposed) return;
+      options.onHistoryChange();
       // 第二指接管时可能还没拖出预览。只回滚有变化的那一条，保留面板和其余胶带。
       if (node && kind === 'new') {
         node.remove();
@@ -330,6 +332,7 @@
       drag = { id: e.pointerId, kind, origin, p, shape, width, page: pages.rect(source), key: pages.key(source.c, source.r),
         item: target || { id: ctx.newId(), color },
         session: ctx.sessions.open('tape', discardPreview) };
+      options.onHistoryChange();
       return true;
     }
     function move(e, p) {
@@ -404,6 +407,8 @@
     }
     return {
       get layer() { return layer; }, get visible() { return shown(); }, get enabled() { return mode !== 'write'; },
+      canApplyHistory: isRedo => editing() && !drag && (isRedo ? redo : history).length > 0,
+      get screenshot() { return shown() && layer.items.length ? { items: layer.items, revealed: new Set(revealed) } : null; },
       get busy() { return !!drag || !!cards?.active; },
       down, move, up, owns, cancel, toggle, applyHistory, eraseHits, changeErased, changeLayer, switchMode, toolChanged, syncView, moveView,
       locate: locateCard, collapse: () => panel.collapse?.(), position: () => panel.position?.(),

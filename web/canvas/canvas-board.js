@@ -36,15 +36,36 @@
   }
 
   /** 新建：先弹出对话框选名称和纸张，取消返回 null。失败时抛出错误，QUOTA 的提示文字已换好。 */
-  async function createCanvasWithDialog(store, { placeholder, folder, folders, onCreateFolder }) {
+  async function createCanvasWithDialog(store, { placeholder, folder, folders, onCreateFolder, initialTab } = {}) {
     if (noWasm) throw Object.assign(new Error(NO_WASM_NOTICE), { code: 'NO_WASM' });
-    const choice = await paperDialog({ mode: 'create', placeholder, folder: folder === '/' ? '' : folder, folders, onCreateFolder });
+    const choice = await paperDialog({ mode: 'create', initialTab, placeholder, folder: folder === '/' ? '' : folder, folders, onCreateFolder });
     if (!choice) return null;
     const id = uuid();
     try {
       await store.createCanvas(id, choice.title || placeholder, choice.paper, choice.organization);
       if (choice.expand && choice.expand !== 'both' && typeof store.setLayout === 'function') {
         await store.setLayout(id, { pages: [[0, 0]], anchors: [], expand: choice.expand });
+      }
+    } catch (error) {
+      throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
+    }
+    return id;
+  }
+
+  /** 快速画布：0 弹窗按默认快速画布预设直接创建。 */
+  async function createQuickCanvas(store, { placeholder, folder, preset } = {}) {
+    if (noWasm) throw Object.assign(new Error(NO_WASM_NOTICE), { code: 'NO_WASM' });
+    const p = preset || NS.defaultQuickCanvasPreset?.() || { paper: NS.defaultCanvasPaper?.() || NS.DEFAULT_PAPER, expand: NS.defaultCanvasExpand?.() || 'both', folder: '' };
+    const useFolder = String(folder && folder !== '/' ? folder : (p.folder || '')).trim();
+    let organization;
+    if (useFolder && NS.normalizeOrganization) {
+      try { organization = NS.normalizeOrganization({ folder: useFolder }); } catch {}
+    }
+    const id = uuid();
+    try {
+      await store.createCanvas(id, placeholder || p.name || '快速画布', p.paper, organization);
+      if (p.expand && p.expand !== 'both' && typeof store.setLayout === 'function') {
+        await store.setLayout(id, { pages: [[0, 0]], anchors: [], expand: p.expand });
       }
     } catch (error) {
       throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
@@ -127,7 +148,8 @@
           <div class="mk-canvas-export">
             <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg><span class="mk-tb-lbl">导出</span></button>
             <div class="mk-canvas-export-menu" role="menu" hidden>
-              <button type="button" role="menuitem" data-format="screen">当前屏幕截图<small>截取当前可视区域 PNG</small></button>
+              <button type="button" role="menuitem" data-format="screen">全屏截图<small>保存当前画面，不含工具栏</small></button>
+              <button type="button" role="menuitem" data-format="region">套索区域截图<small>自由圈选或矩形框选后保存</small></button>
               <button type="button" role="menuitem" data-format="quiz" hidden>自测版 PNG<small>盖住全部胶带，合并为图片</small></button>
               <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
               <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
@@ -164,26 +186,6 @@
     }
     async function exportCurrent(format) {
       setExportMenu(false);
-      if (format === 'screen') {
-        try {
-          const canvases = Array.from(container.querySelectorAll('.mkc-stage canvas'));
-          const base = canvases.find(c => c.width > 0 && c.height > 0);
-          if (!base) { showToast('当前画面为空'); return; }
-          const out = document.createElement('canvas');
-          out.width = base.width;
-          out.height = base.height;
-          const g = out.getContext('2d');
-          g.fillStyle = '#ffffff';
-          g.fillRect(0, 0, out.width, out.height);
-          for (const c of canvases) { if (c.width > 0 && c.height > 0) g.drawImage(c, 0, 0, out.width, out.height); }
-          const a = document.createElement('a');
-          a.href = out.toDataURL('image/png');
-          a.download = (current?.title || 'canvas') + '-screen.png';
-          a.click();
-          showToast('已保存当前屏幕截图');
-        } catch { showToast('截图失败，请稍后重试'); }
-        return;
-      }
       if (!current || exporting) return;
       exporting = true;
       const btn = $('.mk-canvas-export-btn');
@@ -191,6 +193,10 @@
       try {
         // 先把还在排队的笔画写进存储，导出的是最新内容。
         const target = editor, source = current, request = nav;
+        if (format === 'screen' || format === 'region') {
+          await target.screenshot(format === 'region', () => request === nav && target === editor);
+          return;
+        }
         const withTapes = format === 'quiz';
         // 回跳自测会临时隐藏答案层，保存期间即使退出自测也应沿用点击时的显隐。
         const quizLayout = withTapes ? target?.exportLayout : null;
@@ -296,7 +302,7 @@
         store: protectedStore, ink: canvasInk(), canvasId: info.canvasId, deviceId: options.deviceId || 'desktop', readOnly: !info.writable, paper: NS.paperOf(info), layout: info.layout || null,
         // 仅在布局保存成功后更新，离开时再同步给列表。
         onLayout: layout => { info.layout = layout; },
-        cards: options.cards, info,
+        cards: options.cards, info, onRegionScreenshot: () => exportCurrent('region'),
         slots: { history: $('[data-slot="history"]'), finger: $('[data-slot="finger"]'), writing: $('[data-slot="writing"]') },
         onError: error => {
           global.MemoKeepDiagnostics?.record('canvas', error);
@@ -409,5 +415,5 @@
     };
   }
 
-  Object.assign(NS, { createCanvasBoard, createCanvasWithDialog, changeCanvasPaper, renameCanvasInPlace, canvasInk, CANVAS_NO_WASM: noWasm ? NO_WASM_NOTICE : '' });
+  Object.assign(NS, { createCanvasBoard, createCanvasWithDialog, createQuickCanvas, changeCanvasPaper, renameCanvasInPlace, canvasInk, CANVAS_NO_WASM: noWasm ? NO_WASM_NOTICE : '' });
 })(typeof window !== 'undefined' ? window : globalThis);

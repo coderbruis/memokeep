@@ -1019,8 +1019,10 @@
         event.stopPropagation();
         const document = actions.documentById(documentId);
         if (!document) return;
+        // 更多菜单已关闭，菜单项的坐标为零。用仍在页面上的笔记卡片定位。
+        const row = config.$$('#libraryContent [data-document-row]').find(item => item.dataset.documentRow === documentId);
         openTreeDeletePopover({
-          anchor: deleteDocTrigger.closest('[data-open-document-row]') || deleteDocTrigger,
+          anchor: row,
           title: `删除笔记「${document.title || '未命名笔记'}」？`,
           description: deleteImpact('document', documentId),
           onConfirm: () => actions.deleteDocument(documentId, { keepCards: true })
@@ -1038,7 +1040,7 @@
         const library = env.application.state.knowledge.libraryById(libraryId);
         if (!library) return;
         openTreeDeletePopover({
-          anchor: deleteLibTrigger,
+          anchor: config.$('#libraryContent [data-note-directory-menu="library"]'),
           title: `删除目录「${library.name || '未命名目录'}」？`,
           description: deleteImpact('library', libraryId),
           onConfirm: async () => {

@@ -334,6 +334,7 @@
       moveView() { if (enabled) view.moveView(selected); },
       get busy() { return !!draft || cards.active; },
       get writing() { return enabled && (annotating || !!draft); },
+      get annotationsHidden() { return enabled && !annotations; },
       restoreIds(restored) {
         if (draft) draft.elements = draft.elements.map(e => restored.get(e.elementId) || e);
       },

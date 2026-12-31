@@ -44,22 +44,28 @@
     function position() {
       if (drawer.hidden) return;
       const narrow = ctx.width < 720;
-      const leftBar = root.classList.contains('mkc-mm-on') ? root.querySelector('.mkc-mm-left') : toolbar;
-      const vertical = leftBar !== toolbar || toolbar.classList.contains('vertical');
-      let left = 14, top = 14, bottom = 14;
-      if (vertical && !narrow && leftBar?.offsetLeft < ctx.width / 2) {
-        left = leftBar.offsetLeft + leftBar.offsetWidth + 12;
+      // 脑图与书写共用同一工具栏。吸附动画期间按目标位置避让，分屏也保留两侧的点击区域。
+      const vertical = toolbar.classList.contains('vertical');
+      const x = parseFloat(toolbar.style.left), y = parseFloat(toolbar.style.top);
+      let left = 14, right = 14, top = 14, bottom = 14;
+      if (vertical) {
+        if (x < ctx.width / 2) left = x + toolbar.offsetWidth + 12;
+        else right = ctx.width - x + 12;
       }
-      const edge = left + 304;
+      const edge = Math.min(left + 304, ctx.width - right);
       const bounds = bar.getBoundingClientRect(), area = root.getBoundingClientRect();
       if (bounds.left - area.left < edge + 8) top = Math.max(top, bounds.bottom - area.top + 10);
-      if (!vertical && toolbar.offsetLeft < edge) {
-        if (toolbar.offsetTop < ctx.height / 2) top = Math.max(top, toolbar.offsetTop + toolbar.offsetHeight + 10);
-        else bottom = ctx.height - toolbar.offsetTop + 10;
+      if (!vertical && x < edge) {
+        if (y < ctx.height / 2) top = Math.max(top, y + toolbar.offsetHeight + 10);
+        else bottom = ctx.height - y + 10;
       }
       if (ctx.height - top - bottom < 240) { top = Math.max(12, bounds.bottom - area.top + 6); bottom = 8; }
-      Object.assign(drawer.style, { left: left + 'px', top: top + 'px', bottom: bottom + 'px' });
+      const oldWidth = drawer.offsetWidth;
+      Object.assign(drawer.style, { left: left + 'px', top: top + 'px', bottom: bottom + 'px',
+        maxWidth: Math.max(0, ctx.width - left - right) + 'px' });
       inset = narrow ? 0 : left + drawer.offsetWidth + 12;
+      // 地图按钮使用绝对坐标，宽度变更时同步更新命中区，保留大纲编辑中的输入。
+      if (tab === 'pages' && items.size && oldWidth !== drawer.offsetWidth) render();
     }
     function drawMap() {
       const map = node('div', 'mkc-outline-map');

@@ -60,18 +60,27 @@ test('笔型设置换算成笔画属性', () => {
   assert.equal(byKey.size, NS.PEN_TYPES.length, '预设键不可重复');
   for (const key of ['fountain', 'dynamic']) assert.equal(byKey.get(key).tool, NS.TOOL.PEN);
   assert.notDeepEqual(byKey.get('fountain').def, byKey.get('dynamic').def);
-  for (const key of ['pencil', 'ballpoint', 'fineliner', 'brush', 'calligraphy', 'marker', 'crayon']) {
+  for (const key of ['pencil', 'ballpoint', 'fineliner', 'brush', 'marker', 'crayon']) {
     assert.equal(byKey.get(key).tool, NS.TOOL[key.toUpperCase()]);
   }
   assert.ok(NS.PEN_TYPES.every(t => Object.values(NS.TOOL).includes(t.tool)));
   assert.ok(!NS.PEN_TYPES.some(t => t.tool === NS.TOOL.HIGHLIGHTER), '荧光笔单独一个按钮');
 
-  const pen = NS.PEN_TYPES.find(t => t.key === 'calligraphy');
+  const pen = byKey.get('calligraphy');
+  assert.equal(NS.TOOL.CALLIGRAPHY, 6);
+  assert.equal(NS.TOOL.ART_PEN_V1, 9);
+  assert.equal(NS.TOOL.ART_PEN, 10);
+  assert.equal(pen.name, '艺术钢笔');
+  assert.equal(pen.tool, NS.TOOL.ART_PEN);
+  assert.equal(byKey.get('fountain').name, '钢笔');
+  assert.equal(byKey.get('fountain').tool, 0);
   const s = NS.penStyle(pen, pen.def, 0x2f6bdeff, { tilt: true, azimuth: false });
   assert.equal(s.style.flags, NS.FLAG.TILT | NS.FLAG.NIB);
-  assert.equal(s.style.nibFlatness, 0.85);
-  assert.ok(Math.abs(s.style.nibAngle - 40 * Math.PI / 180) < 1e-12);
-  assert.equal(s.gain, 0.6);
+  assert.equal(s.style.nibFlatness, 0.4);
+  assert.ok(Math.abs(s.style.nibAngle - 15 * Math.PI / 180) < 1e-12);
+  assert.equal(s.style.contrast, 0.35);
+  assert.equal(s.style.speed, 0.45);
+  assert.equal(s.gain, 0.48);
 
   const round = NS.penStyle(NS.PEN_TYPES[0], { ...NS.PEN_TYPES[0].def, flat: 0.01 }, 0x1b1f27ff);
   assert.equal(round.style.flags, 0, '扁平度很小时按圆头处理，不写扁笔尖');
@@ -490,7 +499,8 @@ test('新布局读取失败或校验期间又有修改时不能用旧草稿放�
 
 test('灵动笔独立调速，兼容旧设置与零响应，钢笔不受影响', () => {
   const ns = load('tools.js', 'canvas-toolbar.js');
-  const [pen, dyn] = ns.PEN_TYPES;
+  const pen = ns.PEN_TYPES.find(t => t.key === 'fountain');
+  const dyn = ns.PEN_TYPES.find(t => t.key === 'dynamic');
   const style = (type, speed) => ns.penStyle(type, { ...type.def, speed }, 0).style;
   assert.equal(style(dyn).speed, 0.65);
   assert.equal(style(dyn, 0).speed, 0);
@@ -513,6 +523,20 @@ test('采集只存真实点，限制预测距离与时间，抬笔保留最后�
   assert.deepEqual(s.raw.slice(-6), [7.5, 0, 0.2, 0, 0, 13]);
   append({ ...pen(25, 45, 0), type: 'pointerup' });
   assert.equal(s.raw.length, 30);
+});
+
+test('艺术钢笔预测时间只供预览使用，原地顿笔保留抬笔时间和最后压力', () => {
+  const ns = load('tools.js', 'canvas-editor.js');
+  const s = { raw: [0, 0, .5, 0, 0, 0], start: 10, style: { tool: ns.TOOL.ART_PEN } };
+  const pen = { pointerType: 'pen', clientX: 6, clientY: 0, pressure: .75, timeStamp: 16 };
+  const next = { ...pen, clientX: 8, timeStamp: 19 };
+  const append = e => ns.appendInkSamples(s, e, { x: 6, y: 0 }, p => p);
+  append({ ...pen, getPredictedEvents: () => [next] });
+  assert.deepEqual(plain(s.predicted), [{ x: 8, y: 0, t: 9 }]);
+  assert.equal(s.raw.at(-1), 6);
+  append({ ...pen, type: 'pointerup', pressure: 0, timeStamp: 110 });
+  assert.deepEqual(s.raw, [0, 0, .5, 0, 0, 0, 6, 0, .75, 0, 0, 100]);
+  assert.equal(s.predicted.length, 0);
 });
 
 test('同帧连续移动只重绘一次，立即落笔、抬笔会取消排队的旧帧', () => {
@@ -833,6 +857,16 @@ test('实时笔尖直接复用 WASM 的笔压、方向、速度、收尖和提�
     f.tasks(); f.frame(); f.frame();
     assert.deepEqual(f.requests, [], '完整轮廓不再发送重复预览');
     assert.equal(f.frames.size, 0);
+    if (s.style.tool === ns.TOOL.ART_PEN) {
+      const wet = s.polygon;
+      f.shared.active = null;
+      s.finishTip = true;
+      f.scene.committing.push(s);
+      f.drawWet(true);
+      assert.notDeepEqual(s.polygon, wet, '抬笔没有新坐标也要完成收锋');
+      assert.deepEqual(s.polygon, handle({ ...request, op: 'preview', style: { ...s.style, finished: true } }).result.polygon);
+      assert.ok(saved.every((v, i) => Math.abs(v - s.polygon[i]) < .025));
+    }
   }
 });
 

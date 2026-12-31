@@ -7,7 +7,7 @@
 // - render   { payloads: [Uint8Array] }                       → { strokes: [{ tool, color, polygon } | null] }  损坏的为 null
 // - erase    { items: [{ id, bytes }], circles, r }           → { changes: [{ id, pieces: [{ bytes, bounds }] }] }  只返回擦到的
 // - hit      { items: [{ id, bytes }], circles, tolerance }   → { ids }       整笔擦除：碰到任一圆的笔画
-// style：{ tool, color, width, flags, nibFlatness, nibAngle, zoom, speed, sharpness, pattern, streamline, contrast, waveHeight, waveWidth }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
+// style：{ tool, color, width, flags, nibFlatness, nibAngle, zoom, speed, sharpness, pattern, streamline, contrast, waveHeight, waveWidth, finished }；points：Float64Array，每点 6 个数 x, y, pressure, tilt, azimuth, t；
 // circles：Float64Array，圆心 x0, y0, x1, y1, …；gain：压力灵敏度（1 为不变）；stabilization：防抖 0–1。
 
 import init, * as wasm from '../vendor/memokeep-ink/memokeep_ink_wasm.js';
@@ -24,6 +24,7 @@ export function createInkCore(ink) {
   const withStyle = (style, use) => {
     const s = new ink.StrokeStyle(style.tool, style.color >>> 0, style.width, style.flags | 0, style.nibFlatness || 0, style.nibAngle || 0);
     try {
+      if (style.finished) s.finished = true;
       if (Number.isFinite(style.sharpness)) s.sharpness = style.sharpness;
       if (style.pattern) s.pattern = style.pattern;
       if (style.streamline) s.streamline = style.streamline;
@@ -112,7 +113,7 @@ export function createInkCore(ink) {
             }
             const rgba = color == null ? style.color : (color & 0xffffff00) | (style.color & 255);
             const moved = withStyle({ tool: style.tool, width: Math.max(0.5, style.width * widthScale), color: rgba,
-              flags: style.flags, nibAngle: style.nibAngle, nibFlatness: style.nibFlatness },
+              flags: style.flags, nibAngle: style.transformedNibAngle(sx, sy, angle), nibFlatness: style.nibFlatness },
             s => take(ink.commitStroke(s, points, 0)));
             const strength = decoded.strength;
             return strength ? moved.map(item => restyle(item.bytes, strength) || item) : moved;

@@ -34,6 +34,8 @@ test('运行异常和异步失败只保留固定短码与脚本位置，拒绝�
   const next = client(store);
   next.record('ink.multiword', { text: 'good news', strokes: 'private' });
   assert.equal(next.log.split('\n').length, 4);
+  next.record('canvas.draft', { name: 'AbortError', message: 'private', raw: 'private' });
+  assert.match(next.log, /canvas\.draft AbortError$/);
   assert.doesNotMatch(next.log, /private|good|news|token/);
 });
 

@@ -29,6 +29,44 @@ test('compact directory preserves metadata and exposes count, search, sort, view
   assert.equal(f.$('[data-note-directory-view]'), undefined, 'The directory only has the card view');
   assert.equal(f.run('JSON.stringify(data)'), before);
 });
+test('关闭更多菜单后，删除确认仍指向对应笔记卡片或目录按钮，并避开窗口边缘', async () => {
+  const f = fixture();
+  f.run("data.documents[2].title = data.documents[7].title = '手机笔记'");
+  f.mount();
+  const viewport = { innerWidth: 1200, innerHeight: 800 };
+  Object.assign(f.window, viewport);
+  Object.assign(f.context, viewport);
+  const click = target => {
+    f.context.target = target;
+    return f.run('applicationShell.actions.handleLibraryContentClick({ target, stopPropagation() {} })');
+  };
+  for (const [id, [left, top, width, height], expected] of [
+    ['doc-2', [350, 150, 220, 130], ['right', '580px', '193px']],
+    ['doc-7', [930, 680, 220, 110], ['left', '676px', '672px']],
+    ['library', [1130, 85, 30, 30], ['left', '876px', '78px']],
+  ]) {
+    const trigger = f.$(`[data-note-directory-menu="${id}"]`);
+    const anchor = trigger.closest('[data-document-row]') || trigger;
+    const menu = f.$(id === 'library' ? '#noteDirectoryLibraryMenu' : '#noteDirectoryDocumentMenu');
+    let open = false;
+    menu.showPopover = () => { open = true; };
+    menu.hidePopover = () => { open = false; };
+    const matches = menu.matches.bind(menu);
+    Object.defineProperty(menu, 'matches', { configurable: true, value: selector => selector === ':popover-open' ? open : matches(selector) });
+    trigger.getBoundingClientRect = anchor.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height });
+    await click(trigger);
+    assert.equal(open, true);
+    const remove = menu.querySelector('[data-delete-document], [data-delete-library]');
+    remove.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, height: 0, width: 0 });
+    await click(remove);
+    const pop = f.$('#treeDeletePopover');
+    assert.equal(open, false);
+    assert.equal(anchor.classList.contains('is-delete-target'), true);
+    assert.deepEqual([pop.dataset.side, pop.style.left, pop.style.top], expected);
+    pop.querySelector('[data-tree-delete-pop=cancel]').click();
+    assert.equal(anchor.classList.contains('is-delete-target'), false);
+  }
+});
 test('directory search, file filters, pagination and view changes retain the current scope', () => {
   const f = fixture(); f.run("for (let i = 0; i < 10; i++) data.documents.push({ id: 'extra-' + i, title: '额外' + i, knowledgeBaseId: 'library', content: '', tagIds: [], metadata: {fileType: 'md'}, updatedAt: '2026-09-01T00:00:00Z' })");
   f.mount(); assert.equal(f.document.querySelectorAll('[data-document-row]').length, 20);

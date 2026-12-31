@@ -32,15 +32,24 @@
   }
   // 识别词复用文本框格式。原迹必须整批有效，避免损坏时只还原一部分笔画。
   const MAX_WORD_STROKES = 64;
+  // 转换与重开共用字符范围，避免混排结果重开后退化为无法还原的普通文本框。
+  function wordCharacters(text) {
+    return typeof text === 'string' && text.length <= 64 &&
+      /^[\p{Script=Han}A-Za-z0-9，。！？、：；（）,.!?:;()'’%-]{1,32}$/u.test(text);
+  }
+  function isWordText(text) {
+    return wordCharacters(text) && /[\p{Script=Han}A-Za-z0-9]/u.test(text) && !/^[A-Za-z]$/.test(text) &&
+      !/^['’-]|['’-]$/.test(text);
+  }
   const wordSpacing = value => Number.isInteger(value) && value >= -2 && value <= 8 ? value : 0;
   function wordSource(n) {
     const source = n.handwriting;
+    // 擦除后可能只剩一个字母或标点。跨字连笔无法独立还原时不冒用整词原笔。
+    const partial = source?.partial === true;
     if (!source || typeof source.font !== 'string' || !source.font || source.font.length > 80 ||
-        typeof n.text !== 'string' || n.text.length > 64 ||
-        !(/^\p{Script=Han}{1,32}$/u.test(n.text) ||
-          (n.text.length >= 2 && n.text.length <= 32 && /^[a-z]+(?:['’-][a-z]+)*$/iu.test(n.text))) ||
+        !(partial ? wordCharacters(n.text) : isWordText(n.text)) ||
         ![n.w, n.h].every(v => Number.isFinite(v) && v > 0) ||
-        !Array.isArray(source.strokes) || !source.strokes.length || source.strokes.length > MAX_WORD_STROKES) return null;
+        !Array.isArray(source.strokes) || (!partial && !source.strokes.length) || source.strokes.length > MAX_WORD_STROKES) return null;
     for (const s of source.strokes) {
       const b = s?.bounds;
       if (!b || ![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) || b.minX > b.maxX || b.minY > b.maxY ||
@@ -67,11 +76,13 @@
   }
   const toB64 = bytes => { let t = ''; for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(t); };
   // 和重开画布共用校验，避免为校验再解码一次包含全部原迹的 JSON。
-  function makeWordEntry(source, { x, y, w, h }, { text, bold, color, font, size, spacing }) {
+  function makeWordEntry(source, { x, y, w, h }, { text, bold, color, font, size, spacing, style, candidates }) {
     const note = { v: 1, style: 'textbox', text, w, h, size: size > 0 ? size : h, bold: !!bold,
       ...(wordSpacing(spacing) ? { spacing } : {}),
       foreground: '#' + (color >>> 8).toString(16).padStart(6, '0'),
-      handwriting: { font, strokes: source.map(e => ({ b: toB64(e.payload), z: e.z, bounds: e.bounds })) } };
+      handwriting: { font, ...(style ? { style } : {}),
+        ...(candidates?.length ? { candidates: [...new Set(candidates)].filter(isWordText).slice(0, 5) } : {}),
+        strokes: source.map(e => ({ b: toB64(e.payload), z: e.z, bounds: e.bounds })) } };
     if (!wordSource(note)) return null;
     const element = { kind: NOTE_KIND, z: source[0].z, payload: enc.encode(JSON.stringify(note)),
       bounds: { minX: x, minY: y, maxX: x + w, maxY: y + h } };
@@ -90,34 +101,74 @@
   // 放大后量字形（包括斜体越过起点的部分和下伸笔画），再等比放回原迹范围。
   // 编辑器、缩略图和导出共用同一套基线和缩放，避免小字号被浏览器舍入。
   let wordMeasure;
-  function wordStyle(n) {
-    const family = NS.wordFont?.(n.handwriting.font) || 'sans-serif', weight = n.bold ? 600 : 400;
-    return { family, weight, font: weight + ' 100px ' + family };
+  const wordFamily = n => NS.wordFont?.(n.handwriting.font) || 'sans-serif';
+  function wordStyle(n, han = /\p{Script=Han}/u.test(n.text)) {
+    const family = wordFamily(n);
+    const look = n.handwriting.style, w = look?.weight;
+    const outlined = han && Number.isFinite(look?.outline) && look.outline >= 0 && look.outline <= 2.2;
+    // 中文按常规字重测量和描边，避免浏览器合成粗体与描边叠加。旧字保持原有字重。
+    const weight = outlined ? 400 : Number.isInteger(w) && w >= 330 && w <= 700 ? w : n.bold ? 600 : 400;
+    return { family, weight, outline: outlined ? look.outline : 0, font: weight + ' 100px ' + family };
   }
   function wordLayout(n) {
+    // 保留擦除前的字号、基线与字距，避免重新按剩余文字的宽高拉伸或向左收拢。
+    const saved = n.handwriting.partial && n.handwriting.layout;
+    if (saved && Array.isArray(saved.offsets) && saved.offsets.length === Array.from(n.text).length &&
+        [saved.x, saved.y, saved.scale, saved.ratio, saved.skew, ...saved.offsets].every(Number.isFinite) &&
+        saved.scale > 0 && saved.ratio > 0 && saved.ratio <= 1.01 && Math.abs(saved.skew) <= .061) {
+      return { ...wordStyle(n, saved.han === true), width: n.w, height: n.h,
+        x: saved.x, y: saved.y, scale: saved.scale, offsets: saved.offsets,
+        matrix: [saved.ratio, 0, saved.skew, 1, 0, 0], variant: [1, 2].includes(saved.variant) ? saved.variant : 0 };
+    }
     const style = wordStyle(n);
     wordMeasure ||= global.document.createElement('canvas').getContext('2d');
     wordMeasure.font = style.font;
     // 默认整词排版保留字体连笔。自定义间距按画布单位计算，SVG 和 Canvas 共用字形起点，
     // 不依赖不同 WebView 对 Canvas letterSpacing 的支持。
     const spacing = wordSpacing(n.spacing);
-    const runs = spacing ? Array.from(n.text) : [n.text];
+    // 有中文标点或中西文交界时按实际墨迹边缘收紧空白。纯英文沿用字体连字。
+    const fit = !!n.handwriting.style;
+    const optical = n.handwriting.style && /\p{Script=Han}/u.test(n.text) && /[a-z0-9，。！？、,.!?]/i.test(n.text);
+    const runs = spacing || optical || (fit && /\p{Script=Han}/u.test(n.text)) ? Array.from(n.text) : [n.text];
     const metrics = runs.map(text => wordMeasure.measureText(text));
-    const top = Math.max(...metrics.map(m => m.actualBoundingBoxAscent ?? 80));
-    const bottom = Math.max(...metrics.map(m => m.actualBoundingBoxDescent ?? 20));
+    const radius = style.outline / 2;
+    const top = Math.max(...metrics.map(m => m.actualBoundingBoxAscent ?? 80)) + radius;
+    const bottom = Math.max(...metrics.map(m => m.actualBoundingBoxDescent ?? 20)) + radius;
     const height = Math.max(1, top + bottom);
     const targetH = Number.isFinite(n.size) && n.size > 0 ? n.size : n.h;
     const unit = targetH / height;
     let pen = 0, left = Infinity, right = -Infinity;
-    const origins = metrics.map(m => {
+    const origins = metrics.map((m, i) => {
+      if (i && optical) {
+        const pad = /[，。！？、,.!?]/.test(runs[i]) ? .05 : .12;
+        const edge = right + (m.actualBoundingBoxLeft ?? 0) + height * pad + spacing / unit;
+        pen = Math.max(0, Math.min(pen + height * .12, Math.max(pen - height * .42, edge)));
+      }
+      if (i && fit) pen = Math.max(pen, right + (m.actualBoundingBoxLeft ?? 0) + height * .055);
       const x = pen;
       left = Math.min(left, x - (m.actualBoundingBoxLeft ?? 0));
       right = Math.max(right, x + (m.actualBoundingBoxRight ?? m.width));
       pen += Math.max(0, m.width + spacing / unit);
       return x;
     });
+    const look = n.handwriting.style;
+    const slant = Number.isFinite(look?.slant) && Math.abs(look.slant) <= .06 && /\p{Script=Han}/u.test(n.text)
+      ? look.slant : 0;
+    // 字形顶边和底边错开的距离也计入占位，编辑、导出和擦除共用这个包围框。
+    left += Math.min(slant * top, -slant * bottom) - radius;
+    right += Math.max(slant * top, -slant * bottom) + radius;
     const rawW = Math.max(1, right - left);
-    // 保留原有宽度上限，超宽时连同字间距等比缩放，末字后面不加间距。
+    if (fit) {
+      // 新字严格限制在本字区域。优先保持行高，异常狭窄的词等比收小，避免压成一条线。
+      const stretch = Number.isFinite(look.stretch) && Math.abs(look.stretch - 1) <= .031 ? look.stretch : 1;
+      const sy = /^\p{Script=Han}$/u.test(n.text) ? unit : Math.min(unit, n.w / (.72 * rawW));
+      const sx = Math.min(sy, n.w / rawW) * (.985 + .45 * (stretch - 1));
+      const width = rawW * sx;
+      return { ...style, width, height: height * sy, scale: sy, x: -left * sx, y: n.h - bottom * sy,
+        matrix: [sx / sy, 0, -slant * sx / sy, 1, 0, 0], variant: [1, 2].includes(look.variant) ? look.variant : 0,
+        offsets: runs.length > 1 ? origins : null };
+    }
+    // 更早版本没有字形参数，沿用已有导出和擦除的测量口径。
     const scale = Math.min(unit, n.w * 1.45 / rawW);
     return { ...style, scale, width: rawW * scale, height: height * scale,
       x: -left * scale, y: n.h - bottom * scale,
@@ -135,6 +186,93 @@
     } catch { /* 缺少自定义字体时仍用本机后备字体显示。 */ }
     return false;
   }
+  // 同一版字迹的干墨、整板预览和点选范围共用排版。字库就绪后只更新一次。
+  const wordLayouts = new WeakMap();
+  function displayWordLayout(note, onReady) {
+    let state = wordLayouts.get(note);
+    if (!state || state.layout.family !== wordFamily(note)) {
+      state = { layout: wordLayout(note), waiting: new Set() };
+      wordLayouts.set(note, state);
+      loadWordFont(note).then(loaded => {
+        const callbacks = state.waiting;
+        state.waiting = null;
+        if (wordLayouts.get(note) !== state || (!loaded && state.layout.family === wordFamily(note))) return;
+        state.layout = wordLayout(note);
+        for (const notify of callbacks) notify(state.layout);
+      });
+    }
+    if (onReady) state.waiting?.add(onReady);
+    return state.layout;
+  }
+  function wordBounds({ note, element }) {
+    const t = displayWordLayout(note);
+    const minX = element.bounds.minX, maxY = element.bounds.minY + note.h;
+    return { minX, minY: maxY - t.height, maxX: minX + t.width, maxY };
+  }
+
+  // 首次擦到整词范围时才拆字测量。纯英文整词排版用前缀宽度保留字偶间距。
+  const glyphBoxes = new WeakMap();
+  function glyphsOf(text, t) {
+    if (glyphBoxes.has(t)) return glyphBoxes.get(t);
+    wordMeasure ||= global.document.createElement('canvas').getContext('2d');
+    wordMeasure.font = t.font;
+    const sx = t.scale * (t.matrix?.[0] ?? 1), skew = t.scale * (t.matrix?.[2] || 0);
+    const r = t.outline / 2;
+    let prefix = '';
+    const glyphs = Array.from(text, (ch, i) => {
+      const m = wordMeasure.measureText(ch);
+      prefix += ch;
+      const offset = t.offsets?.[i] ?? (i ? wordMeasure.measureText(prefix).width - m.width : 0);
+      const top = -(m.actualBoundingBoxAscent ?? 80), bottom = m.actualBoundingBoxDescent ?? 20;
+      return { ch, offset,
+        minX: t.x + sx * (offset - (m.actualBoundingBoxLeft ?? 0) - r) + Math.min(top * skew, bottom * skew),
+        maxX: t.x + sx * (offset + (m.actualBoundingBoxRight ?? m.width) + r) + Math.max(top * skew, bottom * skew),
+        minY: t.y + t.scale * (top - r), maxY: t.y + t.scale * (bottom + r) };
+    });
+    glyphBoxes.set(t, glyphs);
+    return glyphs;
+  }
+
+  // 原笔坐标与排版坐标可不同。只在完整笔画之间分配原迹，穿过切口的连笔留给整步撤销。
+  function keptStrokes(strokes, glyphs, start, end, width) {
+    if (!strokes.length) return [];
+    const left = Math.min(...strokes.map(s => s.bounds.minX));
+    const right = Math.max(...strokes.map(s => s.bounds.maxX));
+    const edge = i => left + (right - left) * (glyphs[i - 1].maxX + glyphs[i].minX) / (2 * width);
+    const lo = start ? edge(start) : -Infinity, hi = end < glyphs.length ? edge(end) : Infinity;
+    const kept = strokes.filter(({ bounds: b }) => b.maxX > lo && b.minX < hi);
+    return kept.some(({ bounds: b }) => b.minX < lo || b.maxX > hi) ? [] : kept;
+  }
+
+  // null 表示没有命中，空数组表示整词擦完。保留的每一段独立占位，空出来的位置可以继续写。
+  function eraseWord(entry, hit) {
+    const { element, note } = entry, { minX: x, minY: y } = element.bounds;
+    if (!hit(wordBounds(entry))) return null;
+    if (Array.from(note.text).length === 1) return [];
+    const t = displayWordLayout(note), glyphs = glyphsOf(note.text, t);
+    const erased = glyphs.map(g => hit({ minX: x + g.minX, minY: y + g.minY, maxX: x + g.maxX, maxY: y + g.maxY }));
+    if (!erased.some(Boolean)) return null;
+    const result = [], { handwriting: source } = note;
+    for (let i = 0; i < glyphs.length;) {
+      if (erased[i]) { i++; continue; }
+      const start = i;
+      while (i < glyphs.length && !erased[i]) i++;
+      const run = glyphs.slice(start, i);
+      const left = Math.min(...run.map(g => g.minX)), right = Math.max(...run.map(g => g.maxX));
+      const top = Math.min(...run.map(g => g.minY)), bottom = Math.max(...run.map(g => g.maxY));
+      if (!(right > left && bottom > top)) return null;
+      const ratio = t.matrix?.[0] ?? 1, offset = run[0].offset;
+      const layout = { x: t.x + t.scale * ratio * offset - left, y: t.y - top, scale: t.scale,
+        ratio, skew: t.matrix?.[2] || 0, variant: t.variant, han: source.layout?.han ?? /\p{Script=Han}/u.test(note.text),
+        offsets: run.map(g => g.offset - offset) };
+      const strokes = keptStrokes(source.strokes, glyphs, start, i, t.width);
+      const part = { ...note, text: run.map(g => g.ch).join(''), w: right - left, h: bottom - top,
+        handwriting: { font: source.font, style: source.style, partial: true, layout, strokes } };
+      const bounds = { minX: x + left, minY: y + top, maxX: x + right, maxY: y + bottom };
+      result.push({ note: part, element: { ...element, bounds, payload: enc.encode(JSON.stringify(part)) } });
+    }
+    return result;
+  }
   const TEXT_ICON = '<svg class="mkc-ico" viewBox="0 0 24 24"><path d="M5 6V5h14v1M12 5v14M9 19h6"/></svg>';
 
   /**
@@ -144,11 +282,13 @@
   function mountNotes(ctx) {
     const { root, cache, ink } = ctx;
     const layer = root.querySelector('.mkc-notes-world');
+    const events = layer.parentElement || layer;
+    const words = layer.parentElement?.querySelector('.mkc-words-world') || layer;
     const inkCanvas = root.querySelector('.mkc-notes-ink');
     inkCanvas.width = inkCanvas.height = 0;
     // 视口只负责显示。防抖期间持有独立快照，入队后由持久化队列负责重试。
     const noteEls = new Map(), pending = new Map();
-    const rendered = new WeakMap(), wordLayouts = new WeakMap();
+    const rendered = new WeakMap();
 
     function save(id) {
       const edit = pending.get(id);
@@ -225,6 +365,8 @@
     function move() {
       const { view } = ctx;
       layer.style.transform = `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.z})`;
+      // 这里只移动透明点击区。字形始终随普通笔迹绘入干墨层，松手不再切换排版方式。
+      if (words !== layer) words.style.transform = layer.style.transform;
       if (preview && inkCanvas.width) {
         const s = view.z / preview.view.z;
         inkCanvas.style.transform = `translate(${view.x - preview.view.x * s}px, ${view.y - preview.view.y * s}px) scale(${s})`;
@@ -256,7 +398,7 @@
         // 跨预取边界时仅挂载新进入的项。常规渲染仍负责撤销拖拽中的临时样式。
         if (preview && el && rendered.get(el) === entry) continue;
         if (el && !!n.handwriting !== (el.dataset.note === 'word')) { el.remove(); el = null; }
-        if (!el) { el = n.handwriting ? buildWord(id) : build(id); noteEls.set(id, el); layer.appendChild(el); }
+        if (!el) { el = n.handwriting ? buildWord(id) : build(id); noteEls.set(id, el); (n.handwriting ? words : layer).appendChild(el); }
         const previous = rendered.get(el);
         rendered.set(el, entry);
         if (n.handwriting) {
@@ -285,42 +427,21 @@
       for (const [id, el] of noteEls) if (!seen.has(id)) { el.remove(); noteEls.delete(id); }
     }
     function renderWord(el, { element, note }) {
-      const { elementId, bounds, version } = element;
-      el.style.cssText = `left:${bounds.minX}px;top:${bounds.minY}px;width:${note.w}px;height:${note.h}px`;
-      const cached = wordLayouts.get(note);
-      if (cached?.font === wordStyle(note).font) return drawWord(el, note, cached);
-      // 字库尚未就绪时折返也复用首次排版。视口接管预取项后对象会变化，按 ID 和版本找回当前节点。
-      const layout = wordLayout(note);
-      wordLayouts.set(note, layout);
-      drawWord(el, note, layout);
-      loadWordFont(note).then(loaded => {
-        if (disposed || wordLayouts.get(note) !== layout || (!loaded && layout.font === wordStyle(note).font)) return;
-        const ready = wordLayout(note), current = noteEls.get(elementId);
-        wordLayouts.set(note, ready);
-        const latest = rendered.get(current);
-        if (latest?.note.handwriting && latest.element.version === version) drawWord(current, note, ready);
+      const { elementId, version, bounds } = element;
+      function place(button, layout) {
+        const height = Math.max(note.h, layout.height);
+        button.style.left = bounds.minX + 'px';
+        button.style.top = bounds.minY + note.h - height + 'px';
+        button.style.width = Math.max(note.w, layout.width) + 'px';
+        button.style.height = height + 'px';
+      }
+      const layout = displayWordLayout(note, ready => {
+        if (disposed) return;
+        const current = noteEls.get(elementId), latest = rendered.get(current);
+        if (latest?.note.handwriting && latest.element.version === version) place(current, ready);
       });
-    }
-    // 识别词左下对齐，擦除和圈擦只命中实际字形范围。优先复用当前屏幕的测量结果。
-    function wordBounds({ note, element }) {
-      const t = wordLayouts.get(note) || wordLayout(note);
-      const minX = element.bounds.minX, maxY = element.bounds.minY + note.h;
-      return { minX, minY: maxY - t.height, maxX: minX + t.width, maxY };
-    }
-    function drawWord(el, note, t) {
-      const svg = el.querySelector('svg'), text = el.querySelector('text');
-      const width = Math.max(note.w, t.width), height = Math.max(note.h, t.height);
-      el.style.width = width + 'px';
-      el.style.height = height + 'px';
-      el.style.top = (rendered.get(el).element.bounds.minY + note.h - height) + 'px';
-      svg.setAttribute('viewBox', `0 ${(note.h - height) / t.scale} ${width / t.scale} ${height / t.scale}`);
-      const x = t.x / t.scale;
-      text.setAttribute('x', t.offsets ? t.offsets.map(dx => x + dx).join(' ') : x);
-      text.setAttribute('y', t.y / t.scale);
-      text.setAttribute('fill', note.foreground);
-      text.setAttribute('font-weight', t.weight);
-      text.setAttribute('font-family', t.family);
-      text.textContent = note.text;
+      el.setAttribute('aria-label', note.text);
+      place(el, layout);
     }
     function buildWord(id) {
       const el = document.createElement('button');
@@ -328,7 +449,6 @@
       el.dataset.id = id;
       el.dataset.note = 'word';
       el.className = 'mkc-note mkc-note-word';
-      el.innerHTML = '<svg width="100%" height="100%"><text font-size="100"></text></svg>';
       return el;
     }
     function build(id) {
@@ -342,8 +462,27 @@
       const entry = cache.get(id);
       return entry && (!ctx.layers || ctx.layers.canEdit(entry.element)) ? entry : null;
     }
+    // 抬笔后才判断补笔。只接受重心在单字内部的笔画，贴边续写、跨字和整词都不覆盖旧字。
+    function rewriteTarget(raw) {
+      if (!noteEls.size) return;
+      let x0 = raw[0], y0 = raw[1], x1 = x0, y1 = y0;
+      for (let i = 6; i < raw.length; i += 6) {
+        x0 = Math.min(x0, raw[i]); x1 = Math.max(x1, raw[i]);
+        y0 = Math.min(y0, raw[i + 1]); y1 = Math.max(y1, raw[i + 1]);
+      }
+      const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+      for (const id of noteEls.keys()) {
+        const entry = cache.get(id);
+        if (!entry?.note?.handwriting || entry.note.text.length > 2) continue;
+        const box = entry.element.bounds;
+        if (x < box.minX || y > box.maxY || [...entry.note.text].length !== 1) continue;
+        const b = wordBounds(entry), dx = (b.maxX - b.minX) * .14, dy = (b.maxY - b.minY) * .14;
+        if (x < b.minX + dx || x > b.maxX - dx || y < b.minY + dy || y > b.maxY - dy) continue;
+        if (x0 >= b.minX - dx && x1 <= b.maxX + dx && y0 >= b.minY - dy && y1 <= b.maxY + dy && editableNote(id)) return entry;
+      }
+    }
     const entryOf = el => editableNote(el.closest('.mkc-note')?.dataset.id);
-    layer.addEventListener('input', e => {
+    events.addEventListener('input', e => {
       const entry = entryOf(e.target);
       if (!entry || ctx.readOnly) return;
       const next = { ...entry.note, text: e.target.value };
@@ -352,10 +491,14 @@
       }
       writeNote(entry, next);
     });
-    layer.addEventListener('click', e => {
+    events.addEventListener('click', e => {
       const b = e.target.closest('[data-note]'), entry = b && entryOf(b);
       if (!entry || ctx.readOnly) return;
-      if (b.dataset.note === 'word') return select(entry.element.elementId);
+      // Apple Pencil 抬笔后 WebKit 还可能补发 click。只有套索工具允许主动点选改字。
+      if (b.dataset.note === 'word') {
+        if (ctx.tool === 'lasso') select(entry.element.elementId);
+        return;
+      }
       if (b.dataset.note === 'fold') writeNote(entry, { ...entry.note, collapsed: !entry.note.collapsed }, { immediate: true });
       else if (b.dataset.note === 'mode') {
         const mode = entry.note.mode === 'ink' ? 'text' : 'ink';
@@ -368,10 +511,9 @@
     });
 
     // 拖标题栏移动，拖右下角改大小；松手时保存。拖动中第二根手指落下（双指缩放）时放回原处，不保存。
-    layer.addEventListener('pointerdown', e => {
+    events.addEventListener('pointerdown', e => {
       const el = e.target.closest('.mkc-note');
-      if (!el) return;
-      if (el.dataset.note === 'word') { ctx.closePops(); return; }
+      if (!el || el.dataset.note === 'word') return;
       e.stopPropagation();
       ctx.closePops();
       const resizing = e.target.closest('.mkc-note-resize'), head = e.target.closest('.mkc-note-head');
@@ -428,7 +570,7 @@
       el.addEventListener('lostpointercapture', up);
     });
     // 在便利贴上滚动也平移、缩放画布（正在编辑的文字超出时除外）。
-    layer.addEventListener('wheel', e => {
+    events.addEventListener('wheel', e => {
       const ta = e.target.closest('textarea');
       if (ta && ta.scrollHeight > ta.clientHeight && !(e.ctrlKey || e.metaKey)) return;
       ctx.forwardWheel(e);
@@ -447,7 +589,7 @@
     }
     // iPad Safari：笔点到便利贴上会先触发系统的「随手写」（Scribble，把手写转成文字）、文字选择或滚动，
     // 随后发 pointercancel，这一笔就丢了。笔落在正文、或用笔模式下手指落在正文时，取消触摸的默认行为。
-    layer.addEventListener('touchstart', e => {
+    events.addEventListener('touchstart', e => {
       const el = e.target.closest('.mkc-note');
       if (!el || e.target.closest('.mkc-note-head, .mkc-note-resize')) return;
       const entry = cache.get(el.dataset.id);
@@ -458,7 +600,7 @@
     }, { passive: false });
     // 指针捕获在 Safari 上不一定能转到湿墨层，便利贴层上收到的后续事件也交给同一套处理。
     for (const type of ['pointermove', 'pointerup', 'pointercancel']) {
-      layer.addEventListener(type, e => {
+      events.addEventListener(type, e => {
         const a = ctx.active;
         if (a?.noteId && e.pointerId === a.id) ctx.forwardPointer(e);
       });
@@ -671,7 +813,16 @@
       menu.dataset.id = id;
       menu.classList.toggle('mkc-word-pop', !!n.handwriting);
       if (n.handwriting) {
-        menu.innerHTML = '<div class="mkc-text-options"><button type="button" data-format="restore">恢复原迹</button><button type="button" data-note-delete>删除</button></div>';
+        menu.innerHTML = '<div class="mkc-text-options" data-choices></div>' +
+          '<div class="mkc-text-options"><button type="button" data-format="correct">改字</button>' +
+          (n.handwriting.strokes.length ? '<button type="button" data-format="restore">恢复原迹</button>' : '') +
+          '<button type="button" data-note-delete>删除</button></div>';
+        const list = menu.querySelector('[data-choices]');
+        for (const value of NS.wordChoices(ctx, entry)) {
+          const item = document.createElement('button');
+          item.type = 'button'; item.dataset.candidate = value; item.textContent = value;
+          list.appendChild(item);
+        }
       } else if (n.style === 'textbox') {
         menu.innerHTML = `<h3 class="mkc-pop-title">文本框</h3>
           <div class="mkc-text-options">
@@ -756,7 +907,22 @@
       if (!entry) return;
       if (b.dataset.noteDelete != null) { menu.classList.remove('on'); remove(entry.element.elementId); return; }
       if (entry.note.handwriting) {
+        if (b.dataset.format === 'correct') {
+          const row = menu.querySelector('[data-choices]');
+          row.innerHTML = '<input aria-label="修正文字" maxlength="64"><button type="button" data-format="confirm">确定</button>';
+          const input = row.querySelector('input');
+          input.value = entry.note.text;
+          input.focus(); input.select();
+          input.addEventListener('keydown', ev => {
+            if (!ev.isComposing && ev.key === 'Enter') row.querySelector('button').click();
+            if (ev.key === 'Escape') ctx.closePops();
+          });
+          return;
+        }
+        const value = b.dataset.format === 'confirm' ? menu.querySelector('[data-choices] input').value.trim() : b.dataset.candidate;
+        if (value !== undefined && !isWordText(value)) return ctx.toast('请输入有效的单字或词组');
         ctx.closePops();
+        if (value !== undefined) return ctx.correctWord(entry, value);
         if (b.dataset.format === 'restore') ctx.restoreWord(entry);
         return;
       }
@@ -784,7 +950,7 @@
 
     return {
       canvas: inkCanvas,
-      create, openCreatePicker, createText, render, wordBounds, moveGesture, paintInk, addInk, invertInk, flushErase, endErase,
+      create, openCreatePicker, createText, render, select, wordBounds, rewriteTarget, moveGesture, paintInk, addInk, invertInk, flushErase, endErase,
       /** 把还在等合并的便利贴修改立即排进写入队列（切换画布、关闭前）。 */
       forget, pendingIds: () => pending.keys(),
       get pendingCount() { return pending.size; },
@@ -799,6 +965,6 @@
     };
   }
 
-  Object.assign(NS, { NOTE_KIND, NOTE_HEAD, MAX_WORD_STROKES, NOTE_COLORS, NOTE_STYLES, noteColor, readNote, makeWordEntry, wordLayout, loadWordFont,
-    appendNoteInk, noteInkBytes: fromB64, noteInkBase64: toB64, mountNotes });
+  Object.assign(NS, { NOTE_KIND, NOTE_HEAD, MAX_WORD_STROKES, NOTE_COLORS, NOTE_STYLES, noteColor, readNote, isWordText, makeWordEntry, wordLayout, displayWordLayout, wordBounds, loadWordFont,
+    eraseWord, appendNoteInk, noteInkBytes: fromB64, noteInkBase64: toB64, mountNotes });
 })(typeof window !== 'undefined' ? window : globalThis);

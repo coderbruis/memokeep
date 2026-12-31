@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 function load(createElement) {
   const context = vm.createContext({ document: { createElement }, TextEncoder, TextDecoder, clearTimeout, setTimeout });
-  for (const file of ['tools', 'canvas-viewport', 'canvas-notes', 'canvas-export']) {
+  for (const file of ['tools', 'canvas-viewport', 'canvas-notes', 'canvas-writing', 'canvas-export']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', file + '.js'), 'utf8'), context);
   }
   return context.MemoKeepCanvas;
@@ -107,6 +107,33 @@ test('字间距按画布单位保存，缩略图、PNG 和 SVG 使用相同字�
   assert.equal(data.bounds.maxX - data.bounds.minX, 20);
 });
 
+test('混排局部擦除只保留对应原迹，允许留下单字母和标点，字间空隙不命中', () => {
+  const api = load(() => ({ getContext: () => ({ measureText: () => ({
+    width: 100, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 80, actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20,
+  }) }) }));
+  const raw = api.readNote(wordElement()).handwriting.strokes[0];
+  const strokes = [0,1,2].map(i => ({ ...raw, z: String(i),
+    bounds:{ minX:i*12, maxX:i*12+8, minY:10, maxY:20 } }));
+  const element = wordElement({ text: 'A美！', w:36, size:10, spacing:2,
+    handwriting:{ font:'serif', strokes, candidates:['B美！'] } });
+  const entry = { element, note:api.readNote(element) };
+  const at = x => b => x >= b.minX && x <= b.maxX;
+  assert.equal(api.eraseWord(entry, at(0)), null);
+  const pieces = api.eraseWord(entry, at(6));
+  assert.equal(pieces.length, 2);
+  for (const [i, ch] of [[0,'A'],[1,'！']]) {
+    const part = pieces[i], saved = api.readNote(part.element);
+    assert.equal(saved.text, ch);
+    assert.equal(saved.handwriting.strokes.length, 1);
+    assert.equal(saved.handwriting.strokes[0].z, String(i * 2));
+    assert.equal(saved.handwriting.candidates, undefined);
+    assert.equal(api.wordBounds(part).minX, -10 + i * 24);
+    assert.equal(api.eraseWord(part, () => true).length, 0);
+  }
+  assert.equal(api.isWordText('！'), false);
+  assert.equal(api.isWordText('A'), false);
+});
+
 function wordFixture() {
   const measured = [];
   function node() {
@@ -115,8 +142,8 @@ function wordFixture() {
       addEventListener(k, fn) { this.events[k] = fn; }, appendChild(child) { this.child = child; },
       getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 12 }), closest() { return this; },
       querySelector(key) { return this[key] ||= node(); },
-      setAttribute(key, value) { this[key] = value; }, remove() {},
-      getContext: () => ({ measureText() { measured.push(this.font); return { width: 100 }; } }),
+      setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; }, remove() {},
+      getContext: () => ({ measureText() { measured.push(this.font); return { width: this.font.endsWith(' serif') ? 750 : 100 }; } }),
     };
   }
   const api = load(node), root = node(), layer = node(), element = wordElement();
@@ -160,7 +187,7 @@ test('字体就绪前折返且视口接管同版识别词，只量一次后备�
   notes.render();
   api.wordFont = () => 'serif';
   await new Promise(setImmediate);
-  assert.equal(layer.child.text['font-family'], 'serif');
+  assert.equal(layer.child.style.width, '60px');
   assert.deepEqual(measured, ['600 100px sans-serif', '600 100px serif']);
   notes.destroy();
 });
@@ -172,18 +199,24 @@ test('旧字库就绪时不能覆盖同一位置的新版本', async () => {
   ctx.visible = [{ element, note: api.readNote(element) }];
   notes.render();
   await new Promise(setImmediate);
-  assert.equal(layer.child.text.textContent, 'news');
+  assert.equal(layer.child['aria-label'], 'news');
   notes.destroy();
 });
 
-test('点击识别词只提供恢复和删除，继续书写不占用指针或弹键盘', () => {
+test('书写轻点和抬笔补发的点击不弹窗，套索点选仍能改字和恢复', () => {
   const { notes, layer, root, entry, ctx, restored } = wordFixture();
   const target = layer.child, menu = root.child;
   assert.equal(target.dataset.note, 'word');
-  assert.doesNotMatch(target.innerHTML, /textarea/);
+  assert.equal(target['aria-label'], entry.note.text);
+  assert.doesNotMatch(target.innerHTML || '', /textarea/);
+  ctx.tool = 'pen';
   layer.events.pointerdown({ target });
   layer.events.click({ target });
-  assert.match(menu.innerHTML, /恢复原迹.*删除/);
+  assert.equal(menu.innerHTML, undefined);
+  ctx.tool = 'lasso';
+  layer.events.click({ target });
+  assert.match(menu.innerHTML, /改字.*恢复原迹.*删除/);
+  assert.doesNotMatch(menu.innerHTML, /<input/);
   assert.doesNotMatch(menu.innerHTML, /加粗|复制|对齐/);
   const restore = { target: { closest: () => ({ dataset: { format: 'restore' } }) } };
   menu.events.click(restore);

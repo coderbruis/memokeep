@@ -205,6 +205,12 @@ export class StrokeStyle {
         wasm.strokestyle_set_contrast(this.__wbg_ptr, value);
     }
     /**
+     * @param {boolean} value
+     */
+    set finished(value) {
+        wasm.strokestyle_set_finished(this.__wbg_ptr, value);
+    }
+    /**
      * @param {number} value
      */
     set pattern(value) {
@@ -239,6 +245,17 @@ export class StrokeStyle {
      */
     get tool() {
         const ret = wasm.strokestyle_tool(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * 艺术钢笔的笔尖方向跟随选区旋转、翻转，保留已写好的粗细关系。
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} angle
+     * @returns {number}
+     */
+    transformedNibAngle(sx, sy, angle) {
+        const ret = wasm.strokestyle_transformedNibAngle(this.__wbg_ptr, sx, sy, angle);
         return ret;
     }
     /**
