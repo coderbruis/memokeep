@@ -1,6 +1,6 @@
 # 便携备份与可选附件扩展
 
-`memokeep-storage::backup` 维护工作空间 JSON、笔记图片和恢复前检查点。可选附件实现通过 `BackupExtension` 接入；核心不引用扩展的业务字段、私有表或收费实现。
+`memokeep-storage::backup` 维护工作空间 JSON、笔记图片和恢复前检查点。可选附件实现通过 `BackupExtension` 接入；核心不引用扩展的业务字段和存储细节。
 
 ## 接入契约
 

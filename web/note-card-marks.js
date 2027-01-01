@@ -1,4 +1,4 @@
-// 笔记里的制卡标记（design/prototype/note-card-marks-20261112.md）。
+// 笔记里的制卡标记。
 // 制过卡的原文：淡蓝底 + 细下划线；段落左边「卡 N」小标（点开看是哪几张卡）；大纲每节后面显示卡片数。
 // 标记画在编辑器上面的一层，不改笔记内容；位置每次打开 / 编辑后用 web/domain/card-anchors.js 重新找。
 function bindNoteCardMarks(quill, column, options) {

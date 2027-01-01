@@ -1,4 +1,4 @@
-/* 记忆卡片列表（design/prototype/card-list-20261112.md，舒适版）：状态胶囊 + 一行工具栏 + 好扫的行 + 底部批量操作条。 */
+/* 记忆卡片列表：状态胶囊 + 一行工具栏 + 好扫的行 + 底部批量操作条。 */
 :root {
   --cl-due: #b26a00; --cl-due-soft: #fff3dd; --cl-new: #3453c7; --cl-new-soft: #eaeefc; --cl-learn: #8e4ec6; --cl-learn-soft: #f3eafb;
   --cl-good: #2e8b57; --cl-good-soft: #e3f3e9; --cl-pause: #8a92a0; --cl-pause-soft: #eef0f3; --cl-row-line: color-mix(in srgb, var(--line) 65%, transparent);

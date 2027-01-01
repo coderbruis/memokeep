@@ -1,4 +1,4 @@
-// 设置 › 语音作答 › 语音词库（design/prototype/voice-term-packs-20261111.md）。
+// 设置 › 语音作答 › 语音词库。
 // 上面是「使用的词库」：每个词库一张卡片，勾选启用（可多选），「只用这个」，拖动排序，新建 / 重命名 / 删除自己的词库。
 // 下面是词条列表：按词库筛选、搜索、分页，「添加」可以选加到哪个词库。
 // 数据：我的词库 settings.voiceTerms；词库配置 settings.voicePacks；关掉的内置词 settings.voiceTermsDisabled。

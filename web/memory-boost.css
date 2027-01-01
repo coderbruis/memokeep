@@ -1,4 +1,4 @@
-/* 记得更牢（design/prototype/memory-boost-20261112.md）：先作答、按要点评分、再练一轮、要点统计、制卡提示。 */
+/* 记得更牢：先作答、按要点评分、再练一轮、要点统计、制卡提示。 */
 :root { --mb-got: #2e8b57; --mb-got-soft: #e3f3e9; --mb-miss: #b26a00; --mb-miss-soft: #fff3dd; --mb-last: #c8433a; --mb-last-soft: #fcebea; --mb-idea: #3453c7; --mb-idea-soft: #eaeefc; --mb-practice: #0e7c86; --mb-practice-soft: #e0f4f5; }
 html[data-appearance="dark"] { --mb-got: #6fcf97; --mb-got-soft: #1c3327; --mb-miss: #f2c46b; --mb-miss-soft: #3a3120; --mb-last: #f08a80; --mb-last-soft: #3a2224; --mb-idea: #a8bcff; --mb-idea-soft: #232c4a; --mb-practice: #5ed3db; --mb-practice-soft: #173236; }
 
@@ -17,7 +17,7 @@ html[data-appearance="dark"] #reviewDialog .rv-compose-tools button.rv-compose-g
 html #reviewDialog .rv-compose-tools button.rv-compose-go:hover { background: color-mix(in srgb, var(--blue) 88%, #000); color: #fff; }
 html #reviewDialog .rv-compose-tools kbd { margin: 0; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; font-size: 11px; line-height: 18px; opacity: .8; }
 
-/* ② 按要点评分（design/prototype/review-card-simplify-20261128.html，A 版：一行说明 + 单个勾选） */
+/* ② 按要点评分 */
 html #reviewDialog.rv2 .rv-grade-head { flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 4px 10px 6px; }
 html #reviewDialog.rv2 .rv-grade-head strong { color: var(--muted); font-size: 12px; font-weight: 500; }
 .rv-grade-hint { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
@@ -115,7 +115,7 @@ html #reviewDialog .rv-grade-more { margin-top: 8px; height: 28px; min-height: 0
 .ce-split-error { margin: 0; color: var(--mb-last); font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { html #reviewDialog .rv-grade-toggle, .rv-grade-check { transition: none; } }
 
-/* 判断项（design/prototype/check-items-20261112.md） */
+/* 判断项 */
 :root { --mb-item: #8e4ec6; --mb-item-soft: #f3eafb; }
 html[data-appearance="dark"] { --mb-item: #c99bf0; --mb-item-soft: #2f2440; }
 html #reviewDialog .rv-grade-context { margin: 0 0 14px; color: var(--muted); font-size: 14.5px; line-height: 1.7; }

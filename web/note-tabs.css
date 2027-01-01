@@ -1,4 +1,4 @@
-/* Native dragging is provided only by .note-window-drag-space, outside controls. */
+/* Native dragging is provided only by .tab-drag-space, outside controls. */
 #librariesView.has-note-tabs { --note-tabs-height: 48px; }
 .note-tabs-bar { position: sticky; top: 0; z-index: 150; display: flex; align-items: stretch; height: var(--note-tabs-height); min-width: 0; padding: 0 12px; background: #f5f6f8; box-shadow: inset 0 -1px #e1e5ea; -webkit-app-region: no-drag; }
 .note-tabs-bar[hidden] { display: none; }
@@ -35,17 +35,16 @@
 #librariesView.has-note-tabs .note-rich-toolbar.ql-toolbar.ql-snow { background: #fff; border-bottom-color: #e5e9ee; box-shadow: none; padding-left: 18px; }
 #librariesView.has-note-tabs .note-rich-toolbar .ql-formats { position: relative; border-right: 0; }
 #librariesView.has-note-tabs .note-rich-toolbar .ql-formats:not(:last-child)::after { content: ''; position: absolute; right: 0; top: 6px; bottom: 6px; width: 1px; background: #e4e8ed; }
-.note-window .note-tab-navigation { display: none; }
 .note-tab-context-menu { position: fixed; inset: auto; margin: 0; min-width: 156px; padding: 5px; border: 1px solid #dfe4eb; border-radius: 9px; background: #fff; color: #394453; box-shadow: 0 6px 24px rgb(41 55 75 / 14%); -webkit-app-region: no-drag; }
 .note-tab-context-menu button { display: block; width: 100%; height: 32px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 450; text-align: left; cursor: pointer; }
 .note-tab-context-menu button:hover:not(:disabled), .note-tab-context-menu button:focus-visible { background: #edf2f8; outline: none; color: #2d5683; }
 .note-tab-context-menu button:disabled { color: #aab2bc; cursor: default; }
-.note-window-mac .note-tabs-bar, #librariesView.card-editor-immersive:has(.card-editor-mac) .note-tabs-bar { padding-left: 96px; }
+#librariesView.card-editor-immersive:has(.card-editor-mac) .note-tabs-bar { padding-left: 96px; }
 @media (max-width: 600px) { .note-tabs-bar { padding-right: 6px; padding-left: 6px; } .note-tab-actions { padding-left: 0; gap: 1px; } .note-tab-actions .note-save-status { display: none; } .note-tab-navigation { padding-right: 4px; margin-right: 4px; } .note-tab-add { margin-inline: 3px; } }
 @media (prefers-reduced-motion: reduce) { #noteTabsBar .note-tab, #noteTabsBar .note-tab::before, .note-tab-close, .note-tab-add { transition: none; } }
 
 /* 标签：当前标签和编辑区同色、连成一片，两个下角用圆弧过渡；其他标签只有文字。
-   原型 design/prototype/note-tabs-no-save-block-20261113.html。 */
+   */
 #noteTabsBar { --note-tab-surface: var(--canvas); --note-tab-corner: 10px; --note-tab-faint: #8a92a0; --note-tab-unsaved: #b26a00; }
 html[data-appearance="dark"] #noteTabsBar { --note-tab-faint: #737b89; --note-tab-unsaved: #f2c46b; }
 #noteTabsBar .note-tab-list { display: flex; flex: 0 1 auto; align-items: flex-end; min-width: 0; padding: 10px var(--note-tab-corner) 0; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; }
@@ -83,12 +82,12 @@ html #librariesView.has-note-tabs #noteRichToolbar.ql-toolbar.ql-snow { backgrou
 #librariesView.note-eye-mode .note-tabs-bar { --note-tab-surface: #eeeadd; background: #e5e1d2 !important; }
 @media (max-width: 600px) { #noteTabsBar .note-tab { min-width: 84px; max-width: 170px; } #noteTabsBar .note-tab-close { opacity: 1; } }
 
-.note-window-drag-space { position: fixed; z-index: 151; -webkit-app-region: drag; user-select: none; }
-.note-window-drag-space[hidden] { display: none; }
+.tab-drag-space { position: fixed; z-index: 151; -webkit-app-region: drag; user-select: none; }
+.tab-drag-space[hidden] { display: none; }
 
 /* 顶部标题行：离开笔记后仍能看到已打开的标签，点一下回去。 */
 /* 页面自己是选中的标签（workspace-design.css 的 .workspace-titlebar），笔记标签排在它后面、都不选中：只有文字，上次编辑的那篇字色深一点。
-   原型 design/prototype/titlebar-open-notes-20261116.html（方案 A）。 */
+   */
 .workspace-open-tabs { --note-tab-corner: 10px; --note-tab-unsaved: #b26a00; display: flex; flex: 1 1 auto; align-items: flex-end; align-self: stretch; min-width: 0; padding-right: 12px; }
 html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b; }
 .workspace-open-tabs[hidden] { display: none; }
@@ -122,12 +121,12 @@ html[data-appearance="dark"] .workspace-open-tabs { --note-tab-unsaved: #f2c46b;
 @media (prefers-reduced-motion: reduce) { .workspace-open-tab, .workspace-open-tab::before, .workspace-open-tab-close { transition: none; } }
 /* 侧栏展开时，返回按钮留在侧栏上方，标签从编辑区左边开始：第一个标签的左边和编辑区左边对齐成一条直线。
    它是当前标签时不画左下外弧，编辑区左上角补成直角；切到别的标签时编辑区恢复圆角。
-   原型 design/prototype/note-tabs-first-corner-20261113.html（方案 A）。拖动侧栏时 sidebar-layout.js 在标签栏上临时覆盖 --workspace-sidebar-width。 */
+   拖动侧栏时 sidebar-layout.js 在标签栏上临时覆盖 --workspace-sidebar-width。 */
 @media (min-width: 681px) {
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar { --note-tab-edge: max(40px, calc(var(--workspace-sidebar-width) - var(--window-controls-width))); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) { display: block; box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty)::after { content: none; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list { padding-left: 0; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child::before { content: none; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar:has(.note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child)::before { content: ''; position: absolute; top: 100%; left: calc(var(--workspace-sidebar-width) - var(--window-controls-width)); width: var(--workspace-content-radius); height: var(--workspace-content-radius); background: var(--note-tab-surface); box-shadow: inset 1px 0 var(--line); pointer-events: none; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar { --note-tab-edge: max(40px, calc(var(--workspace-sidebar-width) - var(--window-controls-width))); }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) { display: block; box-sizing: border-box; flex: none; width: var(--note-tab-edge); margin-right: 0; padding-right: 0; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty)::after { content: none; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list { padding-left: 0; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar .note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child::before { content: none; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) #noteTabsBar:has(.note-tab-navigation:not(:empty) + .note-tab-list > .note-tab.is-active:first-child)::before { content: ''; position: absolute; top: 100%; left: calc(var(--workspace-sidebar-width) - var(--window-controls-width)); width: var(--workspace-content-radius); height: var(--workspace-content-radius); background: var(--note-tab-surface); box-shadow: inset 1px 0 var(--line); pointer-events: none; }
 }

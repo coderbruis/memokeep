@@ -16,7 +16,7 @@ test('the image preview sits above the tab bar and drag layer, below the toast',
   const enhancements = source('web/enhancements.css'), tabs = source('web/note-tabs.css');
   const lightbox = zIndex(enhancements, '.note-image-lightbox');
   assert.match(rule(enhancements, '.note-image-lightbox'), /position:\s*fixed/);
-  assert.ok(lightbox > zIndex(tabs, '.note-window-drag-space'), 'drag layer must not cover the close button');
+  assert.ok(lightbox > zIndex(tabs, '.tab-drag-space'), 'drag layer must not cover the close button');
   assert.ok(lightbox > zIndex(tabs, '.note-tabs-bar'));
   assert.ok(zIndex(enhancements, '.toast') > lightbox, 'toasts from the preview stay visible');
 });

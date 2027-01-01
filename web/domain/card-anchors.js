@@ -1,4 +1,4 @@
-// 笔记里的制卡标记（design/prototype/note-card-marks-20261112.md）：卡片记下「来自笔记的哪一段」。
+// 笔记里的制卡标记：卡片记下「来自笔记的哪一段」。
 // sourceAnchor = { documentId, quote, prefix, suffix, heading, createdAt, inferred? }，不往笔记里插任何东西；
 // 打开笔记时在正文里重新找：原文完全相同 → exact；找不到时用前后文或相似段落 → stale（原文改过）；都找不到 → missing。
 (function expose(root) {

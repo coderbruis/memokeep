@@ -55,7 +55,7 @@
           }
         })) : [], items: Array.isArray(input.items) ? input.items : [],
         cards: migratedCards, reviewRecords: Array.isArray(input.reviewRecords) ? input.reviewRecords : [], memos: normalizedMemos, plans: Array.isArray(input.plans) ? input.plans.filter(plan => plan && typeof plan.id === 'string') : [], focusSessions: Array.isArray(input.focusSessions) ? input.focusSessions.filter(session => session && typeof session.id === 'string' && (Number(session.minutes) > 0 || Number.isFinite(session.activeDurationMs) && session.activeDurationMs >= 0)) : [],
-        freeReviews: Array.isArray(input.freeReviews) ? input.freeReviews : [],
+        ...actions.normalizeEditionData?.(input),
         trash: Array.isArray(input.trash) ? input.trash : [],
         streak: { ...config.defaults.streak, ...(input.streak || {}) }, settings: { ...config.defaults.settings, ...(input.settings || {}), selectionCardPopupEnabled: input.settings?.selectionCardPopupEnabled !== false }
       };
@@ -75,7 +75,7 @@
       try {
         await new Promise(resolve => env.requestAnimationFrame(() => env.setTimeout(resolve, 0)));
         const pathReady = config.desktop?.getLocalDataPath ? config.desktop.getLocalDataPath().then(path => { state.shell.localDataPath = path; }).catch(() => {}) : Promise.resolve();
-        if (config.desktop?.readHomeSummary && !config.isNoteWindow) {
+        if (config.desktop?.readHomeSummary && !config.focusedEditor) {
           const summary = await config.desktop.readHomeSummary();
           actions.renderHome(summary);
           loading.hidden = true;
@@ -116,10 +116,10 @@
         state.persistence.applicationDataReady = true;
         await actions.initializeEdition?.();
         // 桌面伙伴（小久）：设置开着就显示独立的悬浮窗，失败不影响主窗口。
-        if (!config.isNoteWindow && state.persistence.data.settings?.petEnabled !== false) void config.desktop?.showPet?.()?.catch?.(error => console.warn('桌面伙伴没有显示', error));
-        if (!config.isNoteWindow) await actions.restoreOpenNotes?.();
+        if (!config.focusedEditor && state.persistence.data.settings?.petEnabled !== false) void config.desktop?.showPet?.()?.catch?.(error => console.warn('桌面伙伴没有显示', error));
+        if (!config.focusedEditor) await actions.restoreOpenNotes?.();
         // 启动前、运行中用「打开方式」送来的文件。
-        if (!config.isNoteWindow && config.desktop?.takeOpenedNoteFiles) {
+        if (!config.focusedEditor && config.desktop?.takeOpenedNoteFiles) {
           const openPendingFiles = () => { if (state.persistence.applicationDataReady) void actions.openExternalNoteFiles(); };
           config.desktop.onNoteFilesOpened?.(openPendingFiles);
           env.window.addEventListener('focus', openPendingFiles);
@@ -132,7 +132,7 @@
           }, true);
           openPendingFiles();
         }
-        if (!config.isNoteWindow) { actions.scheduleReminder(); actions.scheduleMemoReminders(); }
+        if (!config.focusedEditor) { actions.scheduleReminder(); actions.scheduleMemoReminders(); }
         // Existing data needs no write/full document sync just to open the app.
         // Persist legacy migrations after the first frame.
         if (!raw || raw.version !== 2 || !raw.cardOrganizationVersion || repairedCardDeletes) {
@@ -140,7 +140,7 @@
           await env.application.persistence.save();
         }
         await pathReady;
-        if (config.isNoteWindow) actions.openNoteWindowTarget(config.noteWindowParams.get('noteKind'), config.noteWindowParams.get('noteId'));
+        actions.restoreEditionView?.();
         loading.hidden = true;
         config.$('.shell').inert = false;
         config.$('#backgroundLoading').hidden = true;
@@ -169,46 +169,7 @@
       if (!env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)) state.knowledge.selectedLibraryId = state.persistence.data.knowledgeBases[0]?.id || null;
       actions.renderAll(Boolean(state.editor.editingMarkdownDocumentId) && previousDocument === JSON.stringify(document));
       actions.refreshNoteReferences?.();
-      actions.updateNoteWindowTitle();
-    }
-
-    function updateNoteWindowTitle() {
-      if (!config.isNoteWindow) return;
-      const title = actions.documentById(state.editor.editingMarkdownDocumentId)?.title;
-      if (title) {
-        env.window.document.title = `${title} · MemoKeep`;
-        void config.desktop?.setNoteWindowTitle?.(env.window.document.title)?.catch(() => {});
-      }
-    }
-
-    function openNoteWindowTarget(kind, id) {
-      if (config.isNoteWindow) actions.showView('libraries');
-      if (kind === 'cards') {
-        if (!env.activeCardNotebooks().some(note => note.id === id)) { actions.showToast('笔记已不存在', true); return; }
-        env.application.cards.runtime.cardScope = { type: 'notebook', id };
-        env.openCardNotebookView(id);
-      } else if (kind === 'knowledge') {
-        const document = state.persistence.data.documents.find(note => note.id === id);
-        if (!document) { actions.showToast('笔记已不存在', true); return; }
-        state.knowledge.selectedLibraryId = document.knowledgeBaseId;
-        actions.openMarkdownNoteEditor(document);
-      }
-      actions.updateNoteWindowTitle();
-    }
-
-    async function openNoteInNewWindow(kind, id) {
-      if (actions.isPluginEnabled?.('workspace.multiWindow') === false) return;
-      const documentId = kind === 'cards' ? state.persistence.data.cardNotebooks.find(note => note.id === id)?.sourceDocumentId : id;
-      try {
-        if (documentId === state.editor.editingMarkdownDocumentId && state.editor.activeNoteEditorHasChanges?.()
-        && !await state.editor.saveActiveNoteEditor()) return;
-        if (config.desktop?.openNoteWindow) await config.desktop.openNoteWindow({ kind, id });
-        else {
-          const url = new env.URL(env.window.location.href);
-          url.search = new env.URLSearchParams({ noteKind: kind, noteId: id }).toString();
-          if (!env.window.open(url.href, '_blank', 'popup,width=1080,height=800')) actions.showToast('请允许浏览器打开新窗口', true);
-        }
-      } catch (error) { actions.showToast(`打开失败：${error.message}`, true); }
+      actions.updateEditorTitle?.();
     }
 
     function renderAll(preserveNoteEditor = false) {
@@ -232,7 +193,7 @@
       env.application.views.cardEditor.fillLibrarySelects();
       env.application.views.tabs.renderNoteTabs();
     }
-    return { normalize, load, renderSharedData, updateNoteWindowTitle, openNoteWindowTarget, openNoteInNewWindow, renderAll };
+    return { normalize, load, renderSharedData, renderAll };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createLifecycle });
 })(globalThis);

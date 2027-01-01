@@ -163,7 +163,7 @@ test('legacy/browser dirty editor syncs preference in both baselines without rep
   assert.equal(h.state.baseline.settings.selectionCardPopupEnabled, false); assert.equal(h.state.refreshPending, true);
 });
 for (const mode of ['lightweight', 'snapshot', 'browser']) test(`${mode}: dirty plugin sync preserves the note conflict baseline and saves against newer remote switches`, async () => {
-  const base = seed(); base.settings.plugins = { statistics: 'on', windows: 'on' }; base.settings.pluginsSeen = [];
+  const base = seed(); base.settings.plugins = { example: 'on', other: 'on' }; base.settings.pluginsSeen = [];
   let remote = clone(base), hostSnapshot = clone(base), hostToken = 7, fullReads = 0;
   const respond = token => {
     const previous = hostSnapshot, previousToken = hostToken;
@@ -179,7 +179,7 @@ for (const mode of ['lightweight', 'snapshot', 'browser']) test(`${mode}: dirty 
   h.setDirty(true); h.state.data.documents[0].title = 'local draft';
   const draft = h.state.data.documents[0], baseline = h.state.baseline, noteBaseline = baseline.documents[0];
   const incoming = mode === 'browser' ? h.disk.value : remote;
-  incoming.settings.plugins = { statistics: 'off', windows: 'on' }; incoming.settings.pluginsSeen = ['statistics'];
+  incoming.settings.plugins = { example: 'off', other: 'on' }; incoming.settings.pluginsSeen = ['example'];
   incoming.documents[0].content = 'remote body';
   await h.refresh();
   assert.equal(h.state.data.documents[0], draft, 'The active draft object is never replaced');
@@ -187,19 +187,19 @@ for (const mode of ['lightweight', 'snapshot', 'browser']) test(`${mode}: dirty 
   assert.equal(noteBaseline.content, 'body', 'The original note conflict baseline is retained');
   assert.equal(h.state.data.documents[0].content, 'body', 'A preference refresh never loads remote note contents');
   assert.deepEqual(h.state.data.settings.plugins, incoming.settings.plugins);
-  assert.deepEqual(h.state.baseline.settings.pluginsSeen, ['statistics']);
+  assert.deepEqual(h.state.baseline.settings.pluginsSeen, ['example']);
   assert.notEqual(h.state.data.settings.plugins, h.state.baseline.settings.plugins);
   assert.notEqual(h.state.data.settings.pluginsSeen, h.state.baseline.settings.pluginsSeen);
   assert.deepEqual(h.events, ['preferences'], 'Only the preference hook runs while the editor is dirty');
   assert.equal(fullReads, mode === 'snapshot' ? 1 : 0, 'Lightweight sync does not read the document payload');
   if (mode !== 'browser') assert.equal(h.state.token, null, 'A partially updated baseline invalidates its old full-snapshot token');
   // Another remote toggle can restore the host token's original value before Save.
-  incoming.settings.plugins.statistics = 'on'; delete incoming.settings.pluginsSeen;
+  incoming.settings.plugins.example = 'on'; delete incoming.settings.pluginsSeen;
   h.setDirty(false); await h.save(); await settle();
   const saved = mode === 'browser' ? h.disk.value : remote;
   assert.equal(saved.documents[0].title, 'local draft'); assert.equal(saved.documents[0].content, 'remote body');
-  assert.equal(saved.settings.plugins.statistics, 'on');
-  assert.equal(h.state.data.settings.plugins.statistics, 'on', 'The save response adopts the latest remote switch instead of retaining the intermediate value');
+  assert.equal(saved.settings.plugins.example, 'on');
+  assert.equal(h.state.data.settings.plugins.example, 'on', 'The save response adopts the latest remote switch instead of retaining the intermediate value');
   assert.equal(Object.hasOwn(h.state.data.settings, 'pluginsSeen'), false);
   assert.deepEqual(h.errors, []);
 });
@@ -208,7 +208,7 @@ for (const mode of ['lightweight', 'snapshot']) test(`${mode}: missing plugin pr
     ? { readEditingPreferences: async () => ({ selectionCardPopupEnabled: true }) }
     : { readChanges: async () => ({ data: seed(), token: 9 }) };
   const h = setup({ desktop }); h.setDirty(true);
-  for (const owner of [h.state.data, h.state.baseline]) Object.assign(owner.settings, { plugins: { statistics: 'off' }, pluginsSeen: ['statistics'] });
+  for (const owner of [h.state.data, h.state.baseline]) Object.assign(owner.settings, { plugins: { example: 'off' }, pluginsSeen: ['example'] });
   h.state.data.documents[0].title = 'draft';
   await h.refresh();
   for (const owner of [h.state.data, h.state.baseline]) {
@@ -220,27 +220,27 @@ for (const mode of ['lightweight', 'snapshot']) test(`${mode}: missing plugin pr
 });
 test('a save starting during a lightweight read prevents stale plugin preferences from overwriting the save', async () => {
   const gate = deferred(), h = setup({ desktop: { readEditingPreferences: () => gate.promise } });
-  h.setDirty(true); h.state.data.settings.plugins = { statistics: 'on' }; h.state.baseline.settings.plugins = { statistics: 'on' };
+  h.setDirty(true); h.state.data.settings.plugins = { example: 'on' }; h.state.baseline.settings.plugins = { example: 'on' };
   const pending = h.refresh(); h.state.saving = true;
-  gate.resolve({ selectionCardPopupEnabled: false, plugins: { statistics: 'off' }, pluginsSeen: ['statistics'] }); await pending;
-  assert.equal(h.state.data.settings.plugins.statistics, 'on'); assert.equal(h.state.baseline.settings.plugins.statistics, 'on');
+  gate.resolve({ selectionCardPopupEnabled: false, plugins: { example: 'off' }, pluginsSeen: ['example'] }); await pending;
+  assert.equal(h.state.data.settings.plugins.example, 'on'); assert.equal(h.state.baseline.settings.plugins.example, 'on');
   assert.equal(h.state.data.settings.selectionCardPopupEnabled, true);
   assert.equal(h.state.token, 7); assert.equal(h.state.refreshPending, true); assert.deepEqual(h.events, []);
 });
 test('a save completed during a lightweight read prevents publishing its older plugin response', async () => {
   const gate = deferred(), observed = []; let reads = 0, remote = seed();
-  remote.settings.plugins = { statistics: 'off' };
-  const h = setup({ onPreferences: state => observed.push(state.data.settings.plugins.statistics), desktop: {
+  remote.settings.plugins = { example: 'off' };
+  const h = setup({ onPreferences: state => observed.push(state.data.settings.plugins.example), desktop: {
     readEditingPreferences: () => ++reads === 1 ? gate.promise : Promise.resolve(clone(remote.settings)),
     write: async proposal => { remote = clone(proposal); return remote; }
   } });
   h.state.data = clone(remote); h.state.baseline = clone(remote); h.setDirty(true);
-  const pending = h.refresh(); h.state.data.settings.plugins.statistics = 'on';
+  const pending = h.refresh(); h.state.data.settings.plugins.example = 'on';
   await h.save(); assert.equal(h.state.saving, false);
-  gate.resolve({ selectionCardPopupEnabled: true, plugins: { statistics: 'off' } });
+  gate.resolve({ selectionCardPopupEnabled: true, plugins: { example: 'off' } });
   await pending; await settle();
-  assert.equal(h.state.data.settings.plugins.statistics, 'on');
-  assert.equal(h.state.baseline.settings.plugins.statistics, 'on');
+  assert.equal(h.state.data.settings.plugins.example, 'on');
+  assert.equal(h.state.baseline.settings.plugins.example, 'on');
   assert.ok(observed.every(value => value === 'on'), 'A stale preference response never repaints the saved plugin as disabled');
 });
 test('empty patch only advances token and clears pending without repaint or normalization', async () => {

@@ -542,7 +542,7 @@
 
     function scheduleMemoReminders() {
       env.clearInterval(state.memos.memoReminderTimer);
-      if (config.isNoteWindow) return;
+      if (config.focusedEditor) return;
       actions.checkMemoReminders();
       state.memos.memoReminderTimer = env.setInterval(actions.checkMemoReminders, 5_000);
     }

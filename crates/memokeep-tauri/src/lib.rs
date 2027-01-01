@@ -27,7 +27,7 @@ mod pet;
 #[cfg(target_os = "macos")]
 mod speech;
 #[cfg(target_os = "macos")]
-pub use speech::DesktopSpeech;
+pub use speech::{DesktopSpeech, SpeechCompletion, SpeechError, SpeechExtension};
 
 #[cfg(target_os = "macos")]
 pub use tauri_plugin_dialog::init as desktop_dialog;
@@ -128,13 +128,13 @@ struct Database {
     path: Arc<PathBuf>,
     scopes: &'static [&'static str],
     external_desktop_writer: bool,
-    note_windows: bool,
+    additional_window: Option<fn(&str) -> bool>,
 }
 
 impl Database {
     fn access(&self, label: &str, scope: &str) -> Result<(), CommandError> {
-        let note_window = self.note_windows && scope == "desktop" && label.starts_with("note-");
-        if (label != "main" && !note_window) || !self.scopes.contains(&scope) {
+        let permitted = scope == "desktop" && self.additional_window.is_some_and(|accept| accept(label));
+        if (label != "main" && !permitted) || !self.scopes.contains(&scope) {
             return Err(CommandError::Permission);
         }
         Ok(())
@@ -627,7 +627,7 @@ fn run_backup<R: Runtime>(
 ) -> Result<BackupReply, CommandError> {
     use tauri_plugin_dialog::DialogExt;
     let registered = application.try_state::<DesktopBackupExtensions>();
-    // 画布库（canvas.sqlite3）总在备份范围内；Pro 等宿主另外注册的扩展追加在后面。
+    // 画布库（canvas.sqlite3）总在备份范围内；宿主另外注册的扩展追加在后面。
     let canvas_db = application.try_state::<Arc<canvas::CanvasDatabase>>();
     let canvas_backup = application.try_state::<Arc<memokeep_storage::canvas_backup::CanvasBackup>>();
     let mut extensions: Vec<&dyn backup::BackupExtension> = registered
@@ -847,14 +847,15 @@ pub fn init_in<R: Runtime>(
     scopes: &'static [&'static str],
     directory: Option<PathBuf>,
 ) -> TauriPlugin<R> {
-    build_plugin(scopes, directory, false, false)
+    build_plugin(scopes, directory, false, None)
 }
 
-pub fn init_pro_desktop<R: Runtime>(
+pub fn init_with_host<R: Runtime>(
     directory: Option<PathBuf>,
     external_writer: bool,
+    additional_window: fn(&str) -> bool,
 ) -> TauriPlugin<R> {
-    build_plugin(&["desktop"], directory, external_writer, true)
+    build_plugin(&["desktop"], directory, external_writer, Some(additional_window))
 }
 
 pub fn desktop_workspace_file<R: Runtime>(window: &WebviewWindow<R>) -> Option<PathBuf> {
@@ -867,7 +868,7 @@ fn build_plugin<R: Runtime>(
     scopes: &'static [&'static str],
     directory: Option<PathBuf>,
     external_desktop_writer: bool,
-    note_windows: bool,
+    additional_window: Option<fn(&str) -> bool>,
 ) -> TauriPlugin<R> {
     Builder::new("memokeep-workspace")
         .invoke_handler(tauri::generate_handler![
@@ -1015,7 +1016,7 @@ fn build_plugin<R: Runtime>(
                 path: Arc::new(path),
                 scopes,
                 external_desktop_writer,
-                note_windows,
+                additional_window,
             });
             if scopes.contains(&"desktop") {
                 #[cfg(target_os = "macos")]

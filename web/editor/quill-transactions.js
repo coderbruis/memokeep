@@ -22,14 +22,14 @@
     function insertImage(quill, Delta, index, image, attributes) {
       quill.updateContents(new Delta().retain(index).insert({ image }, attributes), 'user');
     }
-    function insertScreenshot(quill, Delta, selection, image, attributes) {
+    function replaceSelectionWithImage(quill, Delta, selection, image, attributes) {
       quill.getModule('history')?.cutoff();
       quill.updateContents(new Delta().retain(selection.index).delete(selection.length).insert({ image }, attributes).insert('\n'), 'user');
       quill.getModule('history')?.cutoff();
       quill.focus();
       quill.setSelection(selection.index + 2, 0, 'silent');
     }
-    return { insertImage, insertScreenshot, preserveOnFailure };
+    return { insertImage, replaceSelectionWithImage, preserveOnFailure };
   }
   const api = { createQuillTransactions };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

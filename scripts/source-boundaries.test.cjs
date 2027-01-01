@@ -37,24 +37,19 @@ test('independent public source stages only browser assets and can rebuild a mar
   assert.equal(stageEdition('community', staged, source), staged);
 });
 
-test('private directories, bridges, and speech implementations are rejected before copying', () => {
+test('unsupported modules, native options and credentials are rejected before copying', () => {
   for (const [file, contents] of [
-    ['modules/features/free-review/service.cjs', 'module.exports = {};'],
-    ['modules/editions/pro/bridge.js', 'module.exports = {};'],
-    ['web/shell/free-review.js', 'function renderFreeReview() {}'],
-    ['apps/desktop/tauri-desktop.js', "invoke('freeReview:finish-active');"],
-    ['apps/desktop/tauri-desktop.js', "invoke('speech:pause');"],
-    ['modules/content/diagrams/sequence-model.js', 'function createMermaidSequenceDrag() {}'],
-    ['modules/content/diagrams/canvas-model.js', 'function mermaidCanvasResizeBox() {}'],
-    ['web/leaked-controls.js', 'const markup = "<circle class=mermaid-sequence-endpoint />";'],
-    ['native/speech/MemoKeepSpeech.swift', 'let detailed = arguments.contains("--detail")'],
-    ['native/speech/MemoKeepSpeech.swift', 'let pitchValues: [Double] = []'],
+    ['modules/unknown/index.js', ''],
+    ['modules/editions/other/bridge.js', ''],
+    ['apps/other/index.js', ''],
+    ['crates/unlisted/src/lib.rs', ''],
+    ['native/speech/MemoKeepSpeech.swift', 'let extra = arguments.contains("--experimental")'],
     ['yes', 'credential-placeholder'], ['yes.pub', 'credential-placeholder']
   ]) {
     const source = fixture();
     write(source, file, contents);
     const destination = path.join(source, 'dist', 'blocked');
-    assert.throws(() => stageEdition('community', destination, source), /Private|Detailed|Credential/);
+    assert.throws(() => stageEdition('community', destination, source), /Unsupported|Credential/);
     assert.ok(!fs.existsSync(destination), 'Source rejection must happen before writing the stage');
   }
 });
@@ -67,7 +62,7 @@ test('missing assets are rejected before staging', () => {
 
 test('staging protects unrelated destinations and rejects symlinked source', () => {
   const source = fixture();
-  assert.throws(() => stageEdition('pro', undefined, source), /Unknown public edition/);
+  assert.throws(() => stageEdition('other', undefined, source), /Unknown public edition/);
   assert.throws(() => stageEdition('community', source, source), /source checkout/);
   const destination = path.join(temporary, 'unrelated');
   fs.mkdirSync(destination);

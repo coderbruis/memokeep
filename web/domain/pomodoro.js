@@ -1,11 +1,11 @@
-// 番茄钟状态机（design/prototype/pomodoro-20261109.md）。纯函数：传入当前时间，返回新状态和事件。
+// 番茄钟状态机。纯函数：传入当前时间，返回新状态和事件。
 // 桌面版由主进程驱动，应用窗口、桌宠和悬浮窗共享同一个状态；浏览器里由页面自己驱动。
 (function expose(root) {
   const MINUTE = 60_000;
   let aggregationProvider = null;
   const newId = now => root.crypto?.randomUUID?.() || `focus-${now}-${Math.random().toString(36).slice(2, 14)}`;
   const DEFAULTS = { focus: 25, short: 5, long: 15, every: 4, autoBreak: true, autoFocus: false, sound: true, pinned: false, floatSize: 'pill', floatColor: 'auto' };
-  // 悬浮窗背景颜色（design/prototype/pomodoro-float-colors-20261116.html）：auto 跟随系统深浅色，其余是固定颜色。
+  // 悬浮窗背景颜色：auto 跟随系统深浅色，其余是固定颜色。
   const FLOAT_COLORS = [{ id: 'auto', name: '默认', swatch: '#fff' }, { id: 'ink', name: '墨黑', swatch: '#1e2129' }, { id: 'tomato', name: '番茄', swatch: '#c44238' },
     { id: 'mint', name: '薄荷', swatch: '#cfeadf' }, { id: 'sky', name: '天空', swatch: '#cfdcf8' }, { id: 'apricot', name: '暖杏', swatch: '#f6dcb4' }];
   const LIMITS = { focus: [5, 120], short: [1, 30], long: [5, 60], every: [2, 8] };

@@ -195,11 +195,11 @@ test('stale content save does not update active editor chrome or snapshots', asy
   const h = content(); h.control.current = false; await h.persist(h.snapshot);
   assert.equal(h.session.savedSnapshot, undefined); assert.equal(h.events.includes('dirty'), false); assert.ok(h.events.includes('workspace'));
 });
-test('Quill transactions preserve user deltas, screenshot undo boundaries and final caret', () => {
+test('Quill transactions preserve user deltas, image insertion undo boundaries and final caret', () => {
   const calls = [];
   class Delta { constructor() { this.ops = []; } retain(n) { this.ops.push(['retain',n]); return this; } delete(n) { this.ops.push(['delete',n]); return this; } insert(...args) { this.ops.push(['insert',...args]); return this; } }
   const quill = { updateContents: (delta,source) => calls.push([delta.ops,source]), getModule: name => ({ cutoff: () => calls.push(name) }), focus: () => calls.push('focus'), setSelection: (...args) => calls.push(args) };
-  const actions = createQuillTransactions(); actions.insertScreenshot(quill, Delta, { index: 3, length: 2 }, 'image', { imageId: 'id' });
+  const actions = createQuillTransactions(); actions.replaceSelectionWithImage(quill, Delta, { index: 3, length: 2 }, 'image', { imageId: 'id' });
   assert.deepEqual(calls, ['history', [[['retain',3],['delete',2],['insert',{ image: 'image' },{ imageId:'id' }],['insert','\n']], 'user'], 'history', 'focus', [5,0,'silent']]);
   calls.length = 0; actions.insertImage(quill, Delta, 1, 'image', {}); assert.equal(calls.length, 1); assert.equal(calls[0][1], 'user');
 });
@@ -238,7 +238,7 @@ test('tab drag uses only injected platform dimensions, scheduling and disposal',
   const view = createNoteTabView({ state: {}, actions: {}, $() {}, platform: { window, document,
     ResizeObserver: observer('resize'), MutationObserver: observer('mutation'),
     requestFrame: callback => { frames.set(1,callback); return 1; }, cancelFrame: id => cancelled.push(id) } });
-  view.bindNoteTabWindowDrag(bar); assert.equal(layer.className, 'note-window-drag-space');
+  view.bindNoteTabWindowDrag(bar); assert.equal(layer.className, 'tab-drag-space');
   assert.equal(observed.length, 2); frames.get(1)();
   assert.deepEqual(layer.style, { left: '104px', top: '50px', width: '284px', height: '30px' });
   events.get('resize')(); events.get('pagehide')();

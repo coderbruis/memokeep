@@ -188,7 +188,7 @@
 
 .note-diagram-toggle-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
 .note-diagram-toggle-host { position: absolute; pointer-events: none; }
-/* design/prototype/diagram-viewer-20261109.md: light header controls while previewing. */
+/* light header controls while previewing. */
 .note-diagram-toggle, .note-diagram-insert-before, .note-diagram-edit { position: absolute; top: 8px; right: 54px; pointer-events: auto; border: 1px solid rgba(255,255,255,.25); border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding: 0 9px; line-height: 1; background: #353b43; color: #fff; font-size: 12px; cursor: pointer; }
 .note-diagram-toggle:hover, .note-diagram-toggle:focus-visible, .note-diagram-insert-before:hover { background: #475563; }
 .note-diagram-insert-before { width: 30px; padding: 0; }

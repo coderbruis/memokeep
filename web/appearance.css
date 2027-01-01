@@ -187,7 +187,7 @@ html[data-theme] #cardsView .card-empty-state .card-import-action { background: 
 .appearance-style-note, #appearanceStyleNote { margin:12px 0 0 !important;font-size:12px; }
 @media(max-width:760px) { .appearance-styles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
-/* ---------- 精简后的设置页：通用 / 复习 / 数据 三个分区，每个分区几块小节（design/prototype/settings-simplify-20261209.html） ---------- */
+/* ---------- 精简后的设置页：通用 / 复习 / 数据 三个分区，每个分区几块小节 ---------- */
 html #settingsView .settings-content > section { margin: 0; padding: 0; border: 0; }
 html #settingsView .settings-content .settings-page-title { margin: 0 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
 html #settingsView .settings-content .settings-group-title { margin: 26px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }

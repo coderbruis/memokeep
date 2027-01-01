@@ -1,6 +1,6 @@
-// 制卡提示（design/prototype/memory-boost-20261112.md）：编辑卡片时，答案 3 条以上或太长 → 建议拆成小卡或保留按要点评分；
+// 制卡提示：编辑卡片时，答案 3 条以上或太长 → 建议拆成小卡或保留按要点评分；
 // 只考「是什么」→ 建议再加一道理解题（为什么 / 区别 / 会怎样 / 举例）。只在编辑框里提示，不弹窗；全部在本地完成。
-// 判断项（design/prototype/check-items-20261112.md）：答案框左边标出哪几行是判断项；选中几行「设为判断项」（⌘L 切换）加上「- 」。
+// 判断项：答案框左边标出哪几行是判断项；选中几行「设为判断项」（⌘L 切换）加上「- 」。
 (function bindCardSplitHint() {
   const $ = selector => document.querySelector(selector);
   const recall = () => window.MemoKeepPointRecall;

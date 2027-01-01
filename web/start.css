@@ -1,4 +1,4 @@
-/* 首页（风格 1：Notion 轻卡片，design/prototype/home-benchmark-3-20261210.html）。 */
+/* 首页（风格 1：Notion 轻卡片）。 */
 html .shell > #startView { padding: 0; }
 .start-page { display: flex; flex-direction: column; gap: 38px; width: min(820px, calc(100% - 64px)); margin: 0 auto; padding: max(76px, 16vh) 0 64px; }
 

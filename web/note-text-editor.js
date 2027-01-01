@@ -106,7 +106,7 @@ function bindPlainTextNoteEditor(doc) {
         if (matches(input, snapshot())) applicationShell.actions.renderLibraries();
         else applicationShell.actions.showToast('其他窗口已更新笔记，已保留当前输入。');
       } else renderHistory();
-      applicationShell.actions.updateNoteWindowTitle();
+      applicationShell.actions.updateEditorTitle?.();
     }
     applicationShell.actions.renderSidebarKnowledgeTree();
     applicationShell.actions.refreshLearningTools?.();
@@ -130,7 +130,7 @@ function bindPlainTextNoteEditor(doc) {
   listen(editor, 'input', markChanged); listen(title, 'input', markChanged);
   listen(title, 'keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); editor.focus(); } });
   listen(applicationShell.config.$('#saveNoteButton'), 'click', () => void applicationShell.state.editor.saveActiveNoteEditor());
-  listen(applicationShell.config.$('#closeInlineEditorBtn'), 'click', async () => { if (await application.editor.session.leaveActiveNoteEditor()) { applicationShell.actions.renderLibraries(); applicationShell.actions.updateNoteWindowTitle(); } });
+  listen(applicationShell.config.$('#closeInlineEditorBtn'), 'click', async () => { if (await application.editor.session.leaveActiveNoteEditor()) { applicationShell.actions.renderLibraries(); applicationShell.actions.updateEditorTitle?.(); } });
   listen(document, 'keydown', event => {
     if (!current() || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') || applicationShell.config.$('#librariesView').classList.contains('hidden')) return;
     if (MemoKeepShortcuts.matches(event, 'save')) { event.preventDefault(); void applicationShell.state.editor.saveActiveNoteEditor(); }

@@ -1,4 +1,4 @@
-// 复习弹窗里的复习节奏（design/prototype/review-rhythm-20261124.html）：难题标、我的经历、本段计时、段间休息、睡前回顾的外观。
+// 复习弹窗里的复习节奏：难题标、我的经历、本段计时、段间休息、睡前回顾的外观。
 // 规则在 domain/review-rhythm.js；这里只负责界面，节点按需建在 #reviewDialog 里。
 (function expose(root) {
   const TIPS = ['站起来走走', '喝口水', '看看远处', '别刷手机'];
@@ -28,7 +28,7 @@
 
     // ---------- 我的经历 ----------
     function cardById(id) { return state.read().cards.find(card => card.id === id) || null; }
-    // 没写过经历时，入口是工具行里的「记经历」小按钮（design/prototype/review-card-simplify-20261128.html，A 版）。
+    // 没写过经历时，入口是工具行里的「记经历」小按钮。
     function addChip() {
       const row = $('#answerArea')?.querySelector('.rv-more');
       if (!row) return null;
@@ -96,7 +96,7 @@
     }
 
     // ---------- 本段计时与段间休息 ----------
-    // 复习中的段间休息已经交给番茄钟（设置里不再有「每段时长」，design/prototype/settings-simplify-20261209.html），这里不再计时。
+    // 复习中的段间休息已经交给番茄钟（设置里不再有「每段时长」），这里不再计时。
     const minutes = () => 0;
     function touchSegment(at = now()) {
       if (!segment.startedAt || at - segment.lastSeen > STALE_MS) segment = { startedAt: at, lastSeen: at, index: segment.startedAt && at - segment.lastSeen <= STALE_MS ? segment.index : 0 };

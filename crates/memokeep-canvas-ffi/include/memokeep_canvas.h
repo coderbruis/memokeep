@@ -10,7 +10,7 @@ extern "C" {
 
 // db_path：canvas.sqlite3 的路径（目录需已存在）。request：{"op":"list"} 等，见 src/lib.rs。
 char *mk_canvas_call(const char *db_path, const char *request);
-// 原生层校验 Pro 权益后调用；网页无法改这个值。默认 false（免费版 3 张可写）。
+// 原生层确认配额后调用；网页无法改这个值。默认 false（免费版 3 张可写）。
 void mk_canvas_set_unlimited(bool unlimited);
 // 关闭某个库（例如恢复备份前）。之后的调用会重新打开。
 void mk_canvas_close(const char *db_path);

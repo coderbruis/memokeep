@@ -70,14 +70,12 @@
   background: var(--card-editor-chrome);
 }
 
-#librariesView.card-editor-immersive .clean-note-editor.card-editor-mac > .note-editor-toolbar,
-.note-window-mac .clean-note-editor[data-editor-mode="card"] > .note-editor-toolbar {
+#librariesView.card-editor-immersive .clean-note-editor.card-editor-mac > .note-editor-toolbar {
   padding-left: 104px;
 }
 
 /* The formatting toolbar also reaches the window controls when a note scrolls. */
-#librariesView.card-editor-immersive .clean-note-editor.card-editor-mac .note-rich-toolbar,
-.note-window-mac .clean-note-editor .note-rich-toolbar {
+#librariesView.card-editor-immersive .clean-note-editor.card-editor-mac .note-rich-toolbar {
   padding-left: 104px;
 }
 
@@ -416,8 +414,6 @@
 .clean-note-editor .card-editor-immersive-toggle svg { width: 18px; height: 18px; stroke-linecap: round; stroke-linejoin: round; }
 .clean-note-editor .card-editor-immersive-toggle:hover { background: var(--card-editor-hover); color: var(--card-editor-blue); }
 .clean-note-editor .card-editor-immersive-toggle[aria-pressed="true"] { background: var(--card-editor-active); color: var(--card-editor-blue); border-color: #c5d9f0; }
-.note-window .clean-note-editor .card-editor-immersive-toggle { display: none; }
-.note-window .clean-note-editor[data-editor-mode="note"] > .card-editor-footer { display: none; }
 .clean-note-editor .card-editor-immersive-toggle:focus-visible { outline: 2px solid #94acc8; outline-offset: 3px; }
 
 .clean-note-editor[data-editor-mode="card"] button { transition: color 160ms ease, background-color 160ms ease, opacity 160ms ease, transform 160ms ease; }
@@ -429,12 +425,12 @@
 }
 
 @media (max-width: 680px) {
-  html:not(.note-window) .shell[data-libraries~="editing-card-note"]:not([data-libraries~="card-editor-immersive"]) {
+  html:not(.editor-only) .shell[data-libraries~="editing-card-note"]:not([data-libraries~="card-editor-immersive"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  html:not(.note-window) #librariesView.editing-card-note:not(.card-editor-immersive) { grid-column: 1; grid-row: 2; }
+  html:not(.editor-only) #librariesView.editing-card-note:not(.card-editor-immersive) { grid-column: 1; grid-row: 2; }
 }
 
 @container note-editor (max-width: 760px) {
@@ -506,11 +502,8 @@
 .note-view-menu button:focus-visible { outline:2px solid #8eb8ec; outline-offset:1px; }
 .note-view-menu button::after { content:attr(data-tooltip); position:absolute; bottom:calc(100% + 14px); left:0; width:max-content; padding:7px 10px; border:1px solid #dce3eb; border-radius:6px; background:#fff; color:#35465b; box-shadow:0 4px 14px #20334f14; font-size:12px; font-weight:400; line-height:1.4; opacity:0; visibility:hidden; pointer-events:none; }
 .note-view-menu button:hover::after,.note-view-menu button:focus-visible::after { opacity:1; visibility:visible; }
-.note-window .clean-note-editor .card-editor-immersive-toggle { display:inline-flex; }
 #librariesView.note-reading .note-rich-toolbar,
 #librariesView.note-reading .note-editor-toolbar,
-#librariesView.note-reading .note-image-tools,
-#librariesView.note-reading .note-image-context-menu,
 #librariesView.note-reading .note-rich-selection-card-button,
 #librariesView.note-reading .note-table-edit-actions { display:none!important; }
 #librariesView.note-reading #noteRichEditor .ql-editor { cursor:text; }

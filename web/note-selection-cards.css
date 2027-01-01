@@ -1,4 +1,4 @@
-/* 划词浮条（design/prototype/selection-card-toolbar-20261123.html 方案 A）：白底细描边，和笔记、要点弹窗同一套风格；
+/* 划词浮条：白底细描边，和笔记、要点弹窗同一套风格；
    主按钮浅蓝底蓝字、宽度贴合文字，「…」「×」是灰色图标。 */
 .note-selection-card-toolbar { position: fixed; inset: auto; margin: 0; display: flex; align-items: center; gap: 2px; height: 38px; max-width: calc(100vw - 24px); padding: 4px; border: 0; border-radius: 11px; background: #fff; color: #5f6670; box-shadow: 0 0 0 1px rgb(24 29 36 / 8%), 0 2px 4px rgb(24 29 36 / 6%), 0 10px 24px rgb(24 29 36 / 12%); white-space: nowrap; }
 .note-selection-card-toolbar:not(:popover-open) { display: none; }

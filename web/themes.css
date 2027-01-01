@@ -1,4 +1,4 @@
-/* 界面风格（设置 › 外观 › 界面风格；原型 design/prototype/ui-styles-c-20261209.html）。
+/* 界面风格（设置 › 外观 › 界面风格；）。
    appearance.js 选了风格后写 html[data-ui-style]，并换上这套风格自带的 --canvas / --ink / --blue 等基础色；
    这里补上底色、浮起的侧栏面板、内容区、标签、选中与悬停，以及看板主卡片和图表用的 --ts-* 变量。
    「经典」不设 data-ui-style，保持原来的样子。 */
@@ -128,7 +128,7 @@ html[data-ui-style="deep"][data-appearance="dark"] {
   --ts-bar: #17304d; --ts-bar-now: #3ee0c5; --focus-timer: #ff7d76;
 }
 /* 深海的侧栏面板始终是深色：面板里的文字、悬停和输入框换成深色这一组。 */
-html[data-ui-style="deep"]:not(.note-window) .shell > header {
+html[data-ui-style="deep"]:not(.editor-only) .shell > header {
   --canvas: #18304c; --sidebar: transparent; --ink: #e8f0fa; --muted: #8ea3bd; --line: rgb(255 255 255 / 8%); --hover: rgb(255 255 255 / 7%);
   --selected: rgb(62 224 197 / 16%); --blue: #3ee0c5; --on-accent: #04211c; --text-secondary: #b4c4d8;
   color: var(--ink); color-scheme: dark;
@@ -158,12 +158,12 @@ html[data-ui-style="lilac"][data-appearance="dark"] {
 /* ---------- 外壳：底色、侧栏面板、内容区 ---------- */
 html[data-ui-style] body { background: var(--ts-wall); }
 @media (min-width: 681px) {
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { background: var(--ts-wall); }
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar,
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) #librariesView.has-note-tabs .note-tabs-bar { background: transparent; }
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) { background: var(--ts-wall); }
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar,
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) #librariesView.has-note-tabs .note-tabs-bar { background: transparent; }
 
   /* 侧栏（图标栏 + 面板）浮在底色上 */
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header {
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > header {
     height: auto;
     min-height: 0;
     margin: 0 var(--ts-gap) var(--ts-gap) var(--ts-gap) !important;
@@ -175,12 +175,12 @@ html[data-ui-style] body { background: var(--ts-wall); }
     --sidebar-item-hover: color-mix(in srgb, var(--ink) 8%, transparent);
     --sidebar-item-selected-hover: var(--ts-sel-bg);
   }
-  html[data-ui-style]:not(.note-window) .shell > header::after { content: none; }
-  html[data-ui-style]:not(.note-window) .shell > header .workspace-rail { inset: 0 auto 0 0; }
-  html[data-ui-style]:not(.note-window) .shell:not(.sidebar-collapsed) > header > nav { margin-right: 0; }
+  html[data-ui-style]:not(.editor-only) .shell > header::after { content: none; }
+  html[data-ui-style]:not(.editor-only) .shell > header .workspace-rail { inset: 0 auto 0 0; }
+  html[data-ui-style]:not(.editor-only) .shell:not(.sidebar-collapsed) > header > nav { margin-right: 0; }
 
   /* 内容区：四边留白、圆角；当前标签和内容区连成一片 */
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view {
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > .view {
     height: auto;
     margin: 0 var(--ts-gap) var(--ts-gap) 0 !important;
     border: 1px solid var(--ts-stage-line);
@@ -192,20 +192,20 @@ html[data-ui-style] body { background: var(--ts-wall); }
     --canvas: var(--ts-stage);
   }
   /* workspace-design.css 在侧栏展开时把左上角一律改成直角，这里改回圆角；只有第一个标签（或 .workspace-titlebar）是当前页时才和标签连成直角。 */
-  html[data-ui-style]:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: var(--ts-radius); }
-  html[data-ui-style]:not(.note-window) .shell[data-first-tab-active]:not(.sidebar-collapsed) > .view:not(.has-note-tabs),
-  html[data-ui-style]:not(.note-window) .shell:not([data-page-tab-active]):not(.sidebar-collapsed):not([data-libraries~="has-note-tabs"]):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
-  html[data-ui-style]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) { --workspace-content-radius: var(--ts-radius); }
-  html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .view { margin: 0 !important; border-width: 1px 0 0 1px; border-radius: var(--ts-radius) 0 0 0; box-shadow: none; }
-  html[data-ui-style="ink"]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > header { margin: 0 !important; border-radius: 0; box-shadow: none; }
-  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab,
-  html[data-ui-style]:not(.note-window) .shell .workspace-titlebar,
-  html[data-ui-style]:not(.note-window) .shell #noteTabsBar { --page-tab-surface: var(--ts-stage); --note-tab-surface: var(--ts-stage); }
-  html[data-ui-style]:not(.note-window) .shell .workspace-page-tab.is-active,
-  html[data-ui-style]:not(.note-window) .shell .workspace-titlebar { --line: var(--ts-stage-line); border-color: var(--ts-stage-line); background: var(--ts-stage); }
+  html[data-ui-style]:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: var(--ts-radius); }
+  html[data-ui-style]:not(.editor-only) .shell[data-first-tab-active]:not(.sidebar-collapsed) > .view:not(.has-note-tabs),
+  html[data-ui-style]:not(.editor-only) .shell:not([data-page-tab-active]):not(.sidebar-collapsed):not([data-libraries~="has-note-tabs"]):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
+  html[data-ui-style]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) { --workspace-content-radius: var(--ts-radius); }
+  html[data-ui-style="ink"]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > .view { margin: 0 !important; border-width: 1px 0 0 1px; border-radius: var(--ts-radius) 0 0 0; box-shadow: none; }
+  html[data-ui-style="ink"]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > header { margin: 0 !important; border-radius: 0; box-shadow: none; }
+  html[data-ui-style]:not(.editor-only) .shell .workspace-page-tab,
+  html[data-ui-style]:not(.editor-only) .shell .workspace-titlebar,
+  html[data-ui-style]:not(.editor-only) .shell #noteTabsBar { --page-tab-surface: var(--ts-stage); --note-tab-surface: var(--ts-stage); }
+  html[data-ui-style]:not(.editor-only) .shell .workspace-page-tab.is-active,
+  html[data-ui-style]:not(.editor-only) .shell .workspace-titlebar { --line: var(--ts-stage-line); border-color: var(--ts-stage-line); background: var(--ts-stage); }
   /* 收起侧栏、插件页只剩图标栏时，面板要放得下图标按钮：列宽 = 图标栏 + 两边留白 */
-  html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed:not([data-libraries~="card-editor-immersive"]) { grid-template-columns: calc(var(--workspace-rail-width) + 2 * var(--ts-gap)) minmax(0, 1fr); }
-  html[data-ui-style]:not(.note-window) .shell.sidebar-collapsed .workspace-rail-item.is-current::before { display: none; }
+  html[data-ui-style]:not(.editor-only) .shell.sidebar-collapsed:not([data-libraries~="card-editor-immersive"]) { grid-template-columns: calc(var(--workspace-rail-width) + 2 * var(--ts-gap)) minmax(0, 1fr); }
+  html[data-ui-style]:not(.editor-only) .shell.sidebar-collapsed .workspace-rail-item.is-current::before { display: none; }
 }
 
 /* ---------- 侧栏的选中与悬停（全部用类名匹配，避免 :has() 在 WKWebView 切标签时触发整树样式重算） ---------- */
@@ -288,9 +288,9 @@ html[data-ui-style][data-appearance="dark"] .shell > header .shell-search-button
 html[data-ui-style][data-theme] :is(button.primary, a.primary, .btn.primary):not(:disabled) { border-color: transparent; background: var(--ts-accent-fill); color: var(--ts-accent-ink); }
 html[data-ui-style][data-theme] :is(button.primary, a.primary, .btn.primary):not(:disabled):hover { background: var(--ts-accent-fill-hover); }
 /* 页面里用 ID 写死了蓝色的主按钮（如备忘录「新建」），也跟主色 */
-html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, #statisticsView) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *),
+html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, [data-edition-theme]) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *),
 html[data-ui-style][data-theme] #cardsView :is(#newCardBtn, #cardStartReviewBtn:not(:disabled)) { border-color: transparent; background: var(--ts-accent-fill); color: var(--ts-accent-ink); }
-html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, #statisticsView) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *):hover,
+html[data-ui-style][data-theme] :is(#startView, #homeView, #learningView, #librariesView, #plansView, #memosView, #favoritesView, #cardsView, #pluginsView, #trashView, #settingsView, #filePreviewView, [data-edition-theme]) :is(button.primary, a.primary, .btn.primary):not(:disabled):not(:is(.today-hero, .due-box) *):hover,
 html[data-ui-style][data-theme] #cardsView :is(#newCardBtn, #cardStartReviewBtn:not(:disabled)):hover { background: var(--ts-accent-fill-hover); }
 
 /* ---------- 看板卡片的数字字重 ---------- */

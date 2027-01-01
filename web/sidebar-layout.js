@@ -1,4 +1,4 @@
-// 侧栏宽度拖动与滚动条显示时机（design/prototype/sidebar-tree-width-20261108.md）。
+// 侧栏宽度拖动与滚动条显示时机。
 (function sidebarLayout() {
   // 宽度包含左边 72px 的图标栏（workspace-rail.css），右边面板 180～320px。
   const WIDTH_KEY = 'memokeep-sidebar-width', MIN = 252, MAX = 392, DEFAULT = 284, STEP = 8;
@@ -8,7 +8,7 @@
   };
 
   function init() {
-    if (document.documentElement.classList.contains('note-window')) return;
+    if (document.documentElement.classList.contains('editor-only')) return;
     const header = document.querySelector('.shell > header'), nav = header?.querySelector(':scope > nav');
     if (!header || !nav) return;
 

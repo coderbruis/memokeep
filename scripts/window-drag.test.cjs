@@ -23,7 +23,7 @@ function fixture() {
   }
   if (!window.Element.prototype.append) window.Element.prototype.append = function (...nodes) { nodes.forEach(node => this.appendChild(node)); };
   window.HTMLElement.prototype.scrollIntoView = function () {};
-  const state = { tabs: [{ id: 'one' }, { id: 'two' }], activeId: 'one', isNoteWindow: false, hasChanges: () => false };
+  const state = { tabs: [{ id: 'one' }, { id: 'two' }], activeId: 'one', focusedEditor: false, hasChanges: () => false };
   const notes = [{ id: 'one', title: '第一篇' }, { id: 'two', title: '第二篇' }], calls = [], frames = [];
   const actions = {
     documentById: id => notes.find(note => note.id === id), activeNotebooks: () => [], escapeHtml,
@@ -116,7 +116,7 @@ test('the inactive-note strip preserves button actions and direct-hit dragging a
 test('the existing blank-window drag layer carries a direct native drag marker', () => {
   const f = fixture(); f.view.renderNoteTabs();
   f.view.bindNoteTabWindowDrag(f.document.querySelector('#noteTabsBar'));
-  const layer = f.document.querySelector('.note-window-drag-space');
+  const layer = f.document.querySelector('.tab-drag-space');
   assert.equal(layer.getAttribute('data-tauri-drag-region'), '');
   assert.equal(layer.getAttribute('aria-hidden'), 'true');
   assert.equal(layer.childElementCount, 0);

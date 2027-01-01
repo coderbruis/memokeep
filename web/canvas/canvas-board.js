@@ -9,7 +9,7 @@
   // 笔迹引擎是 WebAssembly。iPad / iPhone 开启锁定模式时 App 内网页没有 WebAssembly，画布写了也留不下字：不打开画布，提示原因和解决办法。
   const noWasm = typeof global.WebAssembly === 'undefined';
   const NO_WASM_NOTICE = '当前环境不支持画布的笔迹引擎（iPad / iPhone 开启锁定模式时会这样）。请在「设置 → 隐私与安全性 → 锁定模式 → 配置网页浏览」中将 MemoKeep 排除，或关闭锁定模式后重试。';
-  const QUOTA_TEXT = '免费版最多可写 3 张画布，开通会员后不限数量。也可以删除不需要的画布。';
+  const QUOTA_TEXT = '免费版最多可写 3 张画布。也可以删除不需要的画布。';
 
   let sharedInk = null;
   /** 笔迹 Worker 整个页面共用一个，第一次用到时启动。 */

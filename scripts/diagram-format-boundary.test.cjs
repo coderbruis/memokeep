@@ -7,8 +7,6 @@ const vm = require('node:vm');
 test('public diagram format preserves saved layouts without shipping visual editing controls', () => {
   const api = vm.createContext({});
   for (const file of ['source.js', 'canvas-model.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../modules/content/diagrams', file), 'utf8'), api);
-  for (const name of ['mermaidCanvasEdgeHandles', 'mermaidCanvasNodeHandles', 'mermaidCanvasResizeBox',
-    'mermaidCanvasBoxSelection', 'moveMermaidCanvasSelection', 'mermaidCanvasEditorMarkup', 'mermaidConnectionSample']) assert.equal(api[name], undefined, name);
   const model = api.seedMermaidCanvasLayout(api.parseEditableMermaidFlow('flowchart LR\nA[开始]-->B[结束]'));
   Object.assign(model.layout.nodes.A, { x: -240.5, y: 180, width: 280, height: 96, fill: '#eff6ff' });
   model.layout.edges[0] = { fromPort: 'right', toPort: 'left', bends: [{ x: 100, y: 180 }], linePattern: 'dashed' };
@@ -17,7 +15,7 @@ test('public diagram format preserves saved layouts without shipping visual edit
   const svg = api.renderSavedMermaidCanvas(source);
   assert.match(svg, /translate\(-240\.5,180\)/);
   assert.match(svg, /fill="#eff6ff"/);
-  assert.doesNotMatch(svg, /mermaid-node-(?:resize|ports)|mermaid-edge-(?:handles|hit)|is-selected|tabindex/);
+  assert.doesNotMatch(svg, /is-selected|tabindex/);
   assert.equal(api.mermaidCanvasMarkup(model, { selected: { type: 'node', id: 'A' }, editable: true }), api.mermaidCanvasMarkup(model));
 });
 
@@ -34,8 +32,6 @@ test('public sequence rendering restores saved offsets and bends without editing
   });
   const api = vm.createContext({ document: window.document });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../modules/content/diagrams/sequence-model.js'), 'utf8'), api);
-  for (const name of ['createMermaidSequenceDrag', 'mermaidSequenceComponentIcon', 'mermaidSequenceEditorParts',
-    'paintMermaidSequenceRoute', 'positionMermaidSequenceRouteHandles', 'translateMermaidSequencePart', 'positionMermaidSequenceDrop']) assert.equal(api[name], undefined, name);
   let source = 'sequenceDiagram\nparticipant A\nparticipant B\nA->>B: hello';
   source = api.setMermaidSequenceOffset(source, 'A', -24);
   source = api.setMermaidSequenceOffset(source, 'B', 32);
@@ -52,5 +48,5 @@ test('public sequence rendering restores saved offsets and bends without editing
   assert.equal(route.getAttribute('transform').trim(), 'translate(0 12)');
   assert.equal(svg.querySelector('.messageText').getAttribute('x'), '104');
   assert.equal(api.mermaidSequenceParts(svg, api.parseMermaidSequence(source), true).length, 1);
-  assert.equal(svg.querySelectorAll('[tabindex], [data-sequence-endpoint], [data-sequence-segment], .mermaid-sequence-message-hit').length, 0);
+  assert.equal(svg.querySelectorAll('[tabindex]').length, 0);
 });

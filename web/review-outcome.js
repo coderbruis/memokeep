@@ -87,7 +87,7 @@ const ReviewOutcome = (() => {
       }
       const weak = s.weak || [], weakList = $('weak');
       $('weak-block').classList.toggle('hidden', !weak.length);
-      // 再练一轮（design/prototype/memory-boost-20261112.md）：忘记、有点难、漏了要点的都算还没记牢。
+      // 再练一轮：忘记、有点难、漏了要点的都算还没记牢。
       const canPractice = Boolean(onPractice) && weak.length > 0;
       $('weak-title').firstChild.textContent = canPractice ? `这 ${weak.length} 张今天还没记牢` : '需要再看';
       $('weak-count').textContent = canPractice ? '趁现在再回想一次，记得更牢' : `本轮忘记或有点难的 ${weak.length} 项`;

@@ -1,4 +1,4 @@
-// 「今天」首页（design/prototype/today-home-20261109.md，看板布局见 ui-styles-c-20261209.html）：
+// 「今天」首页：
 // 第一行是复习主卡片、今天的进度和专注；下面是计划任务、本周、最近的笔记和版本扩展。
 (function expose(root) {
   function createTodayFeatures({ state, config, actions, env }) {
@@ -273,7 +273,7 @@
       config.$('#todayGreeting').textContent = greeting();
       const m = model(summary);
       renderSummary(m); renderStart(m); renderDone(m); renderReview(m); renderPlans(m); renderFocus(m);
-      // 版本扩展（如 Pro 的冲刺计划）在今天页左列放一块内容；没有内容时隐藏。
+      // 版本扩展在今天页左列放一块内容；没有内容时隐藏。
       const edition = config.$('#todayEdition');
       if (edition) { edition.innerHTML = m.loaded ? actions.renderEditionToday?.() || '' : ''; edition.hidden = !edition.innerHTML.trim(); }
       // 笔记里新写或改过的要点，同步进复习队列后再画一次。

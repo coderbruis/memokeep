@@ -355,7 +355,7 @@
       state.editor.editingMarkdownDocumentId = document?.id || 'new';
       actions.showView('libraries');
       if (expanded) actions.renderSidebarKnowledgeTree();
-      actions.updateNoteWindowTitle();
+      actions.updateEditorTitle?.();
       return true;
     }
 

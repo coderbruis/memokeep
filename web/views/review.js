@@ -93,7 +93,7 @@
       renderReviewHistory(card);
     }
 
-    // 复习页右上角「已复习 N 次」（design/prototype/review-count-20261126.html，B 版）：点开看四种评分各几次和每次明细，不点不占地方。
+    // 复习页右上角「已复习 N 次」：点开看四种评分各几次和每次明细，不点不占地方。
     const historyIndex = root.MemoKeepReviewHistory?.createIndex();
     const dateLabel = time => { const date = new Date(time); return `${date.getMonth() + 1}月${date.getDate()}日`; };
     function renderReviewHistory(card) {
@@ -404,7 +404,7 @@
       pill.hidden = false;
     }
 
-    // ---------- 再练一轮（design/prototype/memory-boost-20261112.md） ----------
+    // ---------- 再练一轮 ----------
     // 借用复习界面，但不改 FSRS 排期：只记录每条要点想起 / 没想起。结束后回到原来那一轮的完成页。
     const PRACTICE_STASH = ['reviewSessionKey', 'reviewQueue', 'reviewSessionResults', 'reviewScopeIds', 'reviewedCardIds', 'reviewIndex', 'reviewSessionPaused', 'reviewSessionStartedAt'];
     // mode：'bedtime' 睡前回顾（深色、两个评分按钮，没想起的标为难题，不改排程）。

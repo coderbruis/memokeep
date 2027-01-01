@@ -1,7 +1,7 @@
 (function expose(root) {
   function createCardListView({ $, state, runtime, selectCardList, helpers }) {
     const { closeCardContentMenus, renderCardWorkspace, cardsInScope, cardStageOrder, cardStageMeta, cardStage, escapeHtml, cardDueLabel, sourceLabel, matchesCardTags, renderCardTagFilters, summary, directory, CARD_PAGE_SIZE } = helpers;
-    // 列表行（design/prototype/card-list-20261112.md，舒适版）：问题 / 答案一行 / 来源和标签；状态标签；相对时间；悬停出现的操作。
+    // 列表行：问题 / 答案一行 / 来源和标签；状态标签；相对时间；悬停出现的操作。
     const STAGE_LABEL = { due: '到期', new: '新卡', learning: '学习中', mastered: '已掌握', paused: '已暂停' };
     const DAY = 86400000;
     const startOfDay = time => { const date = new Date(time); date.setHours(0, 0, 0, 0); return date.getTime(); };
@@ -16,7 +16,7 @@
       return { text: days === 1 ? '明天' : `${days} 天后`, sub: shortDate(due), late: false };
     }
     const icon = name => `<svg aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
-    // 复习记录列（design/prototype/review-count-20261126.html，B 版）：次数 + 最近 8 次评分色块 + 忘过几次；悬停 / 聚焦看每次明细。
+    // 复习记录列：次数 + 最近 8 次评分色块 + 忘过几次；悬停 / 聚焦看每次明细。
     const historyIndex = root.MemoKeepReviewHistory?.createIndex();
     const historyOf = card => historyIndex ? historyIndex.of(state.read().reviewRecords || [], card.id) : { count: 0, lapses: 0, entries: [] };
     function renderHistoryCell(card) {
@@ -96,14 +96,14 @@
       if (runtime.activeCardKind === 'point' && !scopedCards.some(card => card.cardType === 'point')) runtime.activeCardKind = 'all';
       const kindFilter = $('#cardKindFilter');
       if (kindFilter) kindFilter.value = runtime.activeCardKind;
-      // 整理：有常漏的要点 / 答案太长（design/prototype/memory-boost-20261112.md）。
+      // 整理：有常漏的要点 / 答案太长。
       if (!['all', 'weak', 'long', 'noitems'].includes(runtime.activeCardRecall)) runtime.activeCardRecall = 'all';
       const recallFilter = $('#cardRecallFilter');
       if (recallFilter) recallFilter.value = runtime.activeCardRecall;
       const recallModule = root.MemoKeepPointRecall;
       const extra = runtime.activeCardRecall === 'weak' && recallModule ? card => recallModule.weakCount(card) > 0
         : runtime.activeCardRecall === 'long' && recallModule ? card => Boolean(recallModule.splitAdvice({ ...card, splitHintDismissed: false }))
-        // 判断项（design/prototype/check-items-20261112.md）：3 行以上、但没有 2 个判断项的卡。
+        // 判断项：3 行以上、但没有 2 个判断项的卡。
         : runtime.activeCardRecall === 'noitems' && recallModule ? card => !['cloze', 'image-occlusion'].includes(card.cardType) && recallModule.checkItems(card.answer).length < 2 && recallModule.suggestedItemLines(card.answer).length > 0 : null;
       $('#cardFilterChips').innerHTML = ['all', 'due', 'new', 'learning', 'mastered', 'paused'].map(stage => {
         const count = stage === 'all' ? scopedCards.length : counts[stage];

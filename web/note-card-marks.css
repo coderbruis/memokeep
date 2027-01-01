@@ -1,4 +1,4 @@
-/* 笔记里的制卡标记（design/prototype/note-card-marks-20261112.md）。 */
+/* 笔记里的制卡标记。 */
 :root { --ncm: #3e63dd; --ncm-bg: rgb(62 99 221 / 8%); --ncm-line: rgb(62 99 221 / 45%); --ncm-soft: #eaeefc; --ncm-warn: #b26a00; --ncm-warn-bg: rgb(242 196 107 / 18%); --ncm-warn-soft: #fff3dd; }
 html[data-appearance="dark"] { --ncm: #849dff; --ncm-bg: rgb(132 157 255 / 11%); --ncm-line: rgb(132 157 255 / 55%); --ncm-soft: #232c4a; --ncm-warn: #f2c46b; --ncm-warn-bg: rgb(242 196 107 / 14%); --ncm-warn-soft: #3a3120; }
 

@@ -19,7 +19,7 @@ const MERMAID_CANVAS_LIBRARIES = {
   ].map(([shape, label, fill]) => ({ shape, label, fill })) }
 };
 const MERMAID_CANVAS_EDGE_STYLES = [['-->', '单向箭头'], ['<-->', '双向箭头'], ['---', '普通连线'], ['-.->', '虚线箭头'], ['-.-', '虚线'], ['==>', '粗箭头'], ['<-.->', '双向虚线'], ['<==>', '双向粗线']];
-// Matches the note preview palette (design/prototype/diagram-viewer-20261109.md).
+// Matches the note preview palette.
 const MERMAID_CANVAS_DEFAULT_COLORS = { fill: '#ffffff', stroke: '#b9c2d0', text: '#20232b', line: '#8c95a5', group: '#f5f7fb', groupHeader: '#ecf0f7', groupStroke: '#d3dbe8', groupText: '#4d5a70', edgeText: '#5b6474' };
 function mermaidCanvasTheme(model) {
   return noteMermaidTheme(model.comments.join('\n')) || MERMAID_CANVAS_DEFAULT_COLORS;

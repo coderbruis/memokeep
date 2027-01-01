@@ -15,7 +15,7 @@
 | 附件与文件 | `chooseNoteImage`、`saveNoteImage`、`readNoteImage`、`getPathForFile` 等 | 现有正文引用稳定 ID。新端口采用限于调用方与会话的异步授权句柄，按用途、大小和来源校验。调用方的路径字符串不构成授权 |
 | 基础语音／计时 | `speech.*`、`pomodoro.*` | 语音订阅可释放。宿主提供真实可用性和权限状态，终止语音后不接收过期事件。计时器运行状态存在宿主，保存的专注事实保留原 ID |
 
-Tauri 基线使用[桥接契约测试](../scripts/host-adapter-contract.test.cjs)和[真实 WebView 测试](../apps/desktop/test-desktop.cjs)。Capacitor 的私有仓储入口由私库契约测试覆盖。测试使用合成快照和临时工作区。
+Tauri 基线使用[桥接契约测试](../scripts/host-adapter-contract.test.cjs)和[真实 WebView 测试](../apps/desktop/test-desktop.cjs)。测试使用合成快照和临时工作区。
 
 ## 阶段 B 及候选宿主的增补验收
 

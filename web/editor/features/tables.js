@@ -59,7 +59,7 @@
       session.selectedTableCells.forEach(cell => cell.classList.add('is-table-axis-selected'));
       table.classList.add('has-table-axis-selection');
       session.tableFloatingTools.querySelector('[data-table-floating-action="selectTable"]')?.classList.add('is-visible', 'is-axis-active');
-      session.tableFloatingTools.querySelectorAll('[data-table-floating-action="copySelectedTable"], [data-table-floating-action="deleteSelectedTable"], [data-table-floating-action="fitTableWidth"]')
+      session.tableFloatingTools.querySelectorAll('[data-table-floating-action="copySelectedTable"], [data-table-floating-action="deleteSelectedTable"], [data-whole-table]')
       .forEach(button => button.classList.add('is-visible'));
       const firstRange = features.getTableCellRange(session.selectedTableCells[0]);
       if (firstRange) session.richEditor.setSelection(firstRange.index, 0, 'silent');
@@ -242,7 +242,7 @@
           const selectedHandle = session.tableFloatingTools.querySelector(`[data-table-floating-action="${selectedAction}"]`);
           selectedHandle?.classList.add('is-visible', 'is-axis-active');
           if (session.selectedTableAxis.axis === 'table') {
-            session.tableFloatingTools.querySelectorAll('[data-table-floating-action="copySelectedTable"], [data-table-floating-action="deleteSelectedTable"], [data-table-floating-action="fitTableWidth"]')
+            session.tableFloatingTools.querySelectorAll('[data-table-floating-action="copySelectedTable"], [data-table-floating-action="deleteSelectedTable"], [data-whole-table]')
             .forEach(button => button.classList.add('is-visible'));
           }
           features.positionTableFloatingTools();
@@ -290,7 +290,7 @@
       const visibility = {
         selectTable: atTopLeftCorner || wholeTableSelected,
         copySelectedTable: wholeTableSelected,
-        fitTableWidth: wholeTableSelected && env.MemoKeepFeatures.some(feature => feature.id === 'editor.enhance'),
+        ...Object.fromEntries(Object.keys(actions.tableActions || {}).map(key => [key, wholeTableSelected])),
         deleteSelectedTable: wholeTableSelected,
         insertColumnRight: !wholeTableSelected && nearRight,
         insertRowBelow: !wholeTableSelected && nearBottom,

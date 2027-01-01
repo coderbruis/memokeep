@@ -1,4 +1,4 @@
-// 记忆卡片 › 主题看板 / 主题详情（design/prototype/card-topics-20261112.md）。
+// 记忆卡片 › 主题看板 / 主题详情。
 // 看板：「全部」范围 + 主题视图时显示；每个主题一张卡片（到期、记住率、三段条、薄弱技术点、复习按钮），可多选一起复习。
 // 详情：范围是 { type: 'topic', id, point } 时，在列表上面显示主题统计和技术点；列表本身沿用现有的卡片表格。
 // 数据来自 web/domain/card-topics.js。
@@ -97,7 +97,7 @@
       <div class="ct-points" role="group" aria-label="技术点">${chip('', '全部', topic.due, !point)}${topic.points.map(item => chip(item.id, item.name, item.due, point?.id === item.id)).join('')}</div>${weakPointsBlock()}`;
   }
 
-  // 最常漏的要点（design/prototype/memory-boost-20261112.md）：这个主题 / 技术点里多要点卡片的常漏条目，想起率从低到高。
+  // 最常漏的要点：这个主题 / 技术点里多要点卡片的常漏条目，想起率从低到高。
   function weakPointsBlock() {
     const recall = window.MemoKeepPointRecall;
     if (!recall || typeof cardsInScope !== 'function') return '';

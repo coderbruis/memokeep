@@ -1,8 +1,8 @@
-// 要点块和速览（design/prototype/knowledge-skim-20261109.md）。
+// 要点块和速览。
 // 要点块 = 标题下面紧跟的一组引用行，第一行是 [!要点]（也认 [!summary]）。和标题折叠一样，
 // 只在 Quill 外面加样式和按钮，保存的内容、撤销历史都不变。
 const NOTE_GIST_MARKER = /^\s*\[!(要点|summary)\]\s*$/i;
-// 要点第一行写「题目：……」就是复习时的题目，没写用标题（design/prototype/gist-question-20261113.md）；和 web/domain/knowledge-points.js 同一条规则。
+// 要点第一行写「题目：……」就是复习时的题目，没写用标题；和 web/domain/knowledge-points.js 同一条规则。
 const NOTE_GIST_QUESTION = /^\s*题目\s*[:：]\s*(.*)$/;
 const NOTE_GIST_STYLE_KEY = 'memokeep-gist-style';
 function noteGistStyle() {

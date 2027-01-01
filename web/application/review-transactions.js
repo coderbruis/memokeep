@@ -9,7 +9,7 @@
         scheduler.configure?.(data.settings?.reviewSchedule);
         const result = scheduler.review(card, data.reviewRecords, rating, reviewedAt);
         Object.assign(card, result.card);
-        // 按要点评分：每条想起 / 没想起记在卡片上（design/prototype/memory-boost-20261112.md）。
+        // 按要点评分：每条想起 / 没想起记在卡片上。
         const decided = Array.isArray(points) ? points.filter(point => point.got === true || point.got === false) : [];
         if (decided.length) globalThis.MemoKeepPointRecall?.record(card, points, reviewedAt);
         // 难题标记（domain/review-rhythm.js）：没答好就标上，下次答好清掉；带标记的卡下一轮排在前面。

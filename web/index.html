@@ -406,7 +406,7 @@
             <button type="button" id="sidebarShortcutsBtn" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span>键盘快捷键</span></button>
             <button type="button" id="inviteBtn" role="menuitem"><svg aria-hidden="true"><use href="#icon-user-plus"></use></svg><span>邀请好友</span></button>
           </div>
-          <button type="button" id="upgradeBtn" class="sidebar-menu-pro" role="menuitem"><svg aria-hidden="true"><use href="#icon-gem"></use></svg><span class="sidebar-menu-pro-copy"><b>升级至 Pro</b><small>云端同步、AI 制卡、学习报告</small></span><span class="sidebar-menu-pro-go">了解</span></button>
+  <!-- edition:account-menu -->
         </div>
       </div>
     </header>
@@ -651,7 +651,6 @@
 <section class="settings-card vs-page settings-data" hidden data-settings-section="data"><h2 class="settings-page-title">数据</h2>
             <div class="vs-box">
               <div class="vs-row storage-location"><div><b id="knowledgeStorageLabel">存储位置</b><small id="knowledgeStoragePath">正在读取…</small></div><button type="button" class="vs-btn" id="chooseKnowledgeStorageBtn">更改</button></div>
-              <p id="knowledgeSyncHint" class="data-summary" hidden></p>
               <div class="vs-row"><div><b>备份</b><small><span data-backup-status>还没有备份</span> · <span id="dataSummary"></span></small></div><button type="button" class="vs-btn primary" id="exportBackupBtn">立即备份</button></div>
               <div class="vs-row"><div><b>从备份恢复</b><small>恢复前先检查，恢复后可以撤销</small></div><span class="settings-row-actions"><button type="button" class="vs-btn" id="undoBackupRestoreBtn" hidden disabled>撤销上次恢复</button><button type="button" class="vs-btn" id="importBackupBtn">选择备份文件</button></span></div>
               <div class="vs-row"><div><b>导出</b><small>不是完整备份，用于在别的软件里使用</small></div><span class="settings-row-actions"><button type="button" class="vs-btn" id="exportCardsBtn">卡片 CSV</button><button type="button" class="vs-btn" id="exportModuleJsonBtn" hidden>按模块 JSON</button></span></div>
@@ -681,7 +680,7 @@
 
   <dialog id="tutorialDialog"><div class="dialog-body tutorial-dialog"><div class="dialog-head"><div><h2>快速开始</h2></div><button type="button" class="icon-btn" data-close-dialog>×</button></div><ol class="tutorial-steps"><li><span>1</span><div><strong>建立知识库</strong><p>按主题分类。</p></div></li><li><span>2</span><div><strong>创建笔记</strong><p>记录知识。</p></div></li><li><span>3</span><div><strong>加入记忆计划</strong><p>选中内容制卡，按计划复习。</p></div></li></ol><div class="dialog-actions"><button class="secondary" data-close-dialog>稍后再看</button><button class="primary" id="tutorialStartBtn">新建知识库</button></div></div></dialog>
 
-  <dialog id="upgradeDialog"><div class="dialog-body upgrade-dialog"><div class="dialog-head"><div><h2>学习服务</h2></div><button type="button" class="icon-btn" data-close-dialog>×</button></div><p class="hint">在线服务暂未开放。</p><div class="pro-feature-list"><span>云端同步</span><span>AI 智能制卡</span><span>高级学习报告</span></div><div class="dialog-actions"><button class="primary" data-close-dialog>知道了</button></div></div></dialog>
+  <!-- edition:account-dialog -->
 
   <dialog id="libraryDialog">
     <form id="libraryForm">

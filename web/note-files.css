@@ -10,7 +10,7 @@ html[data-theme] .tree-document .note-file-icon.tree-kind-icon { width:17px;heig
 .note-tab-select .note-file-extension { font:inherit;font-weight:400; }
 .note-directory-file-type { color:var(--muted);font-size:12px;min-width:95px; }
 .note-directory-file-type select { max-width:130px;border:0;background:transparent;color:inherit;padding:8px 4px; }
-/* 新建文件弹窗：名称为主，类型是名称后的后缀按钮，位置为路径按钮。设计稿 design/prototype/new-file-dialog-20261107.md */
+/* 新建文件弹窗：名称为主，类型是名称后的后缀按钮，位置为路径按钮。 */
 #newNoteNameDialog { --note-file-error:color-mix(in srgb,var(--red) 78%,var(--ink)); --note-file-warning:color-mix(in srgb,var(--yellow) 42%,var(--ink)); position:fixed;inset:auto;margin:0;width:400px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--line);border-radius:10px;background:var(--canvas);color:var(--ink);box-shadow:0 1px 2px rgb(32 35 43 / 6%),0 14px 36px rgb(38 61 86 / 16%);overflow:visible; }
 #newNoteNameDialog[open] { animation:note-file-pop 160ms cubic-bezier(.2,.8,.2,1);transform-origin:var(--note-file-origin,top right); }
 #newNoteNameDialog::backdrop { background:transparent;backdrop-filter:none; }

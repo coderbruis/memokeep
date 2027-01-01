@@ -34,7 +34,7 @@
         <div class="card-editor-meta">
           <span id="cardEditorCount" aria-live="polite">${env.application.domain.parseInlineCards(document?.content || '').length} 张卡片</span>
           <div class="card-editor-insert-actions" role="toolbar" aria-label="插入内容">
-            <button type="button" id="captureCardScreenshot" aria-label="截图并裁切"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 8h8v8H8z"/></svg><span>截图</span></button>
+            ${actions.editionToolMarkup?.('card') || ''}
             <button type="button" id="insertCardEditorCard"><svg aria-hidden="true"><use href="#icon-file-plus-2"></use></svg><span>插入卡片</span></button>
           </div>
         </div>
@@ -137,7 +137,7 @@
             <button type="button" class="ql-clean" aria-label="清除格式" title="清除格式"></button>
           </span>
           </div>
-          <button type="button" id="captureNoteScreenshot" class="note-rich-custom-tool" aria-label="截图并裁切" title="截图并裁切"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 8h8v8H8z"/></svg><span>截图</span></button>
+          ${actions.editionToolMarkup?.('note') || ''}
           <button type="button" id="toggleNoteToolbarButton" class="note-toolbar-toggle note-rich-custom-tool" aria-label="展开格式工具栏" title="展开格式工具栏" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
         </div>
         <div id="noteTablePicker" class="note-table-picker hidden" role="dialog" aria-label="插入或编辑表格">
@@ -172,7 +172,7 @@
               </button>
               <button type="button" class="note-table-selection-action note-table-copy-selected" data-table-floating-action="copySelectedTable" aria-label="复制已选表格" title="复制表格"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button>
               <button type="button" class="note-table-selection-action note-table-delete-selected" data-table-floating-action="deleteSelectedTable" aria-label="删除已选表格" title="删除表格"><svg aria-hidden="true"><use href="#icon-trash"></use></svg></button>
-              <button type="button" class="note-table-selection-action note-table-fit-width" data-table-floating-action="fitTableWidth" aria-label="宽度自适应：铺满编辑区，按内容分配列宽" title="宽度自适应"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M21 5v14M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              ${actions.editionToolMarkup?.('table') || ''}
               <button type="button" class="note-table-edge-button note-table-add-column" data-table-floating-action="insertColumnRight" aria-label="在右侧增加一列" title="增加一列"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button>
               <button type="button" class="note-table-edge-button note-table-add-row" data-table-floating-action="insertRowBelow" aria-label="在底部增加一行" title="增加一行"><svg aria-hidden="true"><use href="#icon-plus"></use></svg></button>
               <button type="button" class="note-table-axis-rail note-table-select-column" data-table-floating-action="selectColumn" aria-label="选中当前列" title="选中当前列"><svg aria-hidden="true"><use href="#icon-circle-check"></use></svg></button>

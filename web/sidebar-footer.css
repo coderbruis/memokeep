@@ -1,4 +1,4 @@
-/* 侧栏底部与「更多」菜单（design/prototype/sidebar-more-menu-20261109.md）。
+/* 侧栏底部与「更多」菜单。
    底部一行：工作空间（备份状态，点开菜单）· 设置；收起侧栏时换成 设置 · 更多。菜单分「内容 / 偏好 / 帮助」三组。 */
 html .shell > header .sidebar-footer { position: relative; display: block; margin-top: auto; padding: 8px 0 0; border-top: 1px solid var(--line); }
 html .shell > header .sidebar-foot-row { display: flex; align-items: center; gap: 2px; }
@@ -54,14 +54,6 @@ html .shell > header .sidebar-more-menu .sidebar-appearance-modes button { displ
 html .shell > header .sidebar-more-menu .sidebar-appearance-modes button:hover { background: transparent; color: var(--ink); }
 html .shell > header .sidebar-more-menu .sidebar-appearance-modes button[aria-pressed="true"] { background: var(--canvas); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
 .sidebar-appearance-modes svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-/* Pro */
-html .shell > header .sidebar-more-menu .sidebar-menu-pro { gap: 10px; min-height: 52px; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--blue) 7%, var(--canvas)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 18%, transparent); }
-html .shell > header .sidebar-more-menu .sidebar-menu-pro:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--blue) 12%, var(--canvas)); }
-html .shell > header .sidebar-more-menu .sidebar-menu-pro > svg { color: var(--blue); }
-.sidebar-menu-pro-copy { display: grid; min-width: 0; line-height: 1.35; }
-.sidebar-menu-pro-copy b { color: var(--blue); font-size: 13px; }
-.sidebar-menu-pro-copy small { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
-.sidebar-menu-pro-go { margin-left: auto; color: var(--blue); font-size: 12px; font-weight: 600; }
 
 /* 收起的侧栏：底部竖排「设置」「更多」两个图标，菜单从右侧弹出 */
 html .shell.sidebar-collapsed > header .sidebar-footer { padding-top: 8px; }
@@ -71,15 +63,13 @@ html .shell.sidebar-collapsed > header .sidebar-more-menu { position: fixed; lef
 
 /* 窄窗口（侧栏变成顶栏）：只留「更多」 */
 @media (max-width: 680px) {
-  html:not(.note-window) .shell > header .sidebar-footer { padding: 0; border: 0; }
-  html:not(.note-window) .shell > header :is(.sidebar-workspace, #sidebarFootSettings) { display: none; }
-  html:not(.note-window) .shell > header .sidebar-more-menu { position: fixed; left: auto; right: 12px; top: 56px; bottom: auto; max-height: calc(100dvh - 72px); overflow: auto; }
+  html:not(.editor-only) .shell > header .sidebar-footer { padding: 0; border: 0; }
+  html:not(.editor-only) .shell > header :is(.sidebar-workspace, #sidebarFootSettings) { display: none; }
+  html:not(.editor-only) .shell > header .sidebar-more-menu { position: fixed; left: auto; right: 12px; top: 56px; bottom: auto; max-height: calc(100dvh - 72px); overflow: auto; }
 }
-/* 矮窗口：行距收紧、Pro 只留一行，整个菜单不用滚动 */
+/* 矮窗口：行距收紧，整个菜单不用滚动 */
 @media (max-height: 640px) {
   html .shell > header .sidebar-more-menu button { min-height: 30px; }
-  html .shell > header .sidebar-more-menu .sidebar-menu-pro { min-height: 36px; }
-  .sidebar-menu-pro-copy small { display: none; }
   .sidebar-menu-head { padding: 4px 6px 6px 8px; }
   .sidebar-menu-avatar { width: 28px; height: 28px; }
   .sidebar-menu-group + .sidebar-menu-group { margin-top: 2px; padding-top: 3px; }
@@ -88,7 +78,7 @@ html .shell.sidebar-collapsed > header .sidebar-more-menu { position: fixed; lef
 /* 旧的 CSS「更多」提示会压在打开的菜单上；收起状态的提示由侧栏统一的浮动提示负责。 */
 html .shell.sidebar-collapsed > header .sidebar-more-button::after { content: none; }
 
-/* 侧栏可展开的项（知识库 / 标签 / 计划 / 记忆卡片）：design/prototype/sidebar-trailing-icons-20261111.md。
+/* 侧栏可展开的项（知识库 / 标签 / 计划 / 记忆卡片）
    左侧图标固定不变；右侧固定一个展开箭头（点它只展开 / 收起），展开时转 90°；悬停这一行时箭头左边出现「+」。 */
 html .shell > header nav .nav-heading { position: relative; }
 html .shell > header nav .nav-twisty { display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin: 0 -4px 0 auto; border-radius: 6px; color: var(--muted); cursor: pointer; }

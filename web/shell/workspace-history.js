@@ -5,7 +5,7 @@
     const docs = data => [...data.documents, ...(data.cardDocuments || [])];
     const signature = value => JSON.stringify([value.title || '', value.content || '', value.editorMode || 'card', value.noteContent || '', Boolean(value.noteContentInitialized)]);
     function rememberOpenNotes({ captureScroll = false } = {}) {
-      if (!state.persistence.applicationDataReady || config.isNoteWindow || restoring || restorationPending) return;
+      if (!state.persistence.applicationDataReady || config.focusedEditor || restoring || restorationPending) return;
       const currentTab = env.openNoteTabs.find(tab => tab.id === state.editor.editingMarkdownDocumentId);
       if (currentTab && captureScroll) currentTab.scrollTop = config.$('#librariesView')?.scrollTop || 0;
       const data = state.persistence.data, documents = new Set(docs(data).map(doc => doc.id));
@@ -22,7 +22,7 @@
       catch { /* Preferences must never block document operations. */ }
     }
     async function restoreOpenNotes() {
-      if (restored || restoring || config.isNoteWindow) return;
+      if (restored || restoring || config.focusedEditor) return;
       restored = true;
       let saved;
       try { saved = JSON.parse(env.localStorage.getItem(workspaceKey) || 'null'); } catch { restorationPending = false; return; }
@@ -129,7 +129,7 @@
       if (!historyDialog.open) historyDialog.showModal();
       return new Promise(resolve => { historyResolve = resolve; });
     }
-    return { rememberOpenNotes, restoreOpenNotes, deferWorkspacePersistence() { if (!config.isNoteWindow && !restored) restorationPending = true; }, previewNoteVersion };
+    return { rememberOpenNotes, restoreOpenNotes, deferWorkspacePersistence() { if (!config.focusedEditor && !restored) restorationPending = true; }, previewNoteVersion };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createWorkspaceHistory });
 })(globalThis);

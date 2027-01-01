@@ -62,9 +62,9 @@ pub(crate) fn writer<R: Runtime>(
 ) -> Result<Option<Arc<dyn crate::WorkspaceWriter>>, BackgroundError> {
     let current = app.try_state::<DesktopWriter>();
     let database = app.try_state::<Database>();
-    // A private host may install a coordinated writer after plugin setup. Wait
+    // A host may install a coordinated writer after plugin setup. Wait
     // until it is ready so a recovery commit cannot bypass its transaction hook.
-    if current.is_none() && database.is_some_and(|db| db.note_windows || db.external_desktop_writer)
+    if current.is_none() && database.is_some_and(|db| db.additional_window.is_some() || db.external_desktop_writer)
     {
         return Err(BackgroundError::WriterUnavailable);
     }

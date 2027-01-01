@@ -1,4 +1,4 @@
-/* 复习次数统计（design/prototype/review-count-20261126.html，B 版）：记忆卡片列表的「复习记录」列 + 复习页的「已复习 N 次」。 */
+/* 复习次数统计：记忆卡片列表的「复习记录」列 + 复习页的「已复习 N 次」。 */
 :root {
   --rh-again: #d9484d; --rh-hard: #d08a1c; --rh-good: #3461e0; --rh-easy: #2f8f62;
   --rh-again-soft: #fdecec; --rh-tip-bg: #1f2329; --rh-tip-ink: #e4e6ea;

@@ -288,7 +288,7 @@ function inlineNoteTagRow(depth = 0) {
 }
 
 function canCreateNoteTagInline() {
-  return !applicationShell.config.isNoteWindow && window.innerWidth > 680 && Boolean(applicationShell.config.$('#noteTagTree'));
+  return !applicationShell.config.focusedEditor && window.innerWidth > 680 && Boolean(applicationShell.config.$('#noteTagTree'));
 }
 
 function startInlineNoteTag(parentId = null) {

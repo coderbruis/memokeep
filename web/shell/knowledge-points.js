@@ -1,4 +1,4 @@
-// 要点和复习的联动（design/prototype/gist-review-optin-20261109.md）。
+// 要点和复习的联动。
 // 要点默认只用来速览；用户在要点上点「加入复习」后，才变成知识点卡片，和其他卡片一起复习。
 (function expose(root) {
   function createKnowledgePointFeatures({ state, config, actions, env }) {

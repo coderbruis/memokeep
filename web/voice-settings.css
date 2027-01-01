@@ -1,4 +1,4 @@
-/* 设置页的分组行（「学习与复习」「语音作答」共用），design/prototype/voice-settings-20261111.md。 */
+/* 设置页的分组行（「学习与复习」「语音作答」共用） */
 html #settingsView .vs-page { max-width: 760px; }
 html #settingsView .vs-page > h2 { margin-bottom: 4px; }
 html #settingsView .vs-sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
@@ -94,7 +94,7 @@ html #settingsView .vs-pager-gap { padding: 0 2px; }
 html #settingsView .vs-lex-list .voice-term-row:last-child { border-bottom: 0; }
 html #settingsView .vs-lex-list:not(:empty) + .vs-pager { border-top: 1px solid var(--line); }
 
-/* 词库卡片（design/prototype/voice-term-packs-20261111.md） */
+/* 词库卡片 */
 html #settingsView .vs-packs-head { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; }
 html #settingsView .vs-packs-head b { font-size: 14px; }
 html #settingsView .vs-packs-head > span:not(.vs-grow) { color: var(--muted); font-size: 12px; }

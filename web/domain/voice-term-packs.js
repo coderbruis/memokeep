@@ -1,4 +1,4 @@
-// 内置语音词库（design/prototype/voice-term-packs-20261111.md）：除「IT 技术」外的场景词库。
+// 内置语音词库：除「IT 技术」外的场景词库。
 // 「IT 技术」在 web/domain/voice-terms.js（BUILTIN）。格式同那边：「术语|常见误识别（逗号分隔）」，误识别至少 2 个字。
 // 字母拆开念（K P I）不用写，纠正时会自动合并。
 (function expose(root) {

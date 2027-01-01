@@ -305,7 +305,7 @@ async function check() {
   await until(() => document.querySelector('#noteFindInput')?.value === '精确搜索段落', '搜索结果定位到正文并高亮');
   assert(document.querySelector('.ql-editor [data-memokeep-title="引用目标新标题"]'), '改名后引用应显示最新标题');
   document.querySelector('#noteFindClose').click();
-  for (const name of ['home', 'cards', 'memos', 'plans', 'favorites', 'trash', 'plugins', 'settings', 'freeReview', 'statistics']) {
+  for (const name of ['home', 'cards', 'memos', 'plans', 'favorites', 'trash', 'plugins', 'settings', ...(globalThis.MemoKeepEdition?.smokeViews || [])]) {
     const view = document.querySelector(`#${name}View`);
     if (view && actions.pluginViewAvailable?.(name) !== false) {
       actions.showView(name);

@@ -16,7 +16,7 @@
       try {
         await actions.persist(state.latestSnapshot);
         view.setSaveError?.('');
-        view.updateTitle();
+        view.updateTitle?.();
         if (actions.refreshPending()) await actions.refresh();
         return true;
       } catch (error) {

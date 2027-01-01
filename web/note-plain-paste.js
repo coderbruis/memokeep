@@ -74,7 +74,7 @@ function bindNotePlainPaste(quill, notify) {
   }, true);
 }
 
-// 其余可编辑区域（备忘录标题、AI 助手输入框、搜索框等）的「粘贴为纯文本」。
+// 其余可编辑区域（备忘录标题、搜索框等）的「粘贴为纯文本」。
 // 旧版 Chromium 宿主原生支持 Cmd + Shift + V；macOS WKWebView 没有这个快捷键，按下去什么也不发生，这里补上。
 // 在 document 冒泡阶段处理：Quill 正文（bindNotePlainPaste）和笔记文本模式已经自己处理并阻止了默认行为，这里跳过。
 const NOTE_PLAIN_PASTE_INPUTS = new Set(['', 'text', 'search', 'url', 'email', 'tel']);

@@ -4,7 +4,7 @@
   --surface: rgb(255 255 255 / 92%); --ink: #20232b; --muted: #626b79; --faint: #8a92a0; --line: rgb(32 35 43 / 10%);
   --hover: rgb(32 35 43 / 7%); --tomato: #d9544a; --teal: #1f8a84; --track: rgb(32 35 43 / 9%); --on-primary: #fff;
 }
-/* 背景颜色（design/prototype/pomodoro-float-colors-20261116.html）：一种颜色 = 一整组变量。「默认」跟随系统深浅色，其余固定。 */
+/* 背景颜色：一种颜色 = 一整组变量。「默认」跟随系统深浅色，其余固定。 */
 :root[data-color="ink"] { --surface: rgb(30 33 41 / 94%); --ink: #e6e8ee; --muted: #9aa2b1; --faint: #737b89; --line: rgb(230 232 238 / 12%);
   --hover: rgb(230 232 238 / 10%); --tomato: #f08a80; --teal: #6fd0c8; --track: rgb(230 232 238 / 13%); --on-primary: #1e2129; }
 :root[data-color="tomato"] { --surface: rgb(196 66 56 / 96%); --ink: #fff; --muted: rgb(255 255 255 / 84%); --faint: rgb(255 255 255 / 60%); --line: rgb(255 255 255 / 18%);

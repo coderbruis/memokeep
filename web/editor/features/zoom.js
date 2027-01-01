@@ -1,7 +1,7 @@
 (function expose(root) {
   function createEditorZoom({ state, config, actions, env, session, features }) {
     const setEditorImmersive = enabled => {
-      const immersive = Boolean(enabled && !config.isNoteWindow);
+      const immersive = Boolean(enabled && !config.focusedEditor);
       config.$('#librariesView').classList.toggle('card-editor-immersive', immersive);
       features.closeCommandMenu();
       features.closeContextMenu();

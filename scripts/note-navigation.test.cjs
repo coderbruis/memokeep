@@ -23,7 +23,7 @@ function navigation() {
   const view = { scrollTop: 0, classList: { contains: name => classes.has(name), toggle(name, value) { value ? classes.add(name) : classes.delete(name); } } };
   const actions = {
     documentById: id => state.persistence.data.documents.find(row => row.id === id),
-    syncSidebarSelection() {}, updateNoteWindowTitle() {}, saveCollapsedLibraryIds() { events.push('collapse-save'); },
+    syncSidebarSelection() {}, updateEditorTitle() {}, saveCollapsedLibraryIds() { events.push('collapse-save'); },
     renderSidebarKnowledgeTree() { events.push('tree'); }, showToast(message) { events.push(message); },
     showView() { events.push('mount:' + state.editor.editingMarkdownDocumentId); control.form = {}; }
   };

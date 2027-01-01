@@ -18,11 +18,11 @@ html :is(button, a, summary) { -webkit-tap-highlight-color: transparent; }
 html :is(button, a, summary):focus-visible { outline-color: var(--blue); }
 html .primary { border-radius: 6px; }
 html .secondary { border: 1px solid var(--line); border-radius: 6px; }
-html:not(.note-window) .shell > header {
+html:not(.editor-only) .shell > header {
   padding-inline: 12px;
 }
 html .shell > header .brand { font-size: 18px; }
-html:not(.note-window) .shell:not(.sidebar-collapsed) > header .sidebar-topbar .brand { padding-inline: 5px; }
+html:not(.editor-only) .shell:not(.sidebar-collapsed) > header .sidebar-topbar .brand { padding-inline: 5px; }
 .brand-full { white-space: nowrap; }
 .workspace-brand-mark { display: inline-grid; place-items: center; width: 29px; height: 29px; margin-right: 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); color: var(--blue); vertical-align: middle; }
 .brand-compact.workspace-brand-mark { display: none; }
@@ -126,9 +126,7 @@ html #reviewDialog { border-radius: 12px; }
 .shell[data-view~="plans"] [data-workspace-page="plans"],
 .shell[data-view~="learning"] [data-workspace-page="learning"],
 .shell[data-view~="growth"] [data-workspace-page="growth"],
-.shell[data-view~="statistics"] [data-workspace-page="statistics"],
 .shell[data-view~="plugins"] [data-workspace-page="plugins"],
-.shell[data-view~="freeReview"] [data-workspace-page="freeReview"],
 .shell[data-view~="settings"] [data-workspace-page="settings"],
 .shell[data-view~="trash"] [data-workspace-page="trash"],
 .shell[data-view~="filePreview"] [data-workspace-page="filePreview"] { display: flex; }
@@ -164,7 +162,6 @@ html #librariesView #noteRichToolbar .note-rich-toolbar-content { flex: 1 1 auto
 html #librariesView #noteRichToolbar .note-toolbar-toggle { position: static; flex: 0 0 30px; min-height: 30px; height: 30px; }
 html #librariesView .note-toolbar-actions { --note-action-faint: #8a92a0; display: flex; flex: 0 0 auto; align-items: center; gap: 2px; margin-left: auto; color: var(--muted); -webkit-app-region: no-drag; }
 html[data-appearance="dark"] #librariesView .note-toolbar-actions { --note-action-faint: #737b89; }
-html #librariesView #noteRichToolbar .note-toolbar-actions #captureNoteScreenshot { position: static; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 64px; height: 30px; margin: 0 6px 0 0; padding: 0 5px; background: transparent; color: var(--muted); font-size: 12.5px; }
 html #librariesView .note-toolbar-separator { flex: 0 0 1px; width: 1px; height: 18px; margin-inline: 6px; background: var(--line); }
 html #librariesView .note-toolbar-actions > .note-toolbar-icon-button,
 html #librariesView .note-toolbar-actions .note-tab-more-trigger { display: grid; place-items: center; min-width: 30px; width: 30px; min-height: 30px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--muted); }
@@ -172,7 +169,7 @@ html #librariesView .note-toolbar-actions > .note-toolbar-icon-button:hover,
 html #librariesView .note-toolbar-actions .note-tab-more-trigger:hover,
 html #librariesView .note-toolbar-actions .note-tab-more-control[open] > .note-tab-more-trigger { background: var(--hover); color: var(--ink); }
 html #librariesView .note-toolbar-actions svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-/* 「速览」「收起全部详细」和旁边的「截图」同一种安静的文字按钮：不描边、不加粗；速览开着时用浅底 + 主色表示。 */
+/* 「速览」「收起全部详细」使用简洁的文字按钮：不描边、不加粗；速览开着时用浅底 + 主色表示。 */
 html #librariesView .note-toolbar-actions > :is(#noteSkimButton, #noteGistDetailsAll) { display: inline-flex; align-items: center; gap: 6px; min-width: 30px; width: auto; height: 30px; margin: 0; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--muted); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 html #librariesView .note-toolbar-actions > :is(#noteSkimButton, #noteGistDetailsAll):hover { background: var(--hover); color: var(--ink); }
 html #librariesView .note-toolbar-actions > #noteSkimButton[aria-pressed="true"] { background: var(--selected); box-shadow: none; color: var(--blue); }
@@ -182,8 +179,8 @@ html #librariesView .clean-note-editor[data-editor-mode="card"] > .note-editor-t
 html #librariesView .note-text-editor > .note-editor-toolbar { display: flex; position: sticky; top: var(--note-tabs-height); -webkit-app-region: no-drag; }
 /* 阅读时保留查找和笔记操作入口，格式和编辑控件继续收起。 */
 html #librariesView.note-reading :is(#noteRichToolbar, .note-text-editor > .note-editor-toolbar, .clean-note-editor[data-editor-mode="card"] > .note-editor-toolbar) { display: flex !important; }
-html #librariesView.note-reading :is(.note-rich-toolbar-content, #toggleNoteToolbarButton, #captureNoteScreenshot, .note-toolbar-separator, .card-editor-breadcrumb, .card-editor-zoom) { display: none !important; }
-/* 笔记的收藏按钮：和旁边的「添加标签」一样轻；收藏后是实心主色星 + 深色字（design/prototype/note-favorite-button-20261113.md）。 */
+html #librariesView.note-reading :is(.note-rich-toolbar-content, #toggleNoteToolbarButton, [data-toolbar-extension], .note-toolbar-separator, .card-editor-breadcrumb, .card-editor-zoom) { display: none !important; }
+/* 笔记的收藏按钮：和旁边的「添加标签」一样轻；收藏后是实心主色星 + 深色字。 */
 html .note-document-favorite { gap: 5px; height: 30px; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; }
 html .note-document-favorite > svg { width: 16px; height: 16px; stroke-width: 1.6; }
 html .note-document-favorite:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
@@ -221,14 +218,14 @@ html #cardsView .card-management-table .card-row-tags button { background: var(-
 html #cardsView .card-management-table .card-row-tags button:hover { background: var(--selected); color: var(--blue); }
 
 @media (min-width: 901px) {
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr); }
 }
 @media (min-width: 681px) {
-  html[data-theme]:not(.note-window) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar { background: var(--workspace-nav); }
+  html[data-theme]:not(.editor-only) .shell:not([data-libraries~="card-editor-immersive"]) > .window-toolbar { background: var(--workspace-nav); }
   html .shell > .window-toolbar::before { content: none; }
   html .shell > .window-toolbar .sidebar-collapse-button { z-index: 1; width: var(--workspace-icon-button-size); height: var(--workspace-icon-button-size); margin: 0; border-radius: 6px; }
   html .shell > .window-toolbar .sidebar-collapse-button svg { width: var(--workspace-control-icon-size); height: var(--workspace-control-icon-size); stroke-width: 1.7; }
-  html:not(.note-window) .shell.sidebar-collapsed > header :is(.shell-search-button, .nav, .note-tag-nav, .workspace-pinned-action, .sidebar-more-button) {
+  html:not(.editor-only) .shell.sidebar-collapsed > header :is(.shell-search-button, .nav, .note-tag-nav, .workspace-pinned-action, .sidebar-more-button) {
     display: grid;
     place-items: center;
     flex: none;
@@ -240,7 +237,7 @@ html #cardsView .card-management-table .card-row-tags button:hover { background:
     padding: 0;
     border-radius: 6px;
   }
-  html:not(.note-window) .shell.sidebar-collapsed > header :is(.shell-search-button, .nav, .note-tag-nav, .workspace-pinned-action) > svg {
+  html:not(.editor-only) .shell.sidebar-collapsed > header :is(.shell-search-button, .nav, .note-tag-nav, .workspace-pinned-action) > svg {
     position: static;
     width: var(--workspace-control-icon-size);
     height: var(--workspace-control-icon-size);
@@ -248,24 +245,24 @@ html #cardsView .card-management-table .card-row-tags button:hover { background:
   }
   html .shell.sidebar-collapsed > header .sidebar-more-icon { display: grid; place-items: center; width: var(--workspace-control-icon-size); height: var(--workspace-control-icon-size); line-height: 1; }
   /* 标题行是一排标签：选中并连着内容区的那个 = 正在看的页面；已打开的笔记排在后面（note-tabs.css）。
-     原型 design/prototype/titlebar-open-notes-20261116.html（方案 A）。侧栏展开时页面标签的左边和内容区左边对齐，内容区左上角是直角。 */
+     侧栏展开时页面标签的左边和内容区左边对齐，内容区左上角是直角。 */
   .workspace-titlebar { --note-tab-surface: var(--canvas); --note-tab-corner: 10px; position: relative; z-index: 3; display: flex; flex: none; align-items: center; align-self: flex-end; box-sizing: border-box; max-width: 40%; height: 39px; margin: 0 0 -1px calc(var(--window-controls-width) + var(--note-tab-corner)); padding: 0 14px 0 12px; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--note-tab-corner) var(--note-tab-corner) 0 0; background: var(--note-tab-surface); color: var(--ink); font-size: 13px; font-weight: 600; -webkit-app-region: no-drag; }
   .workspace-titlebar::before, .workspace-titlebar::after { content: ''; position: absolute; bottom: 0; width: var(--note-tab-corner); height: var(--note-tab-corner); pointer-events: none; }
   .workspace-titlebar::before { left: calc(-1 * var(--note-tab-corner)); background: radial-gradient(circle at 0 0, transparent calc(var(--note-tab-corner) - 1.25px), var(--line) calc(var(--note-tab-corner) - .75px), var(--line) calc(var(--note-tab-corner) - .25px), var(--note-tab-surface) calc(var(--note-tab-corner) + .25px)); }
   .workspace-titlebar::after { right: calc(-1 * var(--note-tab-corner)); background: radial-gradient(circle at 100% 0, transparent calc(var(--note-tab-corner) - 1.25px), var(--line) calc(var(--note-tab-corner) - .75px), var(--line) calc(var(--note-tab-corner) - .25px), var(--note-tab-surface) calc(var(--note-tab-corner) + .25px)); }
   .workspace-titlebar .workspace-title-page { align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .workspace-titlebar .workspace-title-page > svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar { margin-left: max(calc(var(--window-controls-width) + var(--note-tab-corner)), var(--workspace-sidebar-width)); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar::before { content: none; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar { margin-left: max(calc(var(--window-controls-width) + var(--note-tab-corner)), var(--workspace-sidebar-width)); }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) .workspace-titlebar::before { content: none; }
   /* 设置页最左边是浅底的分类栏，页面标签跟它同色才连得上。 */
   .shell[data-view~="settings"] .workspace-titlebar { --note-tab-surface: var(--workspace-surface); }
-  html:not(.note-window) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
+  html:not(.editor-only) .shell:not(.sidebar-collapsed):not([data-libraries~="card-editor-immersive"]) > .view:not(.has-note-tabs) { border-top-left-radius: 0; }
   .shell[data-libraries~="has-note-tabs"] .workspace-titlebar { display: none; }
   html .shell.sidebar-collapsed .sidebar-topbar .brand { width: 36px; height: 36px; flex-basis: 36px; padding: 0; margin: 0 auto 12px; }
   html .shell.sidebar-collapsed .brand-compact.workspace-brand-mark { display: grid; width: 36px; height: 36px; margin: 0; border-radius: 6px; box-shadow: none; }
   html .shell.sidebar-collapsed .brand-compact svg { width: 18px; height: 18px; }
-  html:not(.note-window) .shell.sidebar-collapsed .sidebar-quick-tools { display: block; margin: 0 0 12px; padding: 0; }
-  html:not(.note-window) .shell.sidebar-collapsed > header .sidebar-action-bar { justify-content: center; }
+  html:not(.editor-only) .shell.sidebar-collapsed .sidebar-quick-tools { display: block; margin: 0 0 12px; padding: 0; }
+  html:not(.editor-only) .shell.sidebar-collapsed > header .sidebar-action-bar { justify-content: center; }
   html .shell.sidebar-collapsed #sidebarQuickCreate { width: 36px; height: 36px; flex-basis: 36px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
   html .shell.sidebar-collapsed .sidebar-quick-tools :is(#sidebarQuickFolder, #toggleAllKnowledgeDirectories) { display: none; }
 }

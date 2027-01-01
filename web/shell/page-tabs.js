@@ -13,7 +13,7 @@
     const escape = value => actions.escapeHtml(String(value)).replace(/"/g, '&quot;');
 
     function pageTabInfo(name) {
-      if (config.isNoteWindow || typeof name !== 'string') return null;
+      if (config.focusedEditor || typeof name !== 'string') return null;
       const id = actions.editionNavigationSection?.(name) || name;
       if (id === 'settings') return { id, view: id, label: '设置与偏好', icon: 'settings', available: true };
       // 记忆卡片常驻标签：切到笔记或别的标签后还留在标签栏，点一下回来（和设置一样，关掉才消失）。
@@ -130,7 +130,7 @@
 
     function syncPageTabChrome() {
       const top = config.$('#workspacePageTabs'), shell = config.$('.shell');
-      if (!shell || config.isNoteWindow) return;
+      if (!shell || config.focusedEditor) return;
       const current = activePageTabId();
       // 从笔记编辑器退回目录页（如关闭最后一篇笔记或删掉当前笔记）时，确保当前页面已登记为正式标签，避免回退成无关闭按钮的 .workspace-titlebar 并排在「首页」前面。
       if (current && !state.shell.pageTabs.some(tab => tab.id === current)) rememberPageTab(currentView());
@@ -163,7 +163,7 @@
 
     async function leaveCurrentPage() {
       if (!await env.application.editor.session.leaveActiveNoteEditor()) return false;
-      if (currentView() === 'freeReview') await actions.finishActiveFreeReview?.();
+      await actions.beforeEditionTabLeave?.(currentView());
       return true;
     }
 

@@ -1,7 +1,7 @@
 /* Device appearance preference, shared by all windows on this origin. */
 (() => {
   const themes = [['blue','冷白蓝','#ffffff','#f5f6f8','#20232b','#626b79','#e3e6ec','#3659d9','#edf1ff','#f4f5f8'],['neutral','素白','#fcfcfb','#f2f2f0','#353a40','#676d73','#e0e2e3','#59636b','#e5e7e7','#ededeb'],['rose','浅玫瑰','#fffafb','#f7eef1','#45363d','#78636e','#ebdce2','#985574','#f4e3eb','#fcf4f7'],['dark','深石墨','#181b22','#12151b','#eef0f5','#aeb6c4','#353b48','#a8bcff','#2b3553','#222731'],['nord','北境蓝','#2e3440','#272d37','#eceff4','#b9c6d6','#465163','#98bed8','#40526a','#353e4c'],['forest','深松绿','#252e2b','#1e2724','#e4ede7','#b1c3b8','#41564b','#9bc8ae','#354e41','#2c3832'],['mist','雾白','#ffffff','#f5f6f7','#343a40','#666d75','#e2e5e8','#343a40','#eceef0','#f0f1f3']];
-  // 界面风格（design/prototype/ui-styles-c-20261209.html）：每套自带浅色、深色两组配色，选了风格后不再用上面的主题配色。
+  // 界面风格：每套自带浅色、深色两组配色，选了风格后不再用上面的主题配色。
   // 顺序：canvas sidebar ink muted line blue selected hover；第三个起是深色。
   const styles = [
     ['mint','薄荷汽水',['#ffffff','#f1f5f8','#1c2733','#5d6a79','#e3e9ef','#178087','#e3f3f3','#eef3f6'],['#16212b','#111a22','#e7eef3','#9eadbb','#26333f','#62d0d3','#1d3640','#1c2832'],['#edf1f6','#74cdcf','#d6f25e']],
@@ -83,8 +83,8 @@
     });
     document.querySelectorAll('[data-appearance-mode]').forEach(b=>b.addEventListener('click',()=>{preference.mode=b.dataset.appearanceMode;apply(true);}));
     document.getElementById('appearanceReset')?.addEventListener('click',()=>{preference=defaults();apply(true);});
-    // 设置页分区：一个分区显示几块小节。旧的分区名（外观、语音作答、数据同步…）仍可点，切到所在分区并滚到那一块。
-    const groups={general:['general-title','appearance','editor','reminders'],review:['learning','voice'],data:['data','sync']};
+    // 设置页分区：一个分区显示几块小节。旧的分区名（外观、语音作答…）仍可点，切到所在分区并滚到那一块。
+    const groups={general:['general-title','appearance','editor','reminders'],review:['learning','voice'],data:['data', ...(globalThis.MemoKeepEdition?.dataSections || [])]};
     const groupOf=name=>Object.keys(groups).find(key=>key===name||groups[key].includes(name))||name;
     const navigation=document.querySelector('.settings-navigation');
     let relaying=false;

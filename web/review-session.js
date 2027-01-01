@@ -48,7 +48,7 @@ const ReviewSession = {
       todayComplete: allPending.length === 0, outsidePending: allPending.filter(card => !pendingSet.has(card)).length,
       last: rated.at(-1), deferred: results.filter(result => result.rating === 'later').length,
       // 本轮最后一次评为「忘记 / 有点难」的项目，完成页列在「需要再看」。
-      // 「记住」但漏了要点的也算（design/prototype/memory-boost-20261112.md）。
+      // 「记住」但漏了要点的也算。
       weak: [...rated.reduce((map, result) => map.set(result.cardId, result), new Map())]
         .filter(([, result]) => result.rating === 'again' || result.rating === 'hard' || Number(result.missed) > 0)
         .map(([cardId, result]) => { const card = byId.get(cardId); return { cardId, rating: result.rating, missed: Number(result.missed) || 0, question: card?.question || '', kind: card?.cardType === 'point' ? 'point' : 'card' }; })

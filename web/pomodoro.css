@@ -1,4 +1,4 @@
-/* 番茄钟：侧栏入口与面板（design/prototype/pomodoro-20261109.md）。 */
+/* 番茄钟：侧栏入口与面板。 */
 :root { --pomo: #d9544a; --pomo-soft: color-mix(in srgb, #d9544a 13%, var(--canvas)); --pomo-rest: #1f8a84; --pomo-rest-soft: color-mix(in srgb, #1f8a84 13%, var(--canvas)); }
 html[data-appearance="dark"] { --pomo: #f08a80; --pomo-soft: color-mix(in srgb, #f08a80 16%, var(--canvas)); --pomo-rest: #6fd0c8; --pomo-rest-soft: color-mix(in srgb, #6fd0c8 14%, var(--canvas)); }
 
@@ -16,9 +16,8 @@ html[data-appearance="dark"] { --pomo: #f08a80; --pomo-soft: color-mix(in srgb, 
 .pomodoro-pill-ring { width: 18px; height: 18px; transform: rotate(-90deg); }
 .pomodoro-pill-ring circle:first-child { stroke: color-mix(in srgb, currentColor 22%, transparent); stroke-width: 2.5; }
 .pomodoro-pill-ring circle:last-child { stroke: currentColor; stroke-width: 2.5; transition: stroke-dashoffset .5s linear; }
-html:not(.note-window) .shell.sidebar-collapsed > header .pomodoro-pill { justify-content: center; width: var(--workspace-icon-button-size, 36px); min-height: var(--workspace-icon-button-size, 36px); margin-inline: auto; padding: 0; }
-html:not(.note-window) .shell.sidebar-collapsed > header .pomodoro-pill :is(.pomodoro-pill-label, b) { display: none; }
-.note-window .pomodoro-pill { display: none; }
+html:not(.editor-only) .shell.sidebar-collapsed > header .pomodoro-pill { justify-content: center; width: var(--workspace-icon-button-size, 36px); min-height: var(--workspace-icon-button-size, 36px); margin-inline: auto; padding: 0; }
+html:not(.editor-only) .shell.sidebar-collapsed > header .pomodoro-pill :is(.pomodoro-pill-label, b) { display: none; }
 
 /* 面板 */
 #pomodoroPanel { position: fixed; inset: 56px 20px auto auto; width: min(340px, calc(100vw - 32px)); max-height: calc(100dvh - 72px); margin: 0; padding: 18px; overflow: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 16px 44px rgb(0 0 0 / 18%); font-size: 13px; }
@@ -58,7 +57,7 @@ html[data-appearance="dark"] .pomodoro-button.primary { color: #1b0f0d !importan
 .pomodoro-pin.on > svg { color: var(--pomo); }
 .pomodoro-pin > span { flex: 1; }
 .pomodoro-pin small { display: block; color: var(--muted); font-size: 11.5px; }
-/* 悬浮窗颜色：固定在桌面后才出现，和悬浮窗上的调色板改的是同一个设置（design/prototype/pomodoro-float-colors-20261116.html）。 */
+/* 悬浮窗颜色：固定在桌面后才出现，和悬浮窗上的调色板改的是同一个设置。 */
 .pomodoro-float-color { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; }
 .pomodoro-float-color > span:first-child { flex: 1; min-width: 0; }
 .pomodoro-float-color small { display: block; color: var(--muted); font-size: 11.5px; }

@@ -1,4 +1,4 @@
-/* 侧栏图标：Remix Icon（双色柔填方案 C，design/prototype/sidebar-tree-active-20261210.html）。
+/* 侧栏图标：Remix Icon（双色柔填方案 C）。
    平时显示清晰线条版；选中或父级路径激活时叠加半透明柔填层（--ri-fill-opacity），避免实心黑块和点击闪黑。 */
 .ri-icon { stroke: none; }
 :is(.nav.active, #noteTagsNav.active, .tree-document.active, .tree-document[aria-current="page"], .note-tag-tree-row.active, .note-tag-tree-row .active) .ri-icon {

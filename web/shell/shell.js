@@ -771,8 +771,6 @@
       env.clearTimeout(actions.showToast.timer); actions.showToast.timer = env.setTimeout(() => config.$('#toast').classList.add('hidden'), 6500);
     }
 
-    function renderStatistics() { return actions.renderEditionPage?.('statistics'); }
-
     function toDateTimeLocal(value) {
       if (!value) return '';
       const date = new Date(value);
@@ -839,7 +837,7 @@
       env.application.views.tabs.bindNoteTabs();
       env.bindNewNoteFileControls();
       config.$('#sidebarCollapseBtn').onclick = actions.toggleSidebarCollapsed;
-      // design/prototype/sidebar-more-menu-20261109.md：工作空间和「更多」打开同一个菜单。
+      // 工作空间和「更多」打开同一个菜单。
       // 侧栏展开时底部不再放工作空间，改到设置页左栏底部（#settingsWorkspaceBtn），三个按钮打开同一个菜单。
       const moreButton = config.$('#sidebarMoreBtn'), workspaceButton = config.$('#sidebarWorkspaceBtn'), settingsWorkspaceButton = config.$('#settingsWorkspaceBtn');
       const moreMenu = config.$('#sidebarMoreMenu');
@@ -930,7 +928,7 @@
         };
       });
 
-      // 侧栏右侧固定的展开箭头（design/prototype/sidebar-trailing-icons-20261111.md）：点箭头只展开 / 收起，不切换页面。
+      // 侧栏右侧固定的展开箭头：点箭头只展开 / 收起，不切换页面。
       const navToggles = {
         libraries: () => {
           state.knowledge.knowledgeTreeCollapsed = !state.knowledge.knowledgeTreeCollapsed;
@@ -979,7 +977,6 @@
       });
 
       config.$('#tutorialBtn').onclick = () => config.$('#tutorialDialog').showModal();
-      config.$('#upgradeBtn').onclick = () => config.$('#upgradeDialog').showModal();
       config.$('#tutorialStartBtn').onclick = () => {
         config.$('#tutorialDialog').close();
         actions.showView('libraries');
@@ -1000,7 +997,7 @@
         if (view === 'memos') actions.renderMemos();
       });
       // 桌面伙伴：自己隐藏时关掉设置；点小久或它的右键菜单时打开对应页面。
-      if (!config.isNoteWindow) config.desktop?.onPetEvent?.(async event => {
+      if (!config.focusedEditor) config.desktop?.onPetEvent?.(async event => {
         if (event?.type === 'hidden') {
           if (state.persistence.data.settings.petEnabled === false) return;
           state.persistence.data.settings.petEnabled = false;
@@ -1037,7 +1034,7 @@
       });
       env.application.persistence.storage.subscribe(() => env.application.persistence.refresh().catch(error => actions.showToast(`同步失败：${error.message}`, true)));
     }
-    return { renderSidebarFooterStatus, applySidebarCollapsedState, toggleSidebarCollapsed, showToast, copyTextToClipboard, showConfirmDialog, showUnsavedNoteDialog, syncSidebarSelection, showView, copyInviteText, homeLearningPlan, renderHomeLearningPlan, openWorkspaceNote, openAppearanceSettings, openStudyPlanSettings, saveStudyPreferences, openWorkspaceHistory, openWorkspaceSearch, renderWorkspaceSearch, syncWorkspaceSearchActive, setWorkspaceSearchScope, openWorkspaceSearchResult, bindWorkspaceSearch, bindProductNavigation, renderHome, renderStart, inlineCardLineDeleteRange, bindCardQuestionInputGuard, showNoteSelectionCardDisabledToast, renderStatistics, toDateTimeLocal, roundedHourFromNow, bindNavigationEvents, bindDialogEvents, bindFileEvents, bindDesktopEvents };
+    return { renderSidebarFooterStatus, applySidebarCollapsedState, toggleSidebarCollapsed, showToast, copyTextToClipboard, showConfirmDialog, showUnsavedNoteDialog, syncSidebarSelection, showView, copyInviteText, homeLearningPlan, renderHomeLearningPlan, openWorkspaceNote, openAppearanceSettings, openStudyPlanSettings, saveStudyPreferences, openWorkspaceHistory, openWorkspaceSearch, renderWorkspaceSearch, syncWorkspaceSearchActive, setWorkspaceSearchScope, openWorkspaceSearchResult, bindWorkspaceSearch, bindProductNavigation, renderHome, renderStart, inlineCardLineDeleteRange, bindCardQuestionInputGuard, showNoteSelectionCardDisabledToast, toDateTimeLocal, roundedHourFromNow, bindNavigationEvents, bindDialogEvents, bindFileEvents, bindDesktopEvents };
   }
   Object.assign(root.MemoKeepShell ||= {}, { createShellFeatures });
 })(globalThis);

@@ -1,4 +1,4 @@
-// 复习次数统计（design/prototype/review-count-20261126.html，B 版）。
+// 复习次数统计。
 // 口径：正式复习的评分次数 = 复习记录里这张卡的条数，含「忘记」；练习轮不写复习记录，所以不计入；撤销评分会删掉记录，次数随之减少。
 (function expose(root) {
   const RATINGS = ['again', 'hard', 'good', 'easy'];

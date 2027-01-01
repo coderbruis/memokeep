@@ -1,4 +1,4 @@
-/* 计划（design/prototype/plan-checkin-20261108.md）。颜色只用主题变量。 */
+/* 计划。颜色只用主题变量。 */
 :root {
   --plan-faint: color-mix(in srgb, var(--muted) 72%, var(--canvas));
   --plan-done: color-mix(in srgb, var(--green) 78%, #000);

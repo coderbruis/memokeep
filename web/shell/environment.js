@@ -72,7 +72,6 @@
       get disposeNoteDirectory() { return disposeNoteDirectory; },
       set disposeNoteDirectory(value) { disposeNoteDirectory = value; },
       get document() { return document; },
-      get fitNoteTableWidth() { return fitNoteTableWidth; },
       get handleNoteDirectoryClick() { return handleNoteDirectoryClick; },
       get localStorage() { return localStorage; },
       get matchesCardTags() { return matchesCardTags; },

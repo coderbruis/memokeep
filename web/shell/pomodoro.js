@@ -1,4 +1,4 @@
-// 番茄钟：侧栏入口与面板（design/prototype/pomodoro-20261109.md）。
+// 番茄钟：侧栏入口与面板。
 // 桌面版计时在主进程；浏览器里没有主进程，由页面用同一个状态机计时。
 (function expose(root) {
   function createPomodoroFeatures({ state, config, actions, env }) {

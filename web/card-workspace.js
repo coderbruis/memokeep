@@ -138,7 +138,7 @@ function cardsInScope({ ignoreSource = false, allTopics = false } = {}) {
   const sourceOf = !ignoreSource && scope.source && MemoKeepCanvasCards.sourceLookup(data);
   const cards = sourceOf ? data.cards.filter(card => sourceOf(card) === scope.source) : data.cards;
   if (allTopics || scope.type === 'all') return cards;
-  // 主题 / 技术点（design/prototype/card-topics-20261112.md）。
+  // 主题 / 技术点。
   if (scope.type === 'topic' && window.MemoKeepCardTopics) {
     const index = MemoKeepCardTopics.indexOf(data);
     return cards.filter(card => { const where = MemoKeepCardTopics.topicOf(card, data, index); return where.topicId === scope.id && (!scope.point || where.pointId === scope.point); });
@@ -489,7 +489,7 @@ function bindCardWorkspace() {
   bindSidebarQuickTools();
   const renameButton = applicationShell.config.$('#cardTitleRenameBtn');
   if (renameButton) renameButton.addEventListener('click', () => startCardTitleRename());
-  // 侧栏「记忆卡片」右侧悬停出现的「+」：新建卡片目录（design/prototype/sidebar-trailing-icons-20261111.md 方案 B）。
+  // 侧栏「记忆卡片」右侧悬停出现的「+」：新建卡片目录。
   const newFolder = applicationShell.config.$('#newCardFolderBtn');
   if (newFolder) newFolder.onclick = async () => { if (await application.editor.session.leaveActiveNoteEditor()) openCardOrganization('folder', '', null); };
   const menu = document.createElement('div');
@@ -521,7 +521,7 @@ function bindCardWorkspace() {
     const separator = '<div class="tree-menu-separator" role="separator"></div>';
     menu.innerHTML = (menuTarget.type === 'folder'
       ? `<button type="button" role="menuitem" data-card-menu-action="new"><svg aria-hidden="true"><use href="#icon-plus"></use></svg><span>新建卡片</span></button><button type="button" role="menuitem" data-card-menu-action="new-folder" ${atLimit ? 'disabled' : ''}><svg aria-hidden="true"><use href="#icon-folder"></use></svg><span>新建子目录${atLimit ? '<small>最多 5 层，已达上限</small>' : ''}</span></button>`
-      : '<button type="button" role="menuitem" data-card-menu-action="open-window"><svg aria-hidden="true"><use href="#icon-arrow-up-right"></use></svg><span>在新窗口打开</span></button>')
+      : (applicationShell.actions.cardMenuExtension?.() || ''))
       + separator
       + '<button type="button" role="menuitem" data-card-menu-action="rename"><svg aria-hidden="true"><use href="#icon-pencil"></use></svg><span>重命名</span></button>'
       + separator
@@ -549,7 +549,7 @@ function bindCardWorkspace() {
     if (!action || !menuTarget) return;
     const { type, id } = menuTarget;
     closeMenu();
-    if (action === 'open-window' && type === 'notebook') { await applicationShell.actions.openNoteInNewWindow('cards', id); return; }
+    if (type === 'notebook' && await applicationShell.actions.handleEditionMenu?.(action, 'cards', id)) return;
     if (!await application.editor.session.leaveActiveNoteEditor()) return;
     if (action === 'new') { application.cards.runtime.cardScope = { type:'folder', id }; createCardInWorkspace(); return; }
     if (action === 'new-folder') { openCardOrganization('folder', '', id); return; }

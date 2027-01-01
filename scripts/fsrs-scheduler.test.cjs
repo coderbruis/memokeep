@@ -74,7 +74,6 @@ test('trend marks the actual scheduled review and uses a minute-scale horizon fo
   }
 });
 
-// design/prototype/review-intervals-20261113.md
 test('review intervals: custom steps, retention and cap change the schedule; bad or missing settings fall back to defaults', () => {
   try {
     assert.deepEqual(scheduler.samplePreview(), { again: '1 分钟后', hard: '6 分钟后', good: '10 分钟后', easy: '8 天后' }, 'Defaults are unchanged');

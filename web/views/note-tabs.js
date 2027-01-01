@@ -62,14 +62,14 @@
       }
       const skim = workspaceControls?.querySelector('#noteSkimButton') || form.querySelector('#noteSkimButton') || chrome.querySelector('#noteSkimButton');
       const details = workspaceControls?.querySelector('#noteGistDetailsAll') || form.querySelector('#noteGistDetailsAll') || chrome.querySelector('#noteGistDetailsAll');
-      const screenshot = toolbar.id === 'noteRichToolbar' ? form.querySelector('#captureNoteScreenshot') : null;
+      const extension = toolbar.id === 'noteRichToolbar' ? form.querySelector('[data-toolbar-extension]') : null;
       const findButton = form.querySelector('#noteFindButton') || chrome.querySelector('#noteFindButton');
       const separator = platform.document.createElement('span');
       separator.className = 'note-toolbar-separator'; separator.setAttribute('aria-hidden', 'true');
       // Retain internal bindings and keyboard saving; the menu exposes history only.
       if (workspaceControls) internalControls.append(workspaceControls);
       menu.replaceChildren(...[history].filter(Boolean));
-      toolbarActions.replaceChildren(...[screenshot, screenshot ? separator : null, skim, details, findButton, more].filter(Boolean));
+      toolbarActions.replaceChildren(...[extension, extension ? separator : null, skim, details, findButton, more].filter(Boolean));
       chrome.replaceChildren();
     }
 
@@ -142,7 +142,7 @@
       state.tabs = state.tabs.filter(tab => tab.draftDocument || (tab.id === 'new' ? state.activeId === 'new'
         : lookup.document(tab.id) && (!tab.cardNotebookId || lookup.notebook(tab.cardNotebookId))));
       // Retain opened notes across directory navigation without showing editor chrome there.
-      const visible = Boolean(state.activeId || state.isNoteWindow);
+      const visible = Boolean(state.activeId || state.focusedEditor);
       bar.hidden = !visible;
       $('#librariesView').classList.toggle('has-note-tabs', visible);
       const escape = value => actions.escapeHtml(String(value)).replace(/"/g, '&quot;');
@@ -188,7 +188,7 @@
       if (state.activeId) lastActiveId = state.activeId;
       const pageItems = actions.pageTabItems?.() || [];
       strip.classList.toggle('has-page-tabs', pageItems.length > 0);
-      if (state.activeId || state.isNoteWindow) {
+      if (state.activeId || state.focusedEditor) {
         strip.hidden = true;
         if (strip.childElementCount) strip.replaceChildren();
         return;
@@ -267,7 +267,7 @@
 
     function bindNoteTabWindowDrag(bar) {
       const layer = platform.document.createElement('div');
-      layer.className = 'note-window-drag-space';
+      layer.className = 'tab-drag-space';
       layer.setAttribute('data-tauri-drag-region', '');
       layer.hidden = true;
       layer.setAttribute('aria-hidden', 'true');

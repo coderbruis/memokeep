@@ -215,7 +215,7 @@ fn above_menu_bar<R: Runtime>(app: &AppHandle<R>, at: Point) {
 pub(crate) fn sync<R: Runtime>(app: &AppHandle<R>, state: &Value, event: Option<&Value>) {
     let settings = &state["settings"];
     let generation = SHRINK.fetch_add(1, Ordering::SeqCst) + 1;
-    // 小久在桌面上时，计时挂在小久身上（design/prototype/pomodoro-pet-20261209.html 方案 A），
+    // 小久在桌面上时，计时挂在小久身上，
     // 不再另开一个悬浮窗；小久隐藏后再按「固定在桌面」的设置打开。
     if settings["pinned"] != true || app.get_webview_window(PET).is_some() {
         if let Some(window) = app.get_webview_window(POMODORO_FLOAT) {

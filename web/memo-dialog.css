@@ -1,4 +1,4 @@
-/* Compact memo composition, shared by Community and Pro. */
+/* Compact memo composition, shared editor styles. */
 #memoDialog { width: min(600px, 94vw); max-height: 92dvh; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--canvas); color: var(--ink); }
 #memoDialog [hidden] { display: none !important; }
 #memoDialog #memoForm { box-sizing: border-box; width: 100%; padding: 24px; }

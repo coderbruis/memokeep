@@ -548,7 +548,6 @@ button, a, input, select, textarea, dialog {
 .sidebar-action:hover { background: rgba(80, 82, 90, .08); }
 .sidebar-action-icon { color: #737984; }
 .sidebar-action:hover .sidebar-action-icon { color: #4f555e; }
-.sidebar-action.pro, .sidebar-action.pro .sidebar-action-icon { color: #8d4cff; }
 .sidebar-more-icon { width: 18px; color: #737984; font-size: 13px; font-weight: 700; letter-spacing: 1px; text-align: center; }
 .sidebar-more-menu { position:absolute; z-index:150; bottom:43px; left:2px; width:226px; padding:6px; border:1px solid var(--line); border-radius:10px; background:var(--canvas); color:var(--ink); box-shadow:0 10px 26px #17283e26; }
 .sidebar-more-menu button { width:100%; min-height:38px; display:flex; align-items:center; gap:10px; padding:9px; border:0; border-radius:5px; background:transparent; color:var(--ink); text-align:left; font-size:13px; font-weight:500; line-height:20px; transition:background-color .14s ease,color .14s ease; }
@@ -605,8 +604,6 @@ button, a, input, select, textarea, dialog {
 .tutorial-steps li > span { flex: 0 0 27px; height: 27px; display: grid; place-items: center; border-radius: 50%; background: #e7f2ff; color: #2f8df5; font-weight: 700; }
 .tutorial-steps strong { display: block; margin: 2px 0 4px; }
 .tutorial-steps p { margin: 0; color: #898c91; font-size: 12px; line-height: 1.5; }
-.pro-feature-list { display: flex; gap: 8px; flex-wrap: wrap; margin: 17px 0; }
-.pro-feature-list span { padding: 7px 10px; border-radius: 7px; background: #f5efff; color: #7440c8; font-size: 11px; }
 
 /* Review scheduling choices share the same Lucide icon language as the sidebar. */
 #reviewDialog .ratings { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
@@ -1366,7 +1363,7 @@ button, a, input, select, textarea, dialog {
 .note-outline-link { flex: 1; min-width: 0; height: 31px; padding: 0 3px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-outline-item button:focus-visible { outline: 2px solid #86b8f1; outline-offset: -2px; }
 .note-outline-item:hover { background: #f0f4f8; color: #303841; }
-/* 当前章节（跟随滚动，design/prototype/outline-follow-20261126.html A 版）：浅底蓝字 + 左侧细条；上级标题字色加深。 */
+/* 当前章节（跟随滚动）：浅底蓝字 + 左侧细条；上级标题字色加深。 */
 .note-outline-item { transition: background-color .18s ease, color .18s ease; }
 .note-outline-item.trail { color: #3e454d; }
 .note-outline-item.active { background: #f3f8fe; color: #2f7fcf; font-weight: 600; }
@@ -3598,21 +3595,7 @@ body { background: #f7faff; color: var(--mk-ink); }
 .shell > header .sidebar-action:hover:not(.active) { background: var(--hover); }
 .shell > header .sidebar-quick-tools label { background: #e5f0fc; color: #71849a; }
 
-/* Independent note windows contain only the editor, even with a collapsed rail. */
-.note-window .shell,
-.note-window .shell.sidebar-collapsed {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  height: 100vh;
-  transition: none;
-}
-.note-window .shell > header,
-.note-window #closeInlineEditorBtn,
-.note-window .knowledge-page-actions { display: none; }
-.note-window .shell > .view { grid-column: 1; min-width: 0; min-height: 0; }
-.note-window-mac .note-editor-toolbar { padding-left: 96px; }
-.note-window .note-window-empty { padding-top: 96px; }
+
 
 /* Keep source actions available above the diagram preview surface. */
 .note-code-actions.is-diagram-preview button { background: transparent; color: var(--muted, #626b79); border-color: transparent; }
@@ -3627,25 +3610,11 @@ body { background: #f7faff; color: var(--mk-ink); }
 .note-code-copy-layer .note-code-toolbar.is-diagram-preview button:hover { background: var(--hover, #f1f3f7); border-color: transparent; color: var(--ink, #20232b); }
 
 /* Proximity feedback for column dividers and the outer table edge. */
-.note-rich-editor-column.is-table-resize-hover,
-.note-rich-editor-column.is-table-resize-hover .ql-editor,
-.note-rich-editor-column.is-table-resize-hover .ql-editor * { cursor: grab; }
-.note-rich-editor-column.is-table-resizing,
-.note-rich-editor-column.is-table-resizing .ql-editor,
-.note-rich-editor-column.is-table-resizing .ql-editor * { cursor: grabbing; }
-.note-rich-editor-column.is-table-resizing .ql-editor { user-select: none; }
 #noteRichEditor .ql-editor td { overflow-wrap: anywhere; }
-.note-table-resize-guide { position: absolute; z-index: 9; width: 3px; margin-left: -1.5px; border-radius: 3px; background: #438fd9; box-shadow: 0 0 0 4px rgb(67 143 217 / 10%), 0 0 12px rgb(67 143 217 / 20%); opacity: var(--edge-strength, 1); pointer-events: none; transition: opacity 100ms ease, box-shadow 100ms ease; }
-.note-table-resize-guide::after { content: '↔'; position: absolute; top: var(--grip-y, 50%); left: 50%; display: grid; place-items: center; width: 28px; height: 24px; transform: translate(-50%, -50%); border: 1px solid #438fd9; border-radius: 7px; background: #fff; color: #267bc8; box-shadow: 0 2px 8px rgb(35 96 153 / 20%); font-size: 19px; line-height: 1; }
-.note-table-resize-guide.is-dragging { box-shadow: 0 0 0 5px rgb(67 143 217 / 15%), 0 0 16px rgb(67 143 217 / 25%); }
-.note-table-resize-guide.is-dragging::after { background: #438fd9; color: #fff; }
-@media (prefers-reduced-motion: reduce) { .note-table-resize-guide { transition: none; } }
 
-.note-table-fit-width { left: 98px; }
 .note-table-floating-tools button::after { content: attr(aria-label); position: absolute; bottom: calc(100% + 9px); left: 0; width: max-content; max-width: 300px; padding: 6px 9px; border-radius: 6px; background: #303b49; color: #fff; font-size: 12px; font-weight: 400; line-height: 1.5; white-space: nowrap; box-shadow: 0 3px 12px rgb(30 45 65 / 15%); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 120ms ease; }
 .note-table-floating-tools button:hover::after,
 .note-table-floating-tools button:focus-visible::after { opacity: 1; visibility: visible; }
-.note-table-resize-hint { position: absolute; top: var(--grip-y, 50%); right: 22px; transform: translateY(-50%); padding: 5px 9px; border-radius: 6px; background: #303b49; color: #fff; white-space: nowrap; font-size: 12px; line-height: 1.5; box-shadow: 0 3px 12px rgb(30 45 65 / 15%); }
 /* Reserve room for the separate column button even in narrow editor layouts. */
 #noteRichEditor .ql-editor:has(table) { padding-right: max(54px, var(--note-editor-gutter)); }
 

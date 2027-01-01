@@ -43,7 +43,7 @@ function loadPageTabs() {
 
 function viewFixture({ withWorkspaceGroup = true } = {}) {
   const window = createWindow(), document = window.document, calls = [];
-  const state = { tabs: [{ id: 'one' }, { id: 'two' }], activeId: null, isNoteWindow: false, hasChanges: () => false };
+  const state = { tabs: [{ id: 'one' }, { id: 'two' }], activeId: null, focusedEditor: false, hasChanges: () => false };
   const notes = [{ id: 'one', title: '第一篇' }, { id: 'two', title: '第二篇' }];
   const pageTabs = loadPageTabs()({
     state: { shell: {}, persistence: {} }, config: { $: selector => document.querySelector(selector) },

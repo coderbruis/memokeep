@@ -25,7 +25,7 @@
       } catch (error) { actions.showToast(`收藏没有保存：${error?.message || '请再试一次'}`); return false; }
       finally { favoritePending = false; refreshFavoriteButton(); }
     }
-    // 收藏页：和「记忆卡片」「备忘录」同级的页面（design/prototype/favorites-page-20261113.md）。
+    // 收藏页：和「记忆卡片」「备忘录」同级的页面。
     const favoritesView = () => config.$('#favoritesView');
     let favoritesBound = false;
     function renderFavorites() {
@@ -46,7 +46,7 @@
       kind.hidden = favoriteTab === 'cards' || !mixed && kind.value === 'all';
       view.querySelector('[data-favorite-query]').placeholder = favoriteTab === 'cards' ? '搜索收藏的卡片' : '搜索收藏的笔记';
       const day = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${date.getFullYear() === new Date(config.now()).getFullYear() ? '' : `${date.getFullYear()}年`}${date.getMonth() + 1}月${date.getDate()}日` : ''; };
-      // 卡片网格：每张卡片有位置、标题、正文开头和日期，不用点开就能认出是哪一篇（design/prototype/favorites-page-20261113.md）。
+      // 卡片网格：每张卡片有位置、标题、正文开头和日期，不用点开就能认出是哪一篇。
       const plain = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
       const row = ({ open, remove, icon, title, where, excerpt, meta, label }) => `<article class="favorites-card"><button type="button" class="favorites-open" ${open}><span class="favorites-card-top"><span class="favorites-icon"><svg aria-hidden="true"><use href="#icon-${icon}"></use></svg></span><span class="favorites-path" title="${where}">${where}</span></span><strong>${title}</strong><span class="favorites-excerpt">${excerpt}</span>${meta ? `<span class="favorites-foot"><time>${meta}</time></span>` : ''}</button><button type="button" class="favorites-remove" ${remove} aria-label="取消收藏 ${label}" title="取消收藏"><svg aria-hidden="true"><use href="#icon-star"></use></svg></button></article>`;
       const empty = (title, hint) => `<div class="favorites-empty"><svg aria-hidden="true"><use href="#icon-star"></use></svg><h2>${title}</h2><p>${hint}</p></div>`;

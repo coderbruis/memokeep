@@ -212,7 +212,7 @@ const fileCommand = (name, args) => invoke(`plugin:memokeep-workspace|files_${na
   .catch(error => { throw bridgeError(error); });
 
 // 画布存储（canvas.sqlite3）：接口与 web/canvas/memory-store.js 相同；笔画二进制经 base64 传输。
-// 错误保留 code（CANVAS_QUOTA、CANVAS_READ_ONLY 等），页面据此提示开通会员或切换只读。
+// 错误保留 code（CANVAS_QUOTA、CANVAS_READ_ONLY 等），页面据此提示数量限制或切换只读。
 const canvasError = error => { throw Object.assign(bridgeError(error), error?.code ? { code: error.code } : {}); };
 // 读写都走 canvas_call（{ op, ...参数 }，与 iPad 的 C 接口同一套请求）；导出另走 canvas_save_export。
 const canvasCall = (op, args = {}) => invoke('plugin:memokeep-workspace|canvas_call', { request: { op, ...args } }).catch(canvasError);
@@ -356,7 +356,6 @@ window.memoKeepDesktop = {
     }).catch(console.error);
   },
   confirmClose: () => getCurrentWindow().destroy(),
-  setNoteWindowTitle: title => getCurrentWindow().setTitle(title),
   reminders: {
     check: activeReceipt => invoke('plugin:memokeep-workspace|reminders_check', { activeReceipt: activeReceipt || null }).catch(error => { throw bridgeError(error); }),
     acknowledge: receipt => invoke('plugin:memokeep-workspace|reminders_ack', { receipt }).catch(error => { throw bridgeError(error); }),

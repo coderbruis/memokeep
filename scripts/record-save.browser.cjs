@@ -37,7 +37,14 @@ async function checkWindows(browser, rich, enabled) {
     async function open() {
       const page = await context.newPage();
       page.setDefaultTimeout(6500);
-      await page.goto('https://notes.test/web/index.html?noteKind=knowledge&noteId=note-0');
+      await page.goto('https://notes.test/web/index.html');
+      await page.waitForFunction(() => applicationShell.state.persistence.applicationDataReady && !document.querySelector('.shell').inert);
+      await page.evaluate(() => {
+        const { actions, state } = applicationShell;
+        actions.showView('libraries');
+        state.knowledge.selectedLibraryId = 'lib';
+        actions.openMarkdownNoteEditor(state.persistence.data.documents.find(note => note.id === 'note-0'));
+      });
       await body(page).waitFor();
       return page;
     }

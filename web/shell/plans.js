@@ -1,4 +1,4 @@
-// 计划页面与侧栏列表（design/prototype/plan-checkin-20261108.md）。
+// 计划页面与侧栏列表。
 (function expose(root) {
   function createPlanFeatures({ state, config, actions, env }) {
     const P = root.MemoKeepPlans;

@@ -79,7 +79,6 @@ test('cards auto-created by the previous version: unreviewed ones are removed, r
   assert.deepEqual(data.cards.map(card => [card.id, points.stateOf(card)]), [['old-b', 'on']]);
 });
 
-// design/prototype/gist-question-20261113.md
 test('question: a first line 「题目：…」 becomes the question and is left out of the answer; otherwise the heading is used', () => {
   const gist = lines => `<h2>2.1 场景识别</h2><blockquote>[!要点]</blockquote>${lines.map(line => `<blockquote>${line}</blockquote>`).join('')}`;
   assert.deepEqual(points.pointsFromHtml(gist(['<br>', '<strong>题目：</strong>怎么做到 95%？', '规则粗筛', '小模型打分'])),

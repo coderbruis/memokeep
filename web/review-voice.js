@@ -1,8 +1,8 @@
-// 复习弹窗里的语音作答（design/prototype/voice-review-20261111.md）。
+// 复习弹窗里的语音作答。
 // 题目面：「语音作答」→ 正在听（实时文字）→ 说完直接翻面 → 参考答案逐条对照 + 建议评分（不自动评分）。
 // 识别由主进程的 macOS 语音识别辅助程序完成（desktop.speech）；对照在本机计算（MemoKeepVoiceAnswer）。
-// 术语纠正（design/prototype/voice-terms-20261111.md）：识别前给提示词、识别后按词库纠正、改字时学会、对照时别名也算说中。
-// 记得更牢（design/prototype/memory-boost-20261112.md）：先作答再对照（打字或说）、3 条以上的答案逐条判断「想起 / 没想起」，结果随评分保存。
+// 术语纠正：识别前给提示词、识别后按词库纠正、改字时学会、对照时别名也算说中。
+// 记得更牢：先作答再对照（打字或说）、3 条以上的答案逐条判断「想起 / 没想起」，结果随评分保存。
 (function expose(root) {
   // 停顿是在想答案，不打断：停顿到一半才显示倒计时，到时间自动结束（设置 › 语音作答，默认 12 秒）；一直没声音 10 秒算没听到。
   const NOTHING_MS = 10000, SPEAKING_LEVEL = 0.45;
@@ -345,8 +345,8 @@
       return result;
     }
 
-    // ---------- 按要点评分（design/prototype/memory-boost-20261112.md） ----------
-    // 判断项（design/prototype/check-items-20261112.md）：只有答案里的列表项逐条判断，2 项以上才生效；
+    // ---------- 按要点评分 ----------
+    // 判断项：只有答案里的列表项逐条判断，2 项以上才生效；
     // 说明、引子照常显示在上面。有回答时按对照结果先标好；「想不起来」全部标没想起。
     // 返回 true 表示已经画了逐条判断（调用方不再画只读对照）。
     function renderGrading(result) {
@@ -387,7 +387,7 @@
       const got = counted.filter(point => point.got === true).length;
       host.textContent = '';
       host.classList.remove('hidden');
-      // 复习卡片精简（design/prototype/review-card-simplify-20261128.html，A 版）：一行说明 + 每条一个勾选，红点表示上次没想起。
+      // 复习卡片精简：一行说明 + 每条一个勾选，红点表示上次没想起。
       const head = document.createElement('div'); head.className = 'rv-voice-compare-head rv-grade-head';
       const label = document.createElement('strong'); label.textContent = '点选想起的要点';
       if (points.some(point => point.last)) { const legend = document.createElement('span'); legend.className = 'rv-grade-hint'; legend.innerHTML = '<i class="rv-grade-dot" aria-hidden="true"></i>上次没想起'; head.append(label, legend); }
@@ -464,7 +464,7 @@
     function icon(name) { return `<svg aria-hidden="true"><use href="#icon-${name}"></use></svg>`; }
     // 语音区域右上角的齿轮：去 设置 › 语音作答（会先退出复习，进度已保存）。
     const gear = () => openSettings ? `<button type="button" class="rv-voice-gear" data-voice-settings title="语音设置（会先退出复习，进度已保存）" aria-label="语音设置">${icon('settings')}</button>` : '';
-    // ---------- 复习时快速切换词库（design/prototype/voice-term-packs-20261111.md） ----------
+    // ---------- 复习时快速切换词库 ----------
     const packList = () => terms?.packs ? terms.packs({ mine: (settings() || {}).voiceTerms, packs: (settings() || {}).voicePacks }) : [];
     function packLabel() {
       const on = packList().filter(pack => pack.enabled);

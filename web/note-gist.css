@@ -1,4 +1,4 @@
-/* 要点块和速览（design/prototype/knowledge-skim-20261109.md）。块的形状由 note-gist.js 生成的 nth-child 规则画出，
+/* 要点块和速览。块的形状由 note-gist.js 生成的 nth-child 规则画出，
    颜色和圆角来自下面的变量；html[data-gist-style] 切换四种样式（默认「浅蓝」）。复习弹窗里的要点也用这些变量。 */
 :root, html[data-gist-style="tint"] {
   --gist-bg: color-mix(in srgb, var(--blue, #3659d9) 6%, var(--canvas, #fff));

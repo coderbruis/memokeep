@@ -1,4 +1,4 @@
-/* 按原型逐页调整布局（design/prototype/ui-audit-20261109.html）。只用 tokens.css 里的令牌。 */
+/* 按原型逐页调整布局。只用 tokens.css 里的令牌。 */
 
 /* —— 记忆卡片：两行紧凑行，一屏 10 张以上 —— */
 html[data-theme] #cardsView .card-table-row td { height: auto; padding-block: 8px; }

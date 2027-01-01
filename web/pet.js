@@ -124,7 +124,7 @@ api.onDataChanged(refresh);
 refresh();
 setInterval(refresh, 60_000);
 
-// 番茄钟：计时在主进程。小久在桌面上时计时挂在小久身上（design/prototype/pomodoro-pet-20261209.html 方案 A）：
+// 番茄钟：计时在主进程。小久在桌面上时计时挂在小久身上：
 // 脚边一枚计时牌（圆环 + 剩余时间 + 阶段），点开气泡里有暂停、结束；专注时小久安静（换成静止图），到点跳一下提醒。
 // 这时「固定在桌面」的悬浮窗不打开（float.rs），小久收起后才回到悬浮窗。
 const pomodoro = api.pomodoro, Pomo = window.MemoKeepPomodoro;

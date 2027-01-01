@@ -3,7 +3,7 @@
     let locateHighlightTimer = null, sidebarTreeOwner = null, sidebarTreeKey = null;
 
     function currentSidebarNote() {
-      if (config.isNoteWindow || !state.persistence.applicationDataReady || state.editor.editingCardNotebookId
+      if (config.focusedEditor || !state.persistence.applicationDataReady || state.editor.editingCardNotebookId
         || config.$('#librariesView')?.classList.contains('hidden')) return null;
       const document = state.persistence.data.documents.find(item => item.id === state.editor.editingMarkdownDocumentId);
       return document && state.persistence.data.knowledgeBases.some(library => library.id === document.knowledgeBaseId) ? document : null;
@@ -176,15 +176,15 @@
       env.disposeNoteDirectory();
       const newNoteButton = config.$('#newNoteBtn');
       config.$('.knowledge-page-actions').append(newNoteButton);
-      config.$('#librariesView').classList.toggle('note-directory-view', Boolean(env.selectedNoteTagId || env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)) && !state.editor.editingMarkdownDocumentId && !config.isNoteWindow);
+      config.$('#librariesView').classList.toggle('note-directory-view', Boolean(env.selectedNoteTagId || env.application.state.knowledge.libraryById(state.knowledge.selectedLibraryId)) && !state.editor.editingMarkdownDocumentId && !config.focusedEditor);
       actions.syncSidebarSelection();
       env.application.views.tabs.renderNoteTabs();
       config.$('#librariesView').classList.toggle('editing-note', Boolean(state.editor.editingMarkdownDocumentId));
       config.$('#librariesView').classList.toggle('editing-card-note', Boolean(state.editor.editingMarkdownDocumentId)
       && actions.documentById(state.editor.editingMarkdownDocumentId)?.metadata?.editorMode !== 'note'
       && !env.MemoKeepNoteFiles.isText(actions.documentById(state.editor.editingMarkdownDocumentId)));
-      if (config.isNoteWindow && !state.editor.editingMarkdownDocumentId) {
-        config.$('#libraryContent').innerHTML = '<div class="empty-state note-window-empty" role="status"><h2>没有打开的笔记</h2></div>';
+      if (config.focusedEditor && !state.editor.editingMarkdownDocumentId) {
+        config.$('#libraryContent').innerHTML = '<div class="empty-state editor-empty" role="status"><h2>没有打开的笔记</h2></div>';
         return;
       }
       if (!state.editor.editingMarkdownDocumentId && env.selectedNoteTagId) { env.renderNoteTagDirectory(newNoteButton); return; }
@@ -283,7 +283,7 @@
       return `<div class="table-actions"><button class="primary small" id="addSelectedItemsBtn">将选中内容加入记忆</button><span class="hint">可批量选择单词或语句</span></div><table class="item-table"><thead><tr><th><input id="selectAllItems" type="checkbox"></th><th>原文 / 单词</th><th>释义 / 译文</th><th>例句</th><th>状态</th></tr></thead><tbody>${items.map(item => { const added = state.persistence.data.cards.some(card => card.knowledgeItemId === item.id); return `<tr><td><input class="item-check" type="checkbox" value="${item.id}" ${added ? 'disabled' : ''}></td><td>${actions.escapeHtml(item.frontText)}</td><td>${actions.escapeHtml(item.backText)}</td><td>${actions.escapeHtml(item.example || '—')}</td><td><span class="tag">${added ? '已加入' : '未加入'}</span></td></tr>`; }).join('')}</tbody></table>${items.length ? '' : '<div class="empty">当前知识库还没有结构化内容。</div>'}`;
     }
 
-    // 侧栏里直接起名新建目录（design/prototype/new-folder-a-20261208.html 方案 A）：
+    // 侧栏里直接起名新建目录：
     // 树里冒出一行输入框，名字先填好「未命名目录」并全选；回车或点别处建好，Esc 或名字为空取消；
     // 手动输入重名时输入框描红并浮出提示。建好后留在原地，新目录轻闪一下。
     const INLINE_FOLDER_NAME = '未命名目录';
@@ -303,7 +303,7 @@
     }
 
     function canCreateInline() {
-      return !config.isNoteWindow && env.window.innerWidth > 680 && Boolean(config.$('#knowledgeTree'));
+      return !config.focusedEditor && env.window.innerWidth > 680 && Boolean(config.$('#knowledgeTree'));
     }
 
     function startInlineFolder(parentId = null) {
@@ -385,7 +385,7 @@
       }, 0);
     }
 
-    // 删除确认（方案 2 · 右侧锚定轻气泡，design/prototype/tree-delete-redesign-3-20261211.html）：
+    // 删除确认（方案 2 · 右侧锚定轻气泡）：
     // 气泡锚定在侧栏右外侧指向当前行，不遮挡下方菜单项；回车确认，Esc 或点别处取消。
     let deletePopover = null;
     let deletePopoverTarget = null;
@@ -549,7 +549,7 @@
     // 正在看某个标签时，新笔记带上这个标签；卡片笔记本里仍按原来的方式新建卡片笔记。
     async function quickNewNote(destination = null, anchor = null) {
       const cards = destination ? destination.kind === 'cards' : Boolean(state.editor.editingCardNotebookId || env.noteDraftTab?.()?.draftNotebook);
-      if (cards || config.isNoteWindow || env.window.innerWidth <= 680) return env.requestNewNoteFile(destination, anchor);
+      if (cards || config.focusedEditor || env.window.innerWidth <= 680) return env.requestNewNoteFile(destination, anchor);
       const knowledge = env.application.state.knowledge;
       const library = knowledge.libraryById(destination?.libraryId) || knowledge.libraryById(state.editor.activeNoteEditorLibraryId)
         || knowledge.libraryById(state.knowledge.selectedLibraryId) || state.persistence.data.knowledgeBases[0];
@@ -776,10 +776,7 @@
         return;
       }
 
-      if (action === 'open-window' && type === 'document') {
-        await actions.openNoteInNewWindow('knowledge', id);
-        return;
-      }
+      if (type === 'document' && await actions.handleEditionMenu?.(action, 'knowledge', id)) return;
 
       if (action === 'new-note' && type === 'library') {
         // 菜单关闭后焦点会回到页面，弹窗要贴着这一行目录出现，不能以整个页面为锚点。
@@ -1067,7 +1064,7 @@
       }
       env.bindNoteTagEvents();
       env.bindLibrarySettings();
-      // 侧栏「知识库」右侧悬停出现的「+」（design/prototype/sidebar-trailing-icons-20261111.md 方案 B）。
+      // 侧栏「知识库」右侧悬停出现的「+」。
       config.$('#newLibraryBtn').onclick = async () => { if (await env.application.editor.session.leaveActiveNoteEditor()) actions.openLibraryDialog(); };
       // 「知识库」右边的「新建笔记」：建在当前选中的目录里；还没有目录时先起一个目录名。
       const rootNote = config.$('#newRootNoteBtn');

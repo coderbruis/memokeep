@@ -13,7 +13,7 @@
       }
       return !extra || extra(card);
     });
-    // 复习次数最多 / 忘记次数最多（design/prototype/review-count-20261126.html）：次数相同按另一项，再按最新修改。
+    // 复习次数最多 / 忘记次数最多：次数相同按另一项，再按最新修改。
     if ((sort === 'reviews' || sort === 'lapses') && historyOf) {
       const stats = new Map(matching.map(card => [card.id, historyOf(card)]));
       const updated = card => Date.parse(card.updatedAt) || 0;

@@ -26,12 +26,9 @@
     Object.assign(actions, root.MemoKeepShell.createMemos(dependencies));
     Object.assign(actions, root.MemoKeepShell.createSettings(dependencies));
     Object.assign(actions, root.MemoKeepShell.createReminders(dependencies));
-    Object.assign(actions, root.MemoKeepEdition?.createShellFeatures?.(dependencies));
     config.desktop = env.window.memoKeepDesktop;
-    config.noteWindowParams = new env.URLSearchParams(env.window.location.search);
-    config.isNoteWindow = config.noteWindowParams.has('noteId');
-    env.document.documentElement.classList.toggle('note-window', config.isNoteWindow);
-    env.document.documentElement.classList.toggle('note-window-mac', config.isNoteWindow && config.desktop?.platform === 'darwin');
+    Object.assign(actions, root.MemoKeepEdition?.createShellFeatures?.(dependencies));
+    env.document.documentElement.classList.toggle('editor-only', Boolean(config.focusedEditor));
     config.STORAGE_KEY = 'memokeep-data-v2';
     config.COLLAPSED_LIBRARIES_KEY = 'memokeep-collapsed-library-ids';
     config.SIDEBAR_COLLAPSED_KEY = 'memokeep-sidebar-collapsed';
@@ -56,9 +53,9 @@
     config.cardStageOrder = ['new', 'due', 'learning', 'mastered', 'paused'];
     config.defaults = {
       version: 2,
-      knowledgeBases: [], noteTags: [], documents: [], items: [], cards: [], reviewRecords: [], memos: [], plans: [], focusSessions: [], freeReviews: [], trash: [],
+      knowledgeBases: [], noteTags: [], documents: [], items: [], cards: [], reviewRecords: [], memos: [], plans: [], focusSessions: [], ...actions.normalizeEditionData?.({}), trash: [],
       streak: { count: 0, lastDay: '' },
-      settings: { reminderMinutes: 30, petEnabled: true, notificationsEnabled: true, activeHoursStart: '08:00', activeHoursEnd: '22:00', petPosition: null, knowledgeStoragePath: '', cloudSyncEnabled: true, selectionCardPopupEnabled: true }
+      settings: { reminderMinutes: 30, petEnabled: true, notificationsEnabled: true, activeHoursStart: '08:00', activeHoursEnd: '22:00', petPosition: null, knowledgeStoragePath: '', selectionCardPopupEnabled: true }
     };
     state.persistence.data = env.structuredClone(config.defaults);
     state.persistence.persistedData = null;
@@ -146,7 +143,7 @@
           cardFolderId: (...args) => env.cardFolderId(...args),
           uid: (...args) => config.uid(...args),
           createCard: (...args) => actions.createCard(...args),
-          // 卡片详情「只练没记牢的」：用复习界面再练一轮（design/prototype/memory-boost-20261112.md）。
+          // 卡片详情「只练没记牢的」：用复习界面再练一轮。
           startPractice: ids => env.application.views.review?.startPractice(ids),
           cardFormats: env.window.MemoKeepCardFormats,
           captureCardSource: (...args) => actions.captureCardSource?.(...args),
@@ -243,17 +240,17 @@
           get tabs() { return env.openNoteTabs; }, set tabs(value) { env.openNoteTabs = value; },
           get activeId() { return state.editor.editingMarkdownDocumentId; }, get actionPending() { return env.noteTabActionPending || state.shell.pageTabPending; },
           get batchPending() { return env.noteTabBatchPending; }, get saving() { return state.persistence.dataSavePending; },
-          get isNoteWindow() { return config.isNoteWindow; }, hasChanges: () => state.editor.activeNoteEditorHasChanges?.()
+          get focusedEditor() { return config.focusedEditor; }, hasChanges: () => state.editor.activeNoteEditorHasChanges?.()
         }, actions: { documentById: id => actions.documentById(id), documents: () => [...state.persistence.data.documents, ...(state.persistence.data.cardDocuments || [])], activeNotebooks: () => env.activeCardNotebooks(),
           escapeHtml: actions.escapeHtml, fileIcon: doc => env.noteFileIcon(doc), fileExtension: doc => env.noteFileExtension(doc),
           rememberWorkspace: options => actions.rememberOpenNotes?.(options),
           syncPageTabChrome: () => actions.syncPageTabChrome?.(),
-          pageTabItems: () => config.isNoteWindow ? [] : actions.workspacePageTabItems?.() || [],
-          orderWorkspaceTabs: items => config.isNoteWindow ? items : actions.orderWorkspaceTabs?.(items) || items,
-          reorderWorkspaceTabs: config.isNoteWindow ? null : (...args) => actions.reorderWorkspaceTabs(...args),
-          moveWorkspaceTab: config.isNoteWindow ? null : (...args) => actions.moveWorkspaceTab(...args),
-          closeWorkspaceGroup: config.isNoteWindow ? null : (...args) => actions.closeWorkspaceTabGroup(...args),
-          workspaceTabsPending: () => !config.isNoteWindow && Boolean(actions.workspaceTabActionPending?.()),
+          pageTabItems: () => config.focusedEditor ? [] : actions.workspacePageTabItems?.() || [],
+          orderWorkspaceTabs: items => config.focusedEditor ? items : actions.orderWorkspaceTabs?.(items) || items,
+          reorderWorkspaceTabs: config.focusedEditor ? null : (...args) => actions.reorderWorkspaceTabs(...args),
+          moveWorkspaceTab: config.focusedEditor ? null : (...args) => actions.moveWorkspaceTab(...args),
+          closeWorkspaceGroup: config.focusedEditor ? null : (...args) => actions.closeWorkspaceTabGroup(...args),
+          workspaceTabsPending: () => !config.focusedEditor && Boolean(actions.workspaceTabActionPending?.()),
           closeGroup: (...args) => env.closeNoteTabGroup(...args), closeTab: (...args) => env.closeNoteTab(...args), activate: id => env.activateNoteTab(id),
           requestNew: (...args) => actions.quickNewNote ? actions.quickNewNote(...args) : env.requestNewNoteFile(...args), shortcuts: { label: (...args) => env.MemoKeepShortcuts.label(...args), matches: (...args) => env.MemoKeepShortcuts.matches(...args) } } },
       storage: { desktop: config.desktop, localStorage: env.localStorage, storageKey: config.STORAGE_KEY, eventTarget: env.window },

@@ -1,4 +1,4 @@
-/* 等待和本轮完成（design/prototype/review-unified-20261109.md）：主窗口复习弹窗和快速复习窗口共用。 */
+/* 等待和本轮完成：主窗口复习弹窗和快速复习窗口共用。 */
 :root { --rv-again: #c8433a; --rv-hard: #b26a00; --rv-good: #2b6cc4; --rv-easy: #2e8b57; }
 html[data-appearance="dark"] { --rv-again: #f08a80; --rv-hard: #f2c46b; --rv-good: #8db8f5; --rv-easy: #6fcf97; }
 #reviewResultDialog { width: min(760px, 94vw); max-height: 90vh; padding: 0; border: 0; border-radius: 16px; background: var(--canvas, #fff); }

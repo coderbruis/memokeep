@@ -1,4 +1,4 @@
-// 计划：每日固定任务 + 临时任务 + 日历打卡（design/prototype/plan-checkin-20261108.md）。
+// 计划：每日固定任务 + 临时任务 + 日历打卡。
 // 纯函数：日期一律用本地日期字符串 YYYY-MM-DD，便于比较与存储。
 (function expose(root) {
   const pad = value => String(value).padStart(2, '0');

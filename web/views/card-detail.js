@@ -99,7 +99,7 @@
           row.remove();
         });
       }
-      // 要点记忆（design/prototype/memory-boost-20261112.md）：每条最近 5 次想起 / 没想起、想起率，最弱的标橙。
+      // 要点记忆：每条最近 5 次想起 / 没想起、想起率，最弱的标橙。
       const recall = root.MemoKeepPointRecall?.summary(card);
       if (recall) {
         const section = document.createElement('section'); section.className = 'card-detail-recall';

@@ -33,7 +33,7 @@
       config.$('#inlineMarkdownNoteForm').dataset.editorToken = session.editorToken;
       config.$('#inlineMarkdownNoteForm').dataset.documentId = session.document?.id || 'new';
       session.editorRoot = config.$('#inlineMarkdownNoteForm');
-      // 版本扩展（如 Pro 插件）可以在笔记工具栏上加自己的入口；社区版没有实现时什么也不做。
+      // 版本扩展可以在笔记工具栏上加自己的入口；社区版没有实现时什么也不做。
       actions.syncEditionNoteChrome?.(session.document?.id || null);
       const setEditorInitializing = initializing => {
         session.editorInitializing = initializing;
@@ -143,7 +143,7 @@
       session.disposeNoteTableResize = null;
       session.disposeNoteLinkPaste = null;
       session.disposeNoteModes = null;
-      session.disposeNoteScreenshot = null;
+      session.disposeEditionTools = null;
       session.disposeNoteCodeStyles = null;
       session.outlinePinned = session.richWorkspace.classList.contains('is-outline-pinned');
       session.outlineCloseTimer = null;
@@ -292,7 +292,7 @@
         session.disposeNoteTableResize?.();
         session.disposeNoteLinkPaste?.();
         session.disposeNoteModes?.();
-        session.disposeNoteScreenshot?.();
+        session.disposeEditionTools?.();
         session.disposeNoteCodeStyles?.();
         session.selectionCards?.dispose();
         session.backToTopButton.remove();
@@ -351,7 +351,7 @@
           get latestSnapshot() { return session.latestSnapshot; }, set latestSnapshot(value) { session.latestSnapshot = value; },
           get savedSnapshot() { return session.savedSnapshot; }, get diagram() { return session.noteMermaidEditor; }
         },
-        view: { titleInput: () => config.$('#inlineMarkdownNoteTitle'), notify: actions.showToast, updateTitle: actions.updateNoteWindowTitle,
+        view: { titleInput: () => config.$('#inlineMarkdownNoteTitle'), notify: actions.showToast, updateTitle: actions.updateEditorTitle,
           setSaveError: features.setSaveError, refreshSaveState: features.refreshSaveState },
         actions: { isCurrent: features.isCurrentEditor, capture: features.captureSnapshot,
           // 保存后同步知识点：要点删掉了，对应的复习卡片也删掉；要点改了，卡片内容跟着改。
@@ -773,46 +773,7 @@
         env.console.error('Failed to initialize note rich editor', error);
         if (features.isCurrentEditor()) actions.showToast(`富文本组件加载失败：${error.message}`, true);
       });
-      session.disposeNoteScreenshot = env.window.MemoKeepScreenshot?.mount({
-        platform: config.desktop,
-        runtime: env.MemoKeepRuntime.createRuntime({ features: env.MemoKeepFeatures, platform: config.desktop || {}, hasEntitlement: id => actions.isPluginEnabled?.(id) ?? true }),
-        notify: actions.showToast,
-        buttons: [config.$('#captureNoteScreenshot'), config.$('#captureCardScreenshot')],
-        isActive: () => features.isCurrentEditor() && !session.editorRoot.closest('.view')?.classList.contains('hidden')
-        && !session.editorRoot.closest('.view')?.classList.contains('note-reading')
-        && (session.editorMode === 'card' || Boolean(session.richEditor)) && !session.richEditorLoading,
-        getSelection: () => session.editorMode === 'note'
-        ? { ...(session.richEditor.getSelection() || session.lastRichSelection || { index: session.richEditor.getLength() - 1, length: 0 }) }
-        : { start: session.editor.selectionStart, end: session.editor.selectionEnd },
-        focus: selection => {
-          if (!features.isCurrentEditor()) return;
-          if (session.editorMode === 'note') { session.richEditor.focus(); session.richEditor.setSelection(selection.index, selection.length, 'silent'); }
-          else { session.editor.focus(); session.editor.setSelectionRange(selection.start, selection.end); }
-        },
-        insert: async (payload, selection) => {
-          const savedImage = await config.desktop.saveNoteImage(payload);
-          const ensureCurrentEditor = async () => {
-            if (features.isCurrentEditor()) return;
-            await actions.deleteUnreferencedNoteImageFiles([savedImage.id]);
-            throw new Error('当前笔记已切换，可粘贴已复制的截图');
-          };
-          await ensureCurrentEditor();
-          if (session.editorMode === 'note') {
-            session.richDraftImageIds.add(savedImage.id);
-            const preview = await config.desktop.readNoteImage(savedImage.id);
-            if (!preview?.dataUrl) throw new Error('图片保存后无法读取');
-            await ensureCurrentEditor();
-            const Delta = env.window.Quill.import('delta');
-            env.application.editor.factories.createQuillTransactions().insertScreenshot(session.richEditor, Delta, selection, preview.dataUrl,
-            { imageId: savedImage.id, imageName: savedImage.name, alt: savedImage.name });
-            features.markNoteChanged();
-          } else {
-            session.contextSelectionStart = selection.start;
-            session.contextSelectionEnd = selection.end;
-            features.insertImageReferences([savedImage]);
-          }
-        }
-      });
+      session.disposeEditionTools = actions.mountEditionTools?.(session, features);
       session.immersiveButton = config.$('#toggleCardImmersive');
       session.disposeNoteModes = env.bindNoteViewModes(session.editorRoot, session.immersiveButton, {
         setImmersive: features.setEditorImmersive,

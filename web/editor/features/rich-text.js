@@ -38,7 +38,7 @@
         .find(document => document.id === session.target?.id);
       try {
         let quote = typeof selectedText === 'string' ? selectedText : '';
-        // 制卡标记（design/prototype/note-card-marks-20261112.md）：记下这段原文在笔记里的位置。
+        // 制卡标记：记下这段原文在笔记里的位置。
         let anchorRange = selectedRange && selectedRange.length ? { ...selectedRange } : null;
         if (selectedText === undefined) {
           if (session.editorMode === 'note' && session.richEditor) {
@@ -626,7 +626,7 @@
         { id: 'mermaid', label: '图表 · Mermaid', group: '插入', icon: '◇', keywords: 'mermaid 图表 流程图 架构图 拓扑图 时序图 思维导图 类图 ER diagram flowchart architecture topology' },
         { id: 'clean', label: '清除格式', group: '其他', icon: 'Tx', keywords: '清除 格式 clean' }
       ];
-      // 可选扩展命令（如 Pro 的「表格 · 从截图识别」）：社区版没有扩展时为空。run(index) 在删除斜杠文字后调用。
+      // 可选扩展命令：社区版没有扩展时为空。run(index) 在删除斜杠文字后调用。
       const extensionSlashCommands = (enhancements.slashCommands?.(session.richEditor) || [])
         .filter(command => command && typeof command.id === 'string' && typeof command.run === 'function' && !slashCommands.some(item => item.id === command.id));
       const tableCommand = slashCommands.findIndex(command => command.id === 'table');
@@ -1096,8 +1096,8 @@
         if (action === 'selectTable') features.selectEntireTable(session.activeTableElement);
         else if (action === 'copySelectedTable' && session.selectedTableAxis?.axis === 'table') await features.copyRichTable(session.selectedTableAxis.table);
         else if (action === 'deleteSelectedTable' && session.selectedTableAxis?.axis === 'table') features.runFloatingTableAction('deleteTable');
-        else if (action === 'fitTableWidth') {
-          if (typeof env.fitNoteTableWidth === 'function') env.fitNoteTableWidth(session.richEditor, session.activeTableElement);
+        else if (Object.hasOwn(actions.tableActions || {}, action)) {
+          actions.tableActions[action](session.richEditor, session.activeTableElement);
           features.positionTableFloatingTools();
         }
         else if (action === 'selectRow') features.selectTableAxis(session.activeTableElement, 'row');

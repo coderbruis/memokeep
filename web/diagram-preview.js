@@ -68,7 +68,7 @@ function bindDiagramButtonTooltips() {
 }
 
 const DIAGRAM_FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
-// design/prototype/diagram-viewer-20261109.md: neutral nodes, four tinted group lanes.
+// neutral nodes, four tinted group lanes.
 const DIAGRAM_PALETTES = {
   light: { node: '#FFFFFF', nodeLine: '#C9D0DC', text: '#20232B', muted: '#5B6474', edge: '#8C95A5', label: '#FFFFFF',
     db: '#EEF3FE', dbLine: '#AFC1EC', diamond: '#FFF6E5', diamondLine: '#E3C37C',

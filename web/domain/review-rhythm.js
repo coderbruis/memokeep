@@ -1,4 +1,4 @@
-// 复习节奏（design/prototype/review-rhythm-20261124.html）：难题标记、混合章节、睡前回顾、段间休息。
+// 复习节奏：难题标记、混合章节、睡前回顾、段间休息。
 // card.hardMark = { at, source }：最近一次没答好（source：review 评分 / bedtime 睡前回顾 / mock 模拟面试 / dictation 拼写听写）。
 // 下次答好（评「记得 / 简单」且没漏要点）时清掉；带标记的卡在下一轮排在前面。
 (function expose(root) {

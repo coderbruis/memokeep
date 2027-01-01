@@ -39,7 +39,7 @@ fn free_edition_allows_three_writable_canvases() {
     let err = s.create_canvas("d", "d", 10, &FreeQuota);
     assert!(s.list_canvases(&FreeQuota).is_ok_and(|rows| rows.iter().all(|c| c.generation == 1)));
     assert!(matches!(err, Err(CanvasError::QuotaExceeded { limit: 3 })));
-    assert_eq!(err.map_err(|e| e.to_string()).err().as_deref(), Some("免费版可写 3 张画布，开通会员后不限数量"));
+    assert_eq!(err.map_err(|e| e.to_string()).err().as_deref(), Some("免费版可写 3 张画布"));
 
     // 删除一张释放名额。
     assert!(s.delete_canvas("b", 11).is_ok());
@@ -75,7 +75,7 @@ fn after_membership_ends_extra_canvases_become_read_only_but_stay_readable() {
     assert!(s.apply_ops("a", &[ElementOp::Add { element: stroke("a2", 0.0, 0.0) }], 22, &FreeQuota).is_ok());
     assert!(matches!(s.apply_ops("e", &[ElementOp::Add { element: stroke("e2", 0.0, 0.0) }], 23, &FreeQuota), Err(CanvasError::ReadOnly { .. })));
 
-    // 重新开通会员：全部可写。
+    // 解除配额限制：全部可写。
     assert!(s.apply_ops("e", &[ElementOp::Add { element: stroke("e2", 0.0, 0.0) }], 24, &Unlimited).is_ok());
 }
 

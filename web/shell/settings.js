@@ -28,7 +28,7 @@
     }
 
     function renderSettings() {
-      actions.renderFreeReviewSettings?.();
+      actions.renderEditionSettings?.();
       actions.renderNoteEditingSettings();
       renderReviewSchedule();
       const fast=config.$('#fastReviewEnabled');if(fast)fast.checked=Boolean(state.persistence.data.settings.fastReview);
@@ -55,7 +55,6 @@
       }
       storagePath.textContent = env.application.state.settings.current.knowledgeStoragePath
         || (config.desktop?.markdownPublishing ? '未开启。选一个文件夹，保存笔记后同步写一份 Markdown 到那里' : state.shell.localDataPath);
-      config.$('#knowledgeSyncHint').textContent = ''; config.$('#knowledgeSyncHint').hidden = true;
       actions.renderSidebarFooterStatus?.();
       config.$('#dataSummary').textContent = `${env.application.state.knowledge.libraries.length} 个知识库 · ${env.application.state.knowledge.documents.length} 篇笔记 · ${env.application.state.cards.all.length} 张卡片 · ${env.application.state.memos.all.length} 条备忘录`;
     }
@@ -134,7 +133,7 @@
         actions.showToast('已撤销上次恢复');
       }catch(error){actions.showToast(error.message,true)}
     }
-    // 复习时先作答（design/prototype/memory-boost-20261112.md），默认打开。
+    // 复习时先作答，默认打开。
     async function setAnswerFirst(enabled) {
       const previous=state.persistence.data.settings.answerFirst!==false;
       try{await env.application.persistence.transact(data=>{data.settings.answerFirst=Boolean(enabled)});actions.renderSettings()}
@@ -145,7 +144,7 @@
       try{await env.application.persistence.transact(data=>{change(data.settings)});actions.renderSettings()}
       catch(error){actions.showToast(error.message||'没有保存成功',true);actions.renderSettings()}
     }
-    // 复习间隔（design/prototype/review-intervals-20261113.html 方案 A）：照着复习时的四个评分按钮，每个下面选一个时间；改完就保存。
+    // 复习间隔：照着复习时的四个评分按钮，每个下面选一个时间；改完就保存。
     const scheduleUi=()=>({again:config.$('#reviewAgain'),hard:config.$('#reviewHard'),good:config.$('#reviewGood'),easy:config.$('#reviewEasy'),retention:config.$('#reviewRetention'),pace:config.$('#reviewPaceHint'),maximum:config.$('#reviewMaximumInterval'),reset:config.$('#reviewScheduleReset')});
     const paceHints={0.85:'复习少一些，到期时大约还记得 85%。',0.9:'到期时大约还记得 90%。',0.95:'复习多一些，到期时大约还记得 95%。'};
     const stepMinutes=step=>Number.parseInt(step,10)*({m:1,h:60,d:1440})[step.slice(-1)];

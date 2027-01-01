@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const domino = require('@mixmark-io/domino');
 
-// The outline follows reading (design/prototype/outline-follow-20261126.html, version A): the current
+// The outline follows reading: the current
 // section is the last heading above the reading line, a quarter down the visible area under the toolbar.
 const NOTE = [[1, '总览'], [2, '一、基础'], [3, '甲'], [3, '乙'], [2, '二、进阶'], [3, '丙'], [3, '丁']];
 

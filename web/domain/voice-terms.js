@@ -1,4 +1,4 @@
-// 语音作答的术语纠正（design/prototype/voice-terms-20261111.md）：识别前给提示词，识别后按词库把误识别换回术语，
+// 语音作答的术语纠正：识别前给提示词，识别后按词库把误识别换回术语，
 // 改字时学会新的读法，对照时别名也算说中。全部本地计算。
 (function expose(root) {
   // 内置词库：「术语|常见误识别（逗号分隔）」。误识别至少 2 个字，避免常用中文词。
@@ -178,7 +178,7 @@ Gateway|给特委,gate way
   const latin = /[A-Za-z0-9]/;
   const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  // ---------- 词库（design/prototype/voice-term-packs-20261111.md） ----------
+  // ---------- 词库 ----------
   // 我的词库（settings.voiceTerms）+ 内置词库（IT 技术 + voice-term-packs.js）+ 自己新建的词库（settings.voicePacks.custom）。
   // settings.voicePacks = { enabled: [id], order: [id], custom: [{ id, name, terms: [{ term, aliases }] }] }。
   const MINE = 'mine', DEFAULT_ENABLED = Object.freeze(['mine', 'it']);

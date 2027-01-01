@@ -1,4 +1,4 @@
-/* 记忆卡片 › 主题看板 / 主题详情（design/prototype/card-topics-20261112.md）。 */
+/* 记忆卡片 › 主题看板 / 主题详情。 */
 :root { --ct-1: #3e63dd; --ct-2: #8e4ec6; --ct-3: #12a594; --ct-4: #e5484d; --ct-5: #f76b15; --ct-6: #0090ff;
   --ct-due: #b26a00; --ct-weak: #c8433a; --ct-weak-soft: #fcebea; --ct-good: #2e8b57; --ct-new: #3e63dd; --ct-learn: #e0a63a; }
 html[data-appearance="dark"] { --ct-1: #849dff; --ct-2: #bf7af0; --ct-3: #0bd8b6; --ct-4: #ff6369; --ct-5: #ff8b3e; --ct-6: #70b8ff;

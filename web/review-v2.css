@@ -1,4 +1,4 @@
-/* 复习弹窗 v2（design/prototype/review-unified-20261109.md）。
+/* 复习弹窗 v2。
    旧样式分散在 styles / enhancements / product-design / review-presentation，这里用 html #reviewDialog.rv2 统一覆盖。 */
 html #reviewDialog.rv2 { --rv-again: #c8433a; --rv-hard: #b26a00; --rv-good: #2b6cc4; --rv-easy: #2e8b57;
   --review-frame-width: min(760px, 92vw); border: 0; border-radius: 16px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(20 24 32 / 22%); }

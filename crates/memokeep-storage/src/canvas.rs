@@ -3,7 +3,7 @@
 //! - 画布写入频繁、体积大，单独成库，不与笔记、卡片等业务库抢写锁。
 //! - 元素按行存储，R*Tree 空间索引按视口取可见元素；索引是本机派生数据，不同步。
 //! - 一批元素操作在一个事务里提交（调用方负责攒批，例如每 150 ms 或 32 条）。重放同一批操作结果不变。
-//! - 可写画布数量由 [`CanvasQuota`] 决定：社区版默认 3 张，Pro 在权益校验通过后注入不限数量的实现。
+//! - 可写画布数量由 [`CanvasQuota`] 决定：社区版默认 3 张，宿主可按需注入不限数量的实现。
 //!   已有画布永远可以查看、导出、删除，限制只作用于「继续写」。
 //! - 为以后的同步预留身份（v3）：
 //!   - 库可绑定一个工作空间（[`CanvasStore::bind_workspace`]），绑定后不能被别的工作空间打开。
@@ -35,7 +35,7 @@ pub enum CanvasError {
     Sql(#[from] rusqlite::Error),
     #[error("画布数据库版本不受支持：{0}")]
     UnsupportedSchema(i64),
-    #[error("免费版可写 {limit} 张画布，开通会员后不限数量")]
+    #[error("免费版可写 {limit} 张画布")]
     QuotaExceeded { limit: usize },
     #[error("这张画布当前为只读：免费版可写 {limit} 张画布")]
     ReadOnly { limit: usize },
@@ -186,7 +186,7 @@ impl CanvasLayout {
 /// 画布名称的最大字数。
 pub const CANVAS_TITLE_MAX: usize = 80;
 
-/// 可写画布数量的来源。core 只提供免费版实现；Pro 在权益校验通过后提供不限数量的实现。
+/// 可写画布数量的来源。core 只提供免费版实现；宿主可按需提供不限数量的实现。
 pub trait CanvasQuota {
     /// `None` 表示不限数量。
     fn writable_limit(&self) -> Option<usize>;
@@ -652,7 +652,7 @@ impl CanvasStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// 新建画布。可写画布已满时拒绝，并提示开通会员。
+    /// 新建画布。可写画布已满时拒绝，并提示数量限制。
     pub fn create_canvas(&mut self, canvas_id: &str, title: &str, now: i64, quota: &dyn CanvasQuota) -> Result<(), CanvasError> {
         self.create_canvas_with_paper(canvas_id, title, None, now, quota)
     }

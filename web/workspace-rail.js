@@ -1,16 +1,15 @@
 // 侧栏左边的图标栏：笔记 / 画布 / 记忆三个固定分区，下面是插件区（内置的提醒 + 已启用的插件）。
-// 原型 design/prototype/sidebar-nav-c-20261208.html（方案 C）。
 // 图标栏只负责切换右边面板显示哪一组；打开页面仍交给面板里原来的按钮，事件和状态不另写一套。
 (function workspaceRail() {
   const PANE_KEY = 'memokeep-sidebar-pane';
-  // 插件多了以后图标栏只放固定的几个，其余收进「全部」面板（design/prototype/plugin-overflow-20261208.html 方案 A）。
+  // 插件多了以后图标栏只放固定的几个，其余收进「全部」面板。
   const PINNED_KEY = 'memokeep-rail-pinned';
   const DEFAULT_PINNED = 4;
   const PANES = { notes: '笔记', canvas: '画布', memory: '记忆', plugins: '插件', settings: '设置' };
   const VIEW_PANES = { start: 'notes', libraries: 'notes', favorites: 'notes', home: 'memory', cards: 'memory', plans: 'memory', learning: 'memory', memos: 'plugins', canvas: 'canvas', settings: 'settings' };
 
   function init() {
-    if (document.documentElement.classList.contains('note-window')) return;
+    if (document.documentElement.classList.contains('editor-only')) return;
     const shell = document.querySelector('.shell'), header = shell?.querySelector(':scope > header'), rail = header?.querySelector('#workspaceRail');
     if (!rail) return;
     const title = document.querySelector('#workspacePaneTitle'), actions = document.querySelector('#workspacePaneActions');
@@ -34,7 +33,7 @@
       else shell.classList.remove('sidebar-collapsed');
     }
 
-    // 面板第一行：定位当前笔记、展开全部目录（design/prototype/sidebar-head-20261208.html 方案 A）。
+    // 面板第一行：定位当前笔记、展开全部目录。
     // 按钮就是原来「笔记」标题右边那一组，挪到这一行，事件和状态不变；新建按钮隐藏，新建走首页和知识库里的入口。
     const noteActions = header.querySelector('#sidebarNotesHeading .sidebar-action-bar');
     if (noteActions && actions) { noteActions.dataset.paneActions = 'notes'; actions.prepend(noteActions); }
@@ -127,11 +126,11 @@
         const labelSpan = document.createElement('span');
         labelSpan.textContent = label;
         btn.append(labelSpan);
-        const proBadge = src.querySelector('.ds-pro');
-        if (proBadge) {
+        const sourceBadge = src.querySelector('[data-settings-badge]');
+        if (sourceBadge) {
           const badge = document.createElement('span');
-          badge.className = 'settings-rail-pro';
-          badge.textContent = proBadge.textContent.trim();
+          badge.className = 'settings-rail-badge';
+          badge.textContent = sourceBadge.textContent.trim();
           btn.append(badge);
         }
         btn.onclick = () => src.click();
@@ -328,7 +327,7 @@
         pin.type = 'button'; pin.className = 'workspace-rail-tile-pin'; pin.dataset.launchPin = view;
         pin.title = pinned.has(view) ? `从图标栏取消固定「${name}」` : `把「${name}」固定到图标栏`;
         pin.setAttribute('aria-label', pin.title); pin.setAttribute('aria-pressed', String(pinned.has(view)));
-        // 方案 B（design/prototype/plugin-pin-20261209.html）：图标右下角的小圆点，已固定是实心勾，没固定的移上去露出 ＋。
+        // 方案 B：图标右下角的小圆点，已固定是实心勾，没固定的移上去露出 ＋。
         pin.innerHTML = pinned.has(view) ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>';
         tile.append(open, pin);
         return tile;

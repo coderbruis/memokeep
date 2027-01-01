@@ -62,7 +62,7 @@
       features.positionOutlineHoverTarget();
     };
 
-    // 大纲高亮「当前章节」（design/prototype/outline-follow-20261126.html，A 版）：
+    // 大纲高亮「当前章节」：
     // 正文滚动时，最后一个越过阅读线（可见区域上方 1/4）的标题就是当前章节；光标移动时按光标所在的标题。
     // 当前项浅底蓝字，所属的上级标题字色加深（.trail）；当前项快移出大纲可见范围时，大纲跟着滚。
     const outlineHeadings = () => session.outlineRendered?.nodes

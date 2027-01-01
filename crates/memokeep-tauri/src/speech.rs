@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
@@ -34,9 +33,21 @@ impl Serialize for SpeechError {
     }
 }
 
+pub type SpeechCompletion = Box<dyn FnOnce() -> Option<Value> + Send>;
+
+/// Only the native host can supply helper options, commands and completion events.
+pub trait SpeechExtension: Send + Sync {
+    fn configure(
+        &self,
+        command: &mut Command,
+        options: Value,
+    ) -> Result<Option<SpeechCompletion>, SpeechError>;
+    fn control(&self, action: &str) -> Option<&'static [u8]>;
+}
+
 pub struct DesktopSpeech {
     name: &'static str,
-    advanced: bool,
+    extension: Option<Box<dyn SpeechExtension>>,
     current: Mutex<Option<Session>>,
 }
 
@@ -47,12 +58,17 @@ struct Session {
 }
 
 impl DesktopSpeech {
-    pub fn new(name: &'static str, advanced: bool) -> Self {
+    pub fn new(name: &'static str) -> Self {
         Self {
             name,
-            advanced,
+            extension: None,
             current: Mutex::new(None),
         }
+    }
+
+    pub fn with_extension(mut self, extension: impl SpeechExtension + 'static) -> Self {
+        self.extension = Some(Box::new(extension));
+        self
     }
 
     fn executable(&self) -> Result<PathBuf, SpeechError> {
@@ -99,9 +115,8 @@ fn locale(value: &str) -> &str {
 pub(crate) struct Options {
     locale: String,
     on_device: Option<bool>,
-    detail: bool,
-    max_minutes: Option<u8>,
-    record_audio: bool,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 #[tauri::command]
@@ -148,7 +163,7 @@ pub(crate) async fn speech_start<R: Runtime>(
     if id.is_empty()
         || id.len() > 128
         || id.contains(char::is_control)
-        || options.detail && !host.advanced
+        || !options.extra.is_empty() && host.extension.is_none()
     {
         return Err(SpeechError::Invalid);
     }
@@ -165,23 +180,9 @@ pub(crate) async fn speech_start<R: Runtime>(
     if options.on_device == Some(false) {
         command.arg("--allow-server");
     }
-    if options.detail {
-        command.args([
-            "--detail",
-            "--max-minutes",
-            &options.max_minutes.unwrap_or(10).clamp(1, 10).to_string(),
-        ]);
-    }
-    let recording = if options.detail && options.record_audio {
-        let directory = tempfile::Builder::new()
-            .prefix("memokeep-voice-")
-            .tempdir()?;
-        command
-            .arg("--record-to")
-            .arg(directory.path().join("recording.caf"));
-        Some(directory)
-    } else {
-        None
+    let mut completion = match &host.extension {
+        Some(extension) => extension.configure(&mut command, Value::Object(options.extra))?,
+        None => None,
     };
     command
         .stdin(Stdio::piped())
@@ -228,11 +229,11 @@ pub(crate) async fn speech_start<R: Runtime>(
                 Some("final" | "error" | "cancelled")
             );
             if terminal && !settled && event.get("type").and_then(Value::as_str) == Some("final") {
-                if let Some(encoded) = recording
-                    .as_ref()
-                    .and_then(|folder| recording_data(folder.path()))
+                if let Some(Value::Object(mut extra)) =
+                    completion.take().and_then(|finish| finish())
                 {
-                    let _ = window.emit_to(window.label(), EVENT, json!({"type": "recording-audio", "session": session_id, "encoded": encoded}));
+                    extra.insert("session".into(), json!(session_id));
+                    let _ = window.emit_to(window.label(), EVENT, extra);
                 }
             }
             settled |= terminal;
@@ -260,62 +261,28 @@ pub(crate) async fn speech_start<R: Runtime>(
     Ok(json!({"ok": true, "session": id}))
 }
 
-fn recording_data(directory: &std::path::Path) -> Option<String> {
-    let source = directory.join("recording.caf");
-    let encoded = directory.join("recording.m4a");
-    if !source.is_file() {
-        return None;
-    }
-    // Finish encoding after dropping the mic tap, using the system file converter.
-    let status = Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", "aac", "-c", "1", "-b", "64000"])
-        .arg(source)
-        .arg(&encoded)
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
-    if !status.success() {
-        return None;
-    }
-    let length = encoded.metadata().ok()?.len();
-    if length == 0 || length > 100 * 1024 * 1024 {
-        return None;
-    }
-    std::fs::read(encoded)
-        .ok()
-        .map(|bytes| STANDARD.encode(bytes))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Control {
-    Stop,
-    Cancel,
-    Pause,
-    Resume,
-}
-
 #[tauri::command]
 pub(crate) fn speech_control<R: Runtime>(
     window: WebviewWindow<R>,
     host: State<'_, DesktopSpeech>,
-    action: Control,
+    action: String,
 ) -> Result<bool, SpeechError> {
     let mut active = host.current.lock().map_err(|_| SpeechError::Busy)?;
     let Some(session) = active.as_mut().filter(|item| item.owner == window.label()) else {
         return Ok(false);
     };
-    let input: &[u8] = match action {
-        Control::Stop => b"stop\n",
-        Control::Cancel => {
+    let input: &[u8] = match action.as_str() {
+        "stop" => b"stop\n",
+        "cancel" => {
             if let Some(session) = active.take() {
                 terminate(session, false);
             }
             return Ok(true);
         }
-        Control::Pause if host.advanced => b"pause\n",
-        Control::Resume if host.advanced => b"resume\n",
-        _ => return Ok(false),
+        other => match host.extension.as_ref().and_then(|ext| ext.control(other)) {
+            Some(input) => input,
+            None => return Ok(false),
+        },
     };
     Ok(session.input.write_all(input).is_ok())
 }

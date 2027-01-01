@@ -99,7 +99,7 @@ test('Cmd+Shift+V pastes plain text read by the desktop host', async () => {
   assert.deepEqual(f.ops(), [{ insert: '正文第一行\n第二行\n' }]);
 });
 
-// WKWebView has no native Cmd+Shift+V; plain inputs (memo title, AI input, search) get it from the shared fallback.
+// WKWebView has no native Cmd+Shift+V; plain inputs (memo title, search) get it from the shared fallback.
 test('Cmd+Shift+V in a plain input pastes one line of host text; the Quill editor is not pasted twice', async () => {
   const f = fixture([{ insert: '正文\n' }]), doc = f.window.document;
   let hostReads = 0;

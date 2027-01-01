@@ -1,6 +1,6 @@
-// 要点记忆（design/prototype/memory-boost-20261112.md）：多要点卡片逐条记录「想起 / 没想起」。
+// 要点记忆：多要点卡片逐条记录「想起 / 没想起」。
 // card.pointRecall = { items: [{ k, t, h }] }：k 是归一后的要点文字，t 是原文，h 是最近 5 次结果（'y' 想起 / 'n' 没想起，旧 → 新）。
-// 判断项（design/prototype/check-items-20261112.md）：只有列表项（- • * 1. 1、 1） (1)）才逐条判断，普通行是说明 / 引子，只显示。
+// 判断项：只有列表项（- • * 1. 1、 1） (1)）才逐条判断，普通行是说明 / 引子，只显示。
 (function expose(root) {
   const HISTORY = 5, WEAK_MISSES = 2, GRADE_MIN_POINTS = 3, GRADE_MIN_ITEMS = 2, LONG_ANSWER = 120;
   // 「1.5 倍」「1.1 小节」不算列表项：点号后面不能紧跟数字。

@@ -3,7 +3,7 @@
 //! - 一个入口 [`mk_canvas_call`]：请求、结果都是 JSON，笔画二进制用 base64，和桌面 Tauri 命令的格式一致。
 //! - 任何错误（包括 Rust panic）都变成 `{"ok":false,"code","message"}` 返回，不让 App 崩溃。
 //! - 同一路径的库只打开一次，之后复用连接；调用方（原生层）在后台串行队列里调用。
-//! - 可写画布数量默认按免费版；只有原生层校验 Pro 权益后能调用 [`mk_canvas_set_unlimited`] 放开，网页改不了。
+//! - 可写画布数量默认按免费版；只有原生层确认配额后能调用 [`mk_canvas_set_unlimited`] 放开，网页改不了。
 //!
 //! 请求（`op` 字段）：
 //! - `list` → `CanvasInfo[]`

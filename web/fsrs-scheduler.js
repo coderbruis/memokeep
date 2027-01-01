@@ -3,7 +3,7 @@ const MemoScheduler = (() => {
   const lib = typeof module !== 'undefined' && module.exports ? require('ts-fsrs') : FSRS;
   const version = 'fsrs-6/ts-fsrs-5.4.2';
   const DAY = 86400000;
-  // 可以在设置里改的四项（design/prototype/review-intervals-20261113.md）；其余参数固定。
+  // 可以在设置里改的四项；其余参数固定。
   const defaults = Object.freeze({ retention: 0.9, learningSteps: Object.freeze(['1m', '10m']), relearningSteps: Object.freeze(['10m']), maximumInterval: 36500,
     // 新卡片第一次评「有点难」「很简单」隔多久；null 表示交给算法（有点难取忘记和记住的中间，很简单随记住率）。
     hardMinutes: null, easyDays: null });

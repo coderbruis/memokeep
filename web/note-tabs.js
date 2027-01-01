@@ -77,7 +77,7 @@ async function closeNoteTab(id, batch = false) {
     applicationShell.config.$('#noteTabsBar [aria-selected="true"]')?.focus({ preventScroll: true });
     applicationShell.actions.renderSidebarKnowledgeTree();
   }
-  else { applicationShell.actions.renderLibraries(); applicationShell.actions.renderSidebarKnowledgeTree(); applicationShell.actions.updateNoteWindowTitle(); }
+  else { applicationShell.actions.renderLibraries(); applicationShell.actions.renderSidebarKnowledgeTree(); applicationShell.actions.updateEditorTitle?.(); }
   return true;
 }
 
