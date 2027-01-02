@@ -4,6 +4,8 @@
 (function (global) {
   'use strict';
 
+  const INCREMENTAL_PREVIEW = true;
+
   function createInkClient(worker) {
     let nextId = 0;
     const pending = new Map();
@@ -27,11 +29,49 @@
       const id = ++nextId;
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        worker.postMessage({ id, request }, transfer);
+        try { worker.postMessage({ id, request }, transfer); }
+        catch (error) { pending.delete(id); reject(error); }
       });
     }
 
+    // 编辑器每笔只发一个在途请求，raw 只追加、不转移。以已确认的标量数为偏移。
+    function createPreviewStream(style, gain, stabilization, minDistance) {
+      const session = ++nextId;
+      const options = { style, gain, stabilization, minDistance };
+      let offset = 0, closed = false, fallback = false;
+      const fullPreview = points => call({ op: 'preview', ...options, points }, [points.buffer]).then(r => r.polygon);
+      return {
+        async append(raw) {
+          if (closed) return;
+          const end = raw.length;
+          if (fallback) return fullPreview(Float64Array.from(raw));
+          const points = new Float64Array(end - offset);
+          for (let i = offset; i < end; i++) points[i - offset] = raw[i];
+          let reply;
+          try { reply = await call({ op: 'previewAppend', ...options, session, offset, points }, [points.buffer]); }
+          catch (error) { fallback = true; throw error; }
+          if (closed) return;
+          if (!reply.reset) {
+            offset = end;
+            return reply.polygon;
+          }
+          // Worker 被重建、共享客户端切换笔画或缓存超限。只重发本次快照，不混入新到的点。
+          fallback = true;
+          const full = new Float64Array(end);
+          for (let i = 0; i < end; i++) full[i] = raw[i];
+          return fullPreview(full);
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          try { worker.postMessage({ request: { op: 'closePreview', session } }); }
+          catch { /* Worker 已退出时，释放缓存不能阻止抬笔写入草稿。 */ }
+        },
+      };
+    }
+
     return {
+      createPreviewStream: INCREMENTAL_PREVIEW ? createPreviewStream : null,
       /** 书写中的轮廓：压力灵敏度（gain，1 为不变）+ 防抖（0–1）+ 轮廓。 */
       preview: (style, points, gain, stabilization, minDistance = 0.25) => call({ op: 'preview', style, points, gain, stabilization, minDistance }, Array.isArray(points) ? points.map(p => p.buffer) : [points.buffer]).then(r => r.polygon),
       /** 抬笔提交，返回一笔或多笔 { bytes, bounds }。 */

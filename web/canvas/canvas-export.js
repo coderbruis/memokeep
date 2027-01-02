@@ -174,11 +174,12 @@
         ctx.lineWidth = t.outline;
         ctx.lineJoin = 'round';
       }
-      const draw = (text, x) => {
+      const draw = (text, x, font) => {
+        if (font && ctx.font !== font) ctx.font = font;
         ctx.fillText(text, x, 0);
         if (t.outline) ctx.strokeText(text, x, 0);
       };
-      if (t.offsets) Array.from(n.note.text).forEach((ch, i) => draw(ch, t.offsets[i]));
+      if (t.offsets) Array.from(n.note.text).forEach((ch, i) => draw(ch, t.offsets[i], t.fonts?.[i]));
       else draw(n.note.text, 0);
       ctx.restore();
       return;
@@ -265,6 +266,12 @@
       const matrix = t.matrix ? ' matrix(' + t.matrix.join(' ') + ')' : '';
       const features = t.variant ? ' style="font-feature-settings:&quot;calt&quot; 1,&quot;salt&quot; ' + t.variant + '"' : '';
       const outline = t.outline ? ' stroke="' + esc(n.note.foreground) + '" stroke-width="' + t.outline + '" stroke-linejoin="round"' : '';
+      if (t.offsets && t.families) {
+        const spans = Array.from(n.note.text).map((ch, i) =>
+          `<tspan x="${t.offsets[i]}" font-family="${esc(t.families[i])}">${esc(ch)}</tspan>`
+        ).join('');
+        return `<text xml:lang="${lang}" transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})${matrix}"${features}${outline} font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${spans}</text>`;
+      }
       const positions = t.offsets ? ` x="${t.offsets.join(' ')}"` : '';
       return `<text xml:lang="${lang}"${positions} transform="translate(${num(n.x + t.x - f.x)} ${num(n.y + t.y - f.y)}) scale(${t.scale})${matrix}"${features}${outline} font-family="${esc(t.family)}" font-size="100" font-weight="${t.weight}" fill="${esc(n.note.foreground)}">${esc(n.note.text)}</text>`;
     }

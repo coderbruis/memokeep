@@ -13,6 +13,6 @@ pub mod outline;
 
 pub use codec::{decode, encode, quantize, InkError, FORMAT_VERSION};
 pub use geometry::{adjust_pressure, bounds, erase, hit_test, max_radius, prepare_for_commit, radius, ToolStyle};
-pub use input::{apply_contrast, shape_art_tip, shape_input, shape_tip, stabilize, streamline};
+pub use input::{apply_contrast, shape_art_tip, shape_input, shape_pen_input, shape_pen_tip, shape_tip, stabilize, streamline, PenInput};
 pub use model::{InkPoint, Nib, Rect, Stroke, Tool, COORD_SCALE, MAX_POINTS, WIDTH_SCALE};
 pub use outline::outline;

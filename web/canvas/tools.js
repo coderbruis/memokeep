@@ -47,12 +47,18 @@
     [TOOL.CRAYON]: { alpha: 0.92, grain: 1 },
   };
 
+  // 仅随新笔的草稿保留；各项可独立回退。灵动笔与普通钢笔共用工具编号，按笔型键区分。
+  const penInput = {
+    fountain: Object.freeze({ softStart: true, adaptive: true, pressure: true }),
+    calligraphy: Object.freeze({ adaptive: true, pressure: true }),
+  };
   /** 当前笔的设置 → 笔画属性（写进格式）、压力灵敏度与防抖（输入阶段处理）。 */
   function penStyle(type, settings, color, input = {}) {
     const flat = settings.flat >= 0.02;
     return {
       style: {
         tool: type.tool,
+        ...(penInput[type.key] ? { penInput: penInput[type.key] } : {}),
         ...(type.def.speed != null ? { speed: settings.speed ?? type.def.speed } : {}),
         ...(type.def.sharpness != null ? { sharpness: settings.sharpness ?? type.def.sharpness } : {}),
         ...(settings.streamline ? { streamline: settings.streamline } : {}),

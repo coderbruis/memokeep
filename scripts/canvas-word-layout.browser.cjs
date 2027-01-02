@@ -1,5 +1,64 @@
 const canvasBrowserTest = require('./canvas-browser-fixture.cjs');
 
+canvasBrowserTest('数字和键盘符号按真实墨迹排版，局部擦除、重开和导出的字形一致', async () => {
+  const C = window.MemoKeepCanvas;
+  const check = (ok, msg) => { if (!ok) throw Error(msg); };
+  const source = [0, 1].map(i => ({ payload: new Uint8Array(32), z: String(i),
+    bounds: { minX: 10 + i * 36, minY: 10, maxX: 40 + i * 36, maxY: 90 } }));
+  const make = (text, w, h = 80, size = 80) => {
+    const { element } = C.makeWordEntry(source, { x: 10, y: 10, w, h }, {
+      text, font: 'zhimangxing', size, bold: true, color: 0x111111ff, style: { weight: 680, outline: 2 },
+    });
+    return { element, note: C.readNote(element) };
+  };
+  const digits = make('12', 72);
+  await C.loadWordFont(digits.note);
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  function painted(entry) {
+    ctx.clearRect(0, 0, 150, 110);
+    C.paintLayerNote(ctx, entry);
+    const data = ctx.getImageData(0, 0, 150, 110).data;
+    let l = 150, r = 0, t = 110, b = 0;
+    for (let i = 0; i < data.length / 4; i++) {
+      if (data[4 * i + 3] < 32) continue;
+      l = Math.min(l, i % 150); r = Math.max(r, i % 150 + 1);
+      t = Math.min(t, Math.floor(i / 150)); b = Math.floor(i / 150) + 1;
+    }
+    const box = C.wordBounds(entry);
+    check(r > l && Math.abs(box.minX - l) < 3 && Math.abs(box.maxX - r) < 3 &&
+      Math.abs(box.minY - t) < 3 && Math.abs(box.maxY - b) < 3, '显示与擦除范围不符 ' + entry.note.text);
+    return { l, r, t, b, w: r - l, h: b - t };
+  }
+  for (const entry of [make('1', 28), make('2', 43), make('11', 58), digits, make('13', 72)]) {
+    const layout = C.wordLayout(entry.note), ink = painted(entry);
+    check(layout.weight === 400 && layout.outline > 0 && layout.outline < 1, '合成粗体或描边过重');
+    check(ink.h > 74 && ink.b <= 92, '窄数字被压矮或偏离基线 ' + entry.note.text);
+  }
+  for (let i = 33; i <= 126; i++) {
+    const ch = String.fromCharCode(i);
+    if (/[a-z0-9]/i.test(ch)) continue;
+    const ink = painted(make(ch, 60, 54));
+    check(Math.abs(ink.l + ink.r - 80) < 5 && Math.abs(ink.t + ink.b - 74) < 5, ch + ' 没按墨迹居中');
+  }
+  check(painted(make('-', 44, 8, 8)).w > 24, '无行高参考时横线缩成点');
+  check(painted(make('.', 34, 36)).h < 20, '句点被放大到整行');
+  const formula = make('1+2', 124);
+  const before = C.wordLayout(formula.note);
+  const parts = C.eraseWord(formula, b => b.minX < 20 && b.maxX > 20);
+  const entry = { element: parts[0].element, note: C.readNote(parts[0].element) };
+  const after = C.wordLayout(entry.note);
+  check(entry.note.text === '+2' && after.family === C.wordFont('wenkai-lite') &&
+    after.scale === before.scale && after.weight === before.weight, '数字分段重开后变形');
+  const data = await C.collectStrokes({ queryViewport: async () => [entry.element] });
+  const svg = C.toSvg(data);
+  check(svg.includes('LXGW WenKai Lite') && svg.includes('font-weight="400"') &&
+    svg.includes(' x="' + after.offsets.join(' ') + '"'), 'SVG 字体或字距不一致');
+  const n = digits.note;
+  check(C.wordLayout({ ...n, handwriting: { font: 'zhimangxing' } }).weight === 600, '旧版粗体被改写');
+  check(C.wordLayout({ ...n, handwriting: { ...n.handwriting, font: 'serif' } }).family === C.wordFont('serif'),
+    '用户选定的衬线体被覆盖');
+});
+
 canvasBrowserTest('窄屏美化标签跟随选框并避让边缘，迟到的结果不清理新标签', async () => {
   const C = window.MemoKeepCanvas, root = document.querySelector('#board');
   const store = C.createMemoryCanvasStore(), ink = C.canvasInk(), canvasId = 'word-tag';
@@ -351,6 +410,52 @@ canvasBrowserTest('单字候选、覆盖重写、涂抹删除均独立撤销，�
   } finally { editor.destroy(); }
 });
 
+canvasBrowserTest('分两次美化的单字与紧写词重开后仍同高同底，导出保持行高', async () => {
+  const C = window.MemoKeepCanvas, root = document.querySelector('#board');
+  const store = C.createMemoryCanvasStore(), canvasId = 'continue-writing';
+  const paper = { ...C.DEFAULT_PAPER, kind: 'lines', spacing: 40 };
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const text = ['字', '大小'];
+  store.recognizeHandwriting = async () => ({ text: text.shift(), confidence: 1 });
+  localStorage.setItem('memokeep.canvas.pens', JSON.stringify({ natural: {
+    auto: true, uniform: true, language: 'zh', font: 'wenkai-lite', snap: 80,
+  } }));
+  await store.createCanvas(canvasId, '续写字号', paper);
+  const opts = { store, ink: C.canvasInk(), canvasId, paper };
+  let editor = C.mountCanvasEditor(root, opts);
+  const rows = async () => {
+    check((await editor.flush()).success, '保存失败');
+    const all = await store.queryViewport(canvasId, { minX:-1000, minY:-1000, maxX:2000, maxY:2000 });
+    return all.sort((a,b) => a.bounds.minX - b.bounds.minX);
+  };
+  const draw = (x, y, w, h) => {
+    for (const [type, dx, dy] of [['down',0,0], ['move',w,h/2], ['up',0,h]]) {
+      root.querySelector('.mkc-wet').dispatchEvent(new PointerEvent('pointer' + type, {
+        pointerType:'pen', pointerId:2, clientX:x+dx, clientY:y+dy, pressure:.5, bubbles:true, buttons:type === 'up' ? 0 : 1,
+      }));
+    }
+  };
+  try {
+    await rows();
+    draw(310, 300, 27, 28);
+    const [first] = await rows();
+    check(C.readNote(first)?.text === '字', '第一批未独立保存');
+    editor.destroy();
+    editor = C.mountCanvasEditor(root, opts);
+    for (let i = 0; i < 90 && !root.querySelector('.mkc-note-word'); i++) await new Promise(requestAnimationFrame);
+    check(root.querySelector('.mkc-note-word'), '重开后未加载前段文字');
+    draw(346, 291, 34, 47);
+    const all = await rows();
+    check(all.length === 2 && all[0].elementId === first.elementId && C.readNote(all[1])?.text === '大小', '续写误改了前文');
+    const entries = all.map(element => ({ element, note: C.readNote(element) }));
+    await Promise.all(entries.map(e => C.loadWordFont(e.note)));
+    const [a,b] = entries.map(C.wordBounds);
+    check(a.maxX < b.minX && Math.abs(a.minY-b.minY) < .01 && Math.abs(a.maxY-b.maxY) < .01, '前后两批墨迹未对齐');
+    const data = await C.collectStrokes({ queryViewport: async () => all });
+    check(data.notes.every(n => Math.abs(n.layout.height - entries[0].note.size) < .01), '导出时连笔被压矮');
+  } finally { editor.destroy(); }
+});
+
 canvasBrowserTest('横线纸上四个紧写汉字同高同底且不碰字，四倍放大结束后点击范围保持对齐', async () => {
   const C = window.MemoKeepCanvas, root = document.querySelector('#board');
   const check = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -602,4 +707,47 @@ canvasBrowserTest('双指缩放时美化长词与普通笔迹共用同一帧，�
       if (pixelsAfter[i]>pixelsAfter[i+2]+100) throw Error('删除后画布残留美化字');
     }
   } finally { editor.destroy(); }
+});
+
+canvasBrowserTest('美化未回包时同一支笔连续书写，漏抬笔能恢复，原笔先落盘且旧结果不覆盖', async () => {
+  const C = window.MemoKeepCanvas, root = document.querySelector('#board');
+  const check = (ok, msg) => { if (!ok) throw Error(msg); };
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function until(test, msg) {
+    for (let i = 0; i < 80; i++) { if (await test()) return; await sleep(20); }
+    throw Error(msg);
+  }
+  for (const preserveInk of [false, true]) {
+    const store = C.createMemoryCanvasStore(), canvasId = 'resume-' + preserveInk;
+    const ink = C.canvasInk(), restyle = ink.restyle;
+    let release, calls = 0;
+    const slow = new Promise(resolve => { release = resolve; });
+    store.recognizeHandwriting = () => ++calls === 1 ? slow : { text: 'Good', confidence: 1 };
+    if (preserveInk) ink.restyle = (...args) => ++calls === 1 ? slow : restyle(...args);
+    localStorage.setItem('memokeep.canvas.pens', JSON.stringify({ natural: { auto: true, preserveInk, language: 'en', font: 'serif' } }));
+    await store.createCanvas(canvasId, '续写');
+    const editor = C.mountCanvasEditor(root, { store, ink, canvasId });
+    const pen = (type, x, y) => root.querySelector('.mkc-wet').dispatchEvent(new PointerEvent('pointer' + type, {
+      pointerType: 'pen', pointerId: 2, clientX: x, clientY: y, pressure: .5, bubbles: true, buttons: type === 'up' ? 0 : 1,
+    }));
+    const rows = () => store.queryViewport(canvasId, { minX: -1000, minY: -1000, maxX: 3000, maxY: 3000 });
+    try {
+      await sleep(100);
+      pen('down', 340, 390); pen('move', 347, 400); pen('up', 340, 410);
+      await until(() => calls === 1, '首笔未启动美化');
+      pen('down', 352, 390); pen('move', 359, 410);
+      // 模拟系统丢失 pointerup，下一笔复用 Pencil 的 pointerId。
+      pen('down', 364, 390); pen('move', 371, 400); pen('up', 364, 410);
+      await until(async () => (await rows()).length === 3, '识别未回包时，续写未独立落盘 ' + preserveInk);
+      await until(() => calls >= 2 && editor.unsavedCount === 0, '新一轮仍在等待旧任务 ' + preserveInk);
+      release(preserveInk ? [] : { text: 'Late', confidence: 1 });
+      check((await editor.flush()).success, '续写后不能保存');
+      const result = await rows();
+      if (preserveInk) check(result.length === 3 && result.every(e => e.payload[0] === 2), '原迹美化丢笔');
+      else {
+        const note = C.readNote(result[0]);
+        check(result.length === 1 && note?.text === 'Good' && note.handwriting.strokes.length === 3, '旧识别覆盖新笔');
+      }
+    } finally { release(null); ink.restyle = restyle; editor.destroy(); }
+  }
 });

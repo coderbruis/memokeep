@@ -86,7 +86,19 @@
         preview.style.width = preview.width + 'px';
         preview.style.height = preview.height + 'px';
         const movePaper = o.guides && NS.createPaperPreview(o.guides, paper, o.pages, b);
-        frame = { bounds: b, scale, ratio: scale === ratio ? ratio : 1, movePaper };
+        // 连续纸面的点阵和底色可以直接铺在预览背后。复制墨层时不带走旧倍率的点阵。
+        const backdrop = !paper.template && (paper.kind === 'dots' || paper.kind === 'blank') &&
+          entries.size + notes.size >= DENSE_PAGE && w * h === o.pages.size * NS.PAGE_W * NS.PAGE_H;
+        preview.style.background = '';
+        if (backdrop) {
+          preview.style.backgroundColor = paper.background;
+          if (paper.kind === 'dots' && paper.spacing * scale >= 3) {
+            const css = NS.paperCss(paper, scale), gap = paper.spacing * scale;
+            css.backgroundPosition = `${gap / 2 - b.minX * scale}px ${gap / 2 - b.minY * scale}px`;
+            Object.assign(preview.style, css);
+          }
+        }
+        frame = { bounds: b, scale, ratio: scale === ratio ? ratio : 1, movePaper, transparent: !!movePaper || backdrop };
         if (!movePaper && o.guides) o.guides.style.visibility = 'hidden';
       }
       const area = full ? frame.bounds : dirty;
@@ -108,7 +120,7 @@
       c.beginPath();
       for (const p of o.pages.values()) { const q = o.pages.rect(p); c.rect(q.x, q.y, q.w, q.h); }
       c.clip();
-      if (!frame.movePaper) {
+      if (!frame.transparent) {
         c.setTransform(ratio, 0, 0, ratio, 0, 0);
         if (NS.drawPaper) NS.drawPaper(c, paper, { x: toPx.x / ratio, y: toPx.y / ratio, z: scale / ratio }, preview.width / ratio, preview.height / ratio);
         else { c.fillStyle = paper.background; c.fillRect(0, 0, preview.width, preview.height); }
@@ -202,10 +214,13 @@
       get ready() { return !!frame && !full; },
       get hasNotes() { return notes.size > 0; },
       // 只在横跨预取边界时查文字，不扫描整板笔迹，也不在手势中读取存储。
-      notesIn(bounds) {
+      notesIn(bounds, skipWords = false) {
         if (!coverage) return null;
         const list = [];
-        for (const e of notes.values()) if (overlaps(e.element.bounds, bounds) && visible(e) && !staticNote(e)) list.push(e);
+        for (const e of notes.values()) {
+          if (skipWords && e.note.handwriting) continue;
+          if (overlaps(e.element.bounds, bounds) && visible(e) && !staticNote(e)) list.push(e);
+        }
         return list.sort(compare);
       },
       // 编辑中的脑图不在缩略图里。快速平移时只查脑图，避免重扫整板笔迹。
@@ -263,9 +278,25 @@
       },
       /** 页面或纸张变了：整张重画（不用重新读存储）。 */
       relayout: markAll,
-      // 只允许逐像素搬运。图片解码、临时移动、局部重画或缩放不匹配时由干墨层重新绘制。
+      // 缩小看整板时只复用透明墨层，纸纹和接缝仍由干墨层按当前倍率绘制。
       copyPage(ctx, view, dpr, visible) {
-        if (!frame || full || dirty || o.pages.size !== 1 ||
+        if (!frame || full || dirty) return false;
+        if (view.z <= NS.OVERVIEW_ZOOM) {
+          if (!frame.transparent || frame.scale < view.z * dpr || visible.length < DENSE_PAGE ||
+              visible.length !== entries.size + notes.size || !this.covers(frame.bounds)) return false;
+          for (const e of visible) {
+            const id = e.element.elementId;
+            if (e.note) {
+              if (!e.note.handwriting || notes.get(id) !== e) return false;
+            } else if (!e.path || entries.get(id) !== e || NS.APPEARANCE?.[e.tool]?.blend) return false;
+          }
+          const { bounds, scale } = frame;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(preview, bounds.minX, bounds.minY, preview.width / scale, preview.height / scale);
+          return true;
+        }
+        // 原倍率只允许逐像素搬运。
+        if (o.pages.size !== 1 ||
             entries.size < DENSE_PAGE || view.z !== 1 || frame.scale !== dpr || frame.ratio !== dpr) return false;
         const x = (view.x + frame.bounds.minX) * dpr, y = (view.y + frame.bounds.minY) * dpr;
         // 分离纸纹时，笔迹对齐物理像素即可。预览中带纸纹时还需对齐 CSS 像素。
@@ -275,7 +306,7 @@
         for (const entry of visible) {
           if (entry.note) continue;
           if (!entry.path || entries.get(entry.element.elementId) !== entry) return false;
-          if (frame.movePaper && NS.APPEARANCE?.[entry.tool]?.blend) return false;
+          if (frame.transparent && NS.APPEARANCE?.[entry.tool]?.blend) return false;
           count++;
         }
         if (count !== entries.size) return false;

@@ -130,8 +130,71 @@ test('混排局部擦除只保留对应原迹，允许留下单字母和标点�
     assert.equal(api.wordBounds(part).minX, -10 + i * 24);
     assert.equal(api.eraseWord(part, () => true).length, 0);
   }
-  assert.equal(api.isWordText('！'), false);
+  assert.equal(api.isWordText('！'), true);
   assert.equal(api.isWordText('A'), false);
+});
+
+test('所有键盘标点、中文标点与常用算符都能独立保存和重开，仍拒绝非法候选', () => {
+  const api = load();
+  const ascii = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => !/[a-z0-9]/i.test(c));
+  for (const text of [...ascii, ...'，。！？、：；（）‘’“”《》【】…—·￥＋－＝×÷±≤≥≠％＃＆＠～｜', '?!', '...', '==']) {
+    assert.equal(api.isSymbolText(text), true, text);
+    assert.ok(api.readNote(wordElement({ text })).handwriting, text);
+  }
+  for (const text of ['-12.5', '2+3=5', '1<2', '80%', '12:30', '3×4']) {
+    assert.ok(api.isNumericText(text) && api.isWordText(text), text);
+  }
+  for (const text of ['A', 'test-', '<字>', '<svg/>', '....', 'a b', '3\n', '\x7f', '🙂']) {
+    assert.equal(api.isWordText(text), false, text);
+  }
+});
+
+test('套索可间隔选字，跨字连笔不重复分配，整选保留原词和候选', () => {
+  const api = load(() => ({ getContext: () => ({ measureText: () => ({
+    width: 100, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 80, actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20,
+  }) }) }));
+  const strokes = api.readNote(wordElement()).handwriting.strokes;
+  const element = wordElement({ text: '字迹美化', size: 10, spacing: 2,
+    handwriting: { font: 'serif', strokes, candidates: ['字跡美化'] } });
+  const entry = { element, note: api.readNote(element) };
+  assert.equal(api.partitionWord(entry, () => false), null);
+  const { picked, kept } = api.partitionWord(entry, b => b.minX === -10 || b.minX === 14);
+  const fragments = parts => Array.from(parts, part => {
+    const saved = api.readNote(part.element);
+    assert.equal(saved.handwriting.strokes.length, 0);
+    assert.equal(saved.handwriting.candidates, undefined);
+    return [saved.text, api.wordBounds(part).minX];
+  });
+  assert.deepEqual(fragments(picked), [['字', -10], ['美', 14]]);
+  assert.deepEqual(fragments(kept), [['迹', 2], ['化', 26]]);
+  const whole = api.partitionWord(entry, () => true);
+  assert.equal(whole.kept.length, 0);
+  assert.equal(whole.picked[0], entry);
+  assert.equal(entry.note.handwriting.strokes.length, 1);
+  assert.equal(entry.note.handwriting.candidates[0], '字跡美化');
+});
+
+test('切开连笔只影响连写的两字，第三字的独立原笔仍可恢复，同一笔的多段不可拆用', () => {
+  const api = load(() => ({ getContext: () => ({ measureText: () => ({
+    width: 100, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 80, actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20,
+  }) }) }));
+  const raw = api.readNote(wordElement()).handwriting.strokes[0];
+  const stroke = (z,minX,maxX) => ({ ...raw, z, bounds: { minX, maxX, minY: 0, maxY: 10 } });
+  for (const joined of [[stroke('a',0,20)], [stroke('a',0,8),stroke('a',12,20)]]) {
+    const element = wordElement({ text: '字迹美', size: 10, spacing: 2,
+      handwriting: { font: 'serif', strokes: [...joined, stroke('b',24,32)] } });
+    const entry = { element, note: api.readNote(element) };
+    const first = b => b.minX < 0, pair = b => b.minX < 14;
+    const { picked, kept } = api.partitionWord(entry, first);
+    const saved = parts => Array.from(parts, p => {
+      const n = api.readNote(p.element);
+      return [n.text, Array.from(n.handwriting.strokes, s => s.z)];
+    });
+    assert.deepEqual(saved(picked), [['字', []]]);
+    assert.deepEqual(saved(kept), [['迹', []], ['美', ['b']]]);
+    assert.deepEqual(saved(api.eraseWord(entry, first)), saved(kept));
+    assert.deepEqual(saved(api.partitionWord(entry, pair).picked), [['字迹', joined.map(s => s.z)]]);
+  }
 });
 
 function wordFixture() {

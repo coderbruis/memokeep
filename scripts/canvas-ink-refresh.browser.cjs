@@ -205,6 +205,125 @@ canvasBrowserTest('保存中缩放不叠色，连续书写不反复清空湿墨�
   } finally { release(); ed.destroy(); }
 }, { width: 768, height: 1004 });
 
+canvasBrowserTest('长艺术钢笔抬笔即斜移捏合，识别和保存交错返回仍同步，松手立即续写', async () => {
+  const C = window.MemoKeepCanvas, ink = C.canvasInk(), root = document.querySelector('#board');
+  const frame = () => new Promise(requestAnimationFrame), get = selector => root.querySelector(selector);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const wait = async (ready, message) => {
+    const deadline = performance.now() + 3500;
+    while (!ready()) { check(performance.now() < deadline, message); await frame(); }
+  };
+  for (const recognitionFirst of [true, false]) {
+    const store = C.createMemoryCanvasStore(), canvasId = 'pinch-' + recognitionFirst;
+    await store.createCanvas(canvasId, canvasId);
+    localStorage.setItem('memokeep.canvas.pens', JSON.stringify({ current: 'calligraphy',
+      natural: { auto: true, language: 'zh', font: 'serif' } }));
+    let recognize, calls = 0;
+    store.recognizeHandwriting = () => {
+      if (++calls === 1) return { text: '工', confidence: 1 };
+      if (calls === 2) return new Promise(resolve => { recognize = () => resolve({ text: '工', confidence: 1 }); });
+      return null;
+    };
+    const ed = C.mountCanvasEditor(root, { store, ink, canvasId, paper: { kind: 'plain', background: '#ffffff' } });
+    const wet = get('.mkc-wet'), dry = get('.mkc-dry'), ctx = dry.getContext('2d'), wctx = wet.getContext('2d');
+    let time = 0, release;
+    const send = (type, id, x, y) => {
+      const event = new PointerEvent('pointer' + type, { pointerId: id, pointerType: id === 3 ? 'pen' : 'touch',
+        clientX: x, clientY: y, width: 12, height: 12, pressure: .5, buttons: type === 'up' ? 0 : 1,
+        bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'timeStamp', { value: time += 4 });
+      wet.dispatchEvent(event);
+    };
+    const pair = (type, x, y, z) => {
+      send(type, 1, x - 120 * z, y);
+      send(type, 2, x + 120 * z, y);
+    };
+    const write = y => {
+      for (const [a,b,x,t] of [[305,y,337,y],[320,y,320,y+29],[300,y+29,341,y+29]]) {
+        send('down', 3, a, b); send('move', 3, (a+x)/2, (b+t)/2); send('up', 3, x, t);
+      }
+    };
+    try {
+      await wait(() => get('.mkc-ovl').width === C.PAGE_W, '未生成整板预览');
+      write(180);
+      check((await ed.flush()).success, '首字美化失败');
+      await wait(() => get('[data-note=word]'), '首字未显示');
+      write(270);
+      await wait(() => recognize, '第二字未开始识别');
+      const original = get('[data-note=word]').getBoundingClientRect();
+      // 在真实笔画交给 Worker 前阻塞草稿，保证一笔湿墨和三笔原迹同时在场。
+      const gate = new Promise(resolve => { release = resolve; });
+      let staged, saved = false, clears = 0, tipFills = 0;
+      store.stageStroke = input => { staged = input; return gate; };
+      const save = store.saveBatch.bind(store);
+      store.saveBatch = async (id, batch) => {
+        const result = await save(id, batch);
+        if (batch.ops.some(op => op.element?.elementId === staged.elementId)) saved = true;
+        return result;
+      };
+      send('down', 3, 240, 390);
+      for (let x = 241; x < 460; x++) {
+        send('move', 3, x, 390);
+        if (x === 365 || x === 425) await frame(); // 跨过实时笔尖的 144 点边界
+      }
+      send('up', 3, 460, 390);
+      check(staged?.style.tool === C.TOOL.ART_PEN && staged.raw.length > 144 * 6, '未触发长艺术钢笔路径');
+      const longId = staged.elementId;
+      const clear = ctx.clearRect.bind(ctx), fill = wctx.fill.bind(wctx);
+      ctx.clearRect = (...args) => { clears++; clear(...args); };
+      wctx.fill = (...args) => { tipFills++; fill(...args); };
+      // 直接检查显示位置的墨迹，交接后干墨层可能已换成半分辨率基准。
+      const inkAt = (x, y) => {
+        const rect = dry.getBoundingClientRect();
+        const px = (x - rect.left) * dry.width / rect.width, py = (y - rect.top) * dry.height / rect.height;
+        return ctx.getImageData(px - 1, py - 1, 3, 3).data.some((v, i, pixels) =>
+          i % 4 === 0 && v < 180 && pixels[i + 3] > 100);
+      };
+      const move = async (x, y, z) => {
+        pair('move', x, y, z);
+        await frame();
+        const word = get('[data-note=word]').getBoundingClientRect();
+        check(Math.abs(word.x - x - (original.x - 320) * z) < .5 &&
+          Math.abs(word.y - y - (original.y - 340) * z) < .5, '美化字点击区错位');
+        check(get('.mkc-zoom-text').textContent === Math.round(100 * z) + '%', '捏合倍率回跳');
+        check(inkAt(x, y - 70 * z), '待识别原笔未随手势移动');
+        if (saved) {
+          check(inkAt(x, y + 50 * z), '交接后的艺术钢笔未随手势移动');
+          return;
+        }
+        for (const layer of [wet, dry]) {
+          const m = new DOMMatrix(layer.style.transform);
+          check(Math.abs(m.a - z) < .001 && Math.abs(320 * m.a + m.e - x) < .1 &&
+            Math.abs(340 * m.d + m.f - y) < .1, '墨迹脱离双指锚点 ' + layer.className);
+        }
+      };
+      pair('down', 320, 340, 1);
+      await move(335, 325, 1.3);
+      if (recognitionFirst) recognize();
+      await move(350, 310, 1.4);
+      await move(355, 330, 1.2);
+      check(!clears && !tipFills && wctx.getImageData(640, 780, 1, 1).data[3], '手势重画或丢失待提交笔迹');
+      release();
+      await wait(() => saved && clears, '未在手势中交接干墨');
+      if (!recognitionFirst) recognize();
+      await move(360, 355, .9);
+      await move(360, 380, .8);
+      check(clears === 1 && !tipFills && !wctx.getImageData(640, 780, 1, 1).data[3], '重复绘制或残留湿墨');
+      pair('up', 360, 380, .8);
+      check(!dry.style.transform && !wet.style.transform && dry.width === root.clientWidth * 2, '松手未恢复高清画面');
+      send('down', 3, 424, 500); send('move', 3, 440, 500); send('up', 3, 456, 500);
+      check((await ed.flush()).success, '续写未保存');
+      const rows = await store.queryViewport(canvasId, { minX: 0, minY: 0, maxX: C.PAGE_W, maxY: C.PAGE_H });
+      check(rows.length === 6 && rows.filter(e => e.kind === 'note').length === 1 &&
+        rows.some(e => e.elementId === longId), '迟到识别覆盖原迹、重复落笔或漏笔');
+      const [xy] = await ink.recognitionStrokes([rows.find(e => e.elementId === staged.elementId).payload], 100);
+      check(Math.abs(xy[0] - 400) < .1 && Math.abs(xy[1] - 490) < .1 && Math.abs(xy.at(-2) - 440) < .1,
+        '松手后的续笔坐标不正确');
+      check(inkAt(360, 420) && !inkAt(320, 390), '长笔丢失或原位残影');
+    } finally { recognize?.(); release?.(); ed.destroy(); }
+  }
+}, { width: 768, height: 1004 });
+
 canvasBrowserTest('待解码笔迹跟随滚动，穿过定位标记的荧光笔保持遮挡顺序', async () => {
   const C = window.MemoKeepCanvas, ink = C.canvasInk(), store = C.createMemoryCanvasStore();
   const root = document.querySelector('#board'), get = selector => root.querySelector(selector);

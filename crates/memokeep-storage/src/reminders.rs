@@ -93,7 +93,7 @@ fn install(db: &Connection) -> Result<(), ReminderError> {
       CREATE INDEX IF NOT EXISTS desktop_reminder_scope ON desktop_reminder_delivery(namespace,memo_id);")?;
     for name in ["device", "epoch"] {
         db.execute(
-            "INSERT OR IGNORE INTO desktop_reminder_meta VALUES(?1,?2)",
+            "INSERT OR IGNORE INTO desktop_reminder_meta(key,value) VALUES(?1,?2)",
             params![name, Uuid::new_v4().to_string()],
         )?;
     }
@@ -632,7 +632,7 @@ fn save_row(
     source: &str,
     now: i64,
 ) -> Result<(), ReminderError> {
-    db.execute("INSERT INTO desktop_reminder_delivery VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(key) DO UPDATE SET status=excluded.status,lease_until=excluded.lease_until,updated_at=excluded.updated_at", params![key,namespace,memo["id"].as_str(),revision,occurrence,channel,at,status,lease,source,now])?;
+    db.execute("INSERT INTO desktop_reminder_delivery(key,namespace,memo_id,revision,occurrence,channel,at,status,lease_until,source,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(key) DO UPDATE SET status=excluded.status,lease_until=excluded.lease_until,updated_at=excluded.updated_at", params![key,namespace,memo["id"].as_str(),revision,occurrence,channel,at,status,lease,source,now])?;
     Ok(())
 }
 

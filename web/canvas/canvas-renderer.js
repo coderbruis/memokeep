@@ -1,6 +1,7 @@
 (function (global) {
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
+  const liveLimit = NS.LIVE_INK_LIMIT = 144;
   // 湿墨中未被整笔轮廓覆盖的点单独补画。控制点、预测点和
   // 圆笔帽都落在这块区域内。保留上一帧的区域，预测点撤回时也要擦干净。
   function tailBounds(s) {
@@ -101,7 +102,12 @@
         report();
         return;
       }
-      paintDry(dpr, released);
+      if (released && gesture.holding) {
+        refineDry();
+      } else {
+        if (gesture.holding) gesture.clearPreview();
+        paintDry(dpr, released);
+      }
       images.renderSel();
       drawAnchors(dctx);
       notes.render();
@@ -119,6 +125,10 @@
     }
     // 只画干墨层（纸张、图片、笔迹）。k 是像素倍数：平时为 dpr，手势中途重画时更低（见 canvas-viewport.js）。
     function paintDry(k, released = false, area = null) {
+      paintSteps(dctx, k, released, area).next();
+    }
+    // 同一条绘制路径保持笔序、混色和裁剪一致。只有松手后的离屏任务可以让出帧。
+    function* paintSteps(dctx, k, released, area) {
       const { paper } = scene;
       const { view, visible } = shared;
       dctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -156,7 +166,8 @@
         (editingMap && visible.some(annotation)));
       if (!split && upper?.width) upper.width = upper.height = 0;
       const moving = shared.selectionMove;
-      if (!moving && !split && released && scene.overview?.copyPage?.(dctx, view, k, visible)) {
+      if (!moving && !split && !area && (released || view.z <= NS.OVERVIEW_ZOOM) &&
+          scene.overview?.copyPage?.(dctx, view, k, visible)) {
         dctx.restore();
         return;
       }
@@ -177,15 +188,31 @@
         for (const p of pages.values()) { const q = pageRect(p); foreground.rect(q.x, q.y, q.w, q.h); }
         foreground.clip();
       }
+      const sliced = dctx !== scene.dctx;
+      let count = 0, deadline = sliced ? performance.now() + 4 : 0;
       for (const entry of visible) {
+        if (sliced && (++count & 31) === 0 && performance.now() >= deadline) {
+          yield;
+          deadline = performance.now() + 4;
+        }
         const b = entry.note?.handwriting ? NS.wordBounds(entry) : (entry.image && images.boundsOf?.(entry) || entry.element.bounds);
         const moved = moving?.ids.has(entry.element.elementId);
+        const parts = moved && moving.wordParts?.get(entry.element.elementId);
         const dx = moved ? moving.dx : 0, dy = moved ? moving.dy : 0;
-        if (b && (b.maxX + dx < left || b.minX + dx > right || b.maxY + dy < top || b.minY + dy > bottom)) continue;
+        if (!parts && b && (b.maxX + dx < left || b.minX + dx > right || b.maxY + dy < top || b.minY + dy > bottom)) continue;
         if (entry.path && shared.isMindAnnotationHidden?.(entry)) continue;
         if (foreground && ctx === dctx && (shared.layers.aboveActive(entry.element) || annotation(entry))) {
           ctx = foreground;
           plainColor = null;
+        }
+        // 分片仍共用原件 ID。原位字和移动字可能分别在视口两侧，不能按平移后的整词剔除。
+        if (parts) {
+          for (const part of parts.kept) NS.paintLayerNote(ctx, part, shared.ink, drawDry);
+          ctx.save();
+          ctx.translate(dx, dy);
+          for (const part of parts.picked) NS.paintLayerNote(ctx, part, shared.ink, drawDry);
+          ctx.restore();
+          continue;
         }
         if (moved) ctx.translate(dx, dy);
         // 普通笔只需切换颜色。逐笔填充，保留交叉处的透明度；特殊笔与图片自行保存、恢复状态。
@@ -207,10 +234,43 @@
       foreground?.restore();
       dctx.restore();
     }
+    // 松手后保留变换中的末帧，只分配一个视口的临时缓冲。新的手势直接接手末帧。
+    let refineFrame = null, buffer = null;
+    function cancelRefine() {
+      if (refineFrame !== null) cancelAnimationFrame(refineFrame);
+      refineFrame = null;
+      if (buffer) buffer.width = buffer.height = 0;
+      buffer = null;
+    }
+    function refineDry() {
+      let steps;
+      function next() {
+        refineFrame = null;
+        if (!scene.gesture.holding || disposed) { cancelRefine(); return; }
+        if (!steps) {
+          buffer = document.createElement('canvas');
+          buffer.width = dry.width;
+          buffer.height = dry.height;
+          const ctx = buffer.getContext('2d');
+          if (!ctx) { cancelRefine(); renderDryFrame(); return; }
+          steps = paintSteps(ctx, shared.dpr, true, null);
+        }
+        if (!steps.next().done) {
+          refineFrame = requestAnimationFrame(next);
+          return;
+        }
+        dctx.setTransform(1, 0, 0, 1, 0, 0);
+        dctx.clearRect(0, 0, dry.width, dry.height);
+        dctx.drawImage(buffer, 0, 0);
+        scene.gesture.clearPreview();
+        cancelRefine();
+      }
+      refineFrame = requestAnimationFrame(next);
+    }
     function drawDryIncremental(entries) {
       const { view, dpr } = shared;
       // 轮廓就绪时滚轮或触控板也可能正在变换图层，此时由手势统一更新绘制基准。
-      if (!entries?.length || scene.gesture.active || crossesAnchor(entries)) { drawDry(); return; }
+      if (!entries?.length || scene.gesture.active || scene.gesture.holding || crossesAnchor(entries)) { drawDry(); return; }
       if (dryFrame !== null) {
         if (dirtyArea) for (const entry of entries) drawDryArea(entry.element.bounds);
         return;
@@ -235,6 +295,7 @@
       queueDry();
     }
     function drawDryArea(from, to = from) {
+      if (scene.gesture.holding) { drawDry(); return; }
       // 此帧若已安排完整重绘，局部刷新不能将它降级。
       if (dryFrame !== null && !dirtyArea) return;
       const b = dirtyArea || from;
@@ -245,6 +306,7 @@
       queueDry();
     }
     function queueDry() {
+      cancelRefine();
       if (disposed || dryFrame !== null) return;
       dryFrame = requestAnimationFrame(() => {
         const area = dirtyArea;
@@ -254,6 +316,7 @@
       });
     }
     function flushDry() {
+      cancelRefine();
       if (dryFrame !== null) cancelAnimationFrame(dryFrame);
       dryFrame = null;
       dirtyArea = null;
@@ -353,34 +416,39 @@
 
     // 同步工作有上限。短笔直接生成与提交相同的轮廓，长笔复用 Worker 前缀，
     // 只对未显示的点和预测点计算末段。预测点与断头标记均不写入原始采样。
-    const liveLimit = 144;
     const scratch = new Float64Array((liveLimit + 2) * 6);
     function prepareLive(s) {
       const preview = scene.ink?.livePreview;
       if (!preview) return;
       const raw = s.raw, count = raw.length / 6;
       const predicted = s.predicted || [];
-      const finish = s.finishTip && count <= liveLimit;
+      // 已经全部交给后台的长笔由正式轮廓接管收锋，不在抬笔时同步重算整笔。
+      const finish = s.finishTip && (count <= liveLimit || s.shown < count);
       if (!finish && s.shown === count && !predicted.length) { s.tip = null; return; }
       const start = count <= liveLimit ? 0 : Math.max(0, s.shown - 1);
       const length = count - start;
       s.tip = null;
       // 点线、虚线需要从起点累计间距，不能从临时笔尖重新起算。
       if ((start && s.style.pattern) || length > liveLimit || predicted.length > 2) return;
+      // 续写只带少量真实历史来延续压感、速度，WASM 不会将历史重复画入尾段。
+      const history = start && s.style.penInput && !s.style.streamline ? Math.min(start, 6, liveLimit - length) : 0;
+      const samples = length + history;
       if (start === 0) scratch.set(raw);
-      else for (let i = 0; i < length * 6; i++) scratch[i] = raw[start * 6 + i];
+      else for (let i = 0; i < samples * 6; i++) scratch[i] = raw[(start - history) * 6 + i];
       for (let i = 0; i < predicted.length; i++) {
-        const offset = (length + i) * 6;
+        const offset = (samples + i) * 6;
         scratch.copyWithin(offset, offset - 6, offset);
         scratch[offset] = predicted[i].x;
         scratch[offset + 1] = predicted[i].y;
         if (predicted[i].t != null) scratch[offset + 5] = predicted[i].t;
       }
       // 格式中的 cut_start 让连接处不再收尖。
-      const style = start ? { ...s.style, flags: s.style.flags | NS.FLAG.CUT_START }
-        : finish ? { ...s.style, finished: true } : s.style;
+      const style = start || finish || (predicted.length && s.style.penInput) ? {
+        ...s.style, flags: start ? s.style.flags | NS.FLAG.CUT_START : s.style.flags,
+        finished: !!finish, history, predicted: predicted.length,
+      } : s.style;
       const polygon = preview({ op: 'preview', style, gain: s.gain, stabilization: s.stabilization,
-        minDistance: s.tolerance, points: scratch.subarray(0, (length + predicted.length) * 6) });
+        minDistance: s.tolerance, points: scratch.subarray(0, (samples + predicted.length) * 6) });
       if (!polygon?.length) return;
       const path = NS.polygonPath(polygon);
       if (!start && !predicted.length) {
@@ -489,6 +557,7 @@
 
     function disposeWet() {
       disposed = true;
+      cancelRefine();
       cancelTip();
       if (dryFrame !== null) cancelAnimationFrame(dryFrame);
       dryFrame = null;

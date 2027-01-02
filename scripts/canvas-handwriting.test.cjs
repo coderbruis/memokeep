@@ -5,7 +5,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function board(clock) {
-  const g = { fillRect() {}, setTransform() {}, fill() {}, getImageData: () => ({ data: [0, 0, 0, 255] }) };
+  const g = { fillRect() {}, setTransform() {}, fill() {}, getImageData: () => ({ data: [0, 0, 0, 255] }),
+    measureText: () => ({ width: 100, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 95,
+      actualBoundingBoxAscent: 80, actualBoundingBoxDescent: 20 }) };
   const node = () => ({ getContext: () => g, toDataURL: () => 'data:image/png;base64,abc',
     addEventListener() {}, setAttribute() {}, replaceChildren() {} });
   const context = vm.createContext({ document: { createElement: node, createElementNS: node },
@@ -903,6 +905,32 @@ test('重复字的变体重开后固定，候选纠错及局部恢复不影响�
   assert.equal([...joined.cache.values()][0].note.handwriting.strokes.length, 4);
 });
 
+test('不等宽的单笔汉字整词美化后，套索按实际笔间空隙分配原迹，重开各自可还原', async () => {
+  const b = board();
+  b.settings.language = 'zh';
+  b.ctx.chineseInk = true;
+  b.ctx.recognizeInk = () => ({ text: '山水', accepted: true });
+  // 两笔之间有明确空隙 [12, 14]，按排版等分的切线 x=17 却会穿过第二笔。
+  const raw = [[0, 12], [14, 34]].map(([x, end], i) =>
+    b.add(x, 0, [x, 0, .5, 0, 0, 0, end, 20, .5, 0, 0, 100], 150 * i, 150 * i + 100, end - x));
+  await b.queue.flush();
+  assert.equal(b.cache.size, 1);
+  const [word] = b.cache.values();
+  assert.equal(word.note.text, '山水');
+  const { picked, kept } = b.api.partitionWord(word, box => (box.minX + box.maxX) / 2 < 17);
+  assert.equal(picked.length, 1);
+  assert.equal(kept.length, 1);
+  for (const [i, part] of [picked[0], kept[0]].entries()) {
+    const saved = b.api.readNote(part.element);
+    assert.equal(saved.text, '山水'[i]);
+    assert.equal(saved.handwriting.strokes.length, 1);
+    const [stroke] = saved.handwriting.strokes;
+    assert.equal(stroke.z, raw[i].z);
+    assert.deepEqual({ ...stroke.bounds }, raw[i].bounds);
+    assert.deepEqual([...b.api.noteInkBytes(stroke.b)], [...raw[i].payload]);
+  }
+});
+
 test('上下文优先提示人工智能，确认的纠错仅影响本机排序，不自动替换正文', async () => {
   const b = board(), local = new Map();
   b.ctx.readJson = key => local.get(key);
@@ -925,6 +953,69 @@ test('上下文优先提示人工智能，确认的纠错仅影响本机排序�
   assert.doesNotMatch(JSON.stringify([...local.values()]), /strokes|raw|payload|人工智/);
 });
 
+test('停笔分批美化时，偏大和偏小的续写沿用已保存的行高与基线，换行不串行', async () => {
+  const b = board();
+  Object.assign(b.settings, { uniform: true, snap: 80, language: 'zh' });
+  b.ctx.paper = { kind: 'lines', spacing: 32 };
+  async function write(text, x, y, h, w) {
+    b.setReply({ text, confidence: 1 });
+    const raw = b.add(x, y, undefined, undefined, undefined, w);
+    raw.bounds.maxY = y + h;
+    await b.queue.flush();
+    const [word] = b.history.at(-1).added;
+    const note = b.api.readNote(word);
+    assert.equal(note.text, text);
+    assert.deepEqual({ ...note.handwriting.strokes[0].bounds }, raw.bounds);
+    return [note.size, word.bounds.maxY];
+  }
+  assert.deepEqual(await write('字迹', 12, 12, 20, 38), [20, 32]);
+  assert.deepEqual(await write('美化', 54, 3, 31, 51), [20, 32]);
+  assert.deepEqual(await write('前后', 110, 18, 10, 21), [20, 32]);
+  assert.deepEqual(await write('大小', 39, 51, 14, 29), [20, 64.2]);
+});
+
+test('重新打开后紧写的中文连笔与单字美化等高，窄词不越过自身字框', async () => {
+  const b = board();
+  Object.assign(b.settings, { uniform: true, language: 'zh' });
+  b.setReply({ text: '字', confidence: 1 });
+  b.add(0, 0);
+  await b.queue.flush();
+  const reopened = board();
+  Object.assign(reopened.settings, b.settings);
+  const first = { ...b.history[0].added[0], elementId: 'saved' };
+  reopened.cache.set(first.elementId, { element: first, note: reopened.api.readNote(first) });
+  reopened.setReply({ text: '大小', confidence: 1 });
+  reopened.add(22, 0, undefined, undefined, undefined, 24);
+  await reopened.queue.flush();
+  const [word] = reopened.history[0].added;
+  const note = reopened.api.readNote(word), layout = reopened.api.wordLayout(note);
+  assert.equal(note.text, '大小');
+  assert.equal(note.size, 20);
+  assert.equal(layout.height, 20);
+  assert.ok(layout.width <= note.w);
+  assert.equal(reopened.cache.size, 2);
+});
+
+test('统一字号关闭时保留续写高度，手动指定字号优先，旧连笔仍按原比例显示', async () => {
+  const b = board();
+  Object.assign(b.settings, { uniform: false, language: 'zh' });
+  b.setReply({ text: '字', confidence: 1 });
+  b.add(0, 0);
+  await b.queue.flush();
+  b.setReply({ text: '大小', confidence: 1 });
+  b.add(23, 4, undefined, undefined, undefined, 24).bounds.maxY = 20;
+  await b.queue.flush();
+  assert.equal(b.api.readNote(b.history[1].added[0]).size, 16);
+  Object.assign(b.settings, { uniform: true, fixedSize: 26 });
+  b.add(52, 0, undefined, undefined, undefined, 24);
+  await b.queue.flush();
+  const note = b.api.readNote(b.history[2].added[0]);
+  assert.equal(note.size, 26);
+  assert.equal(b.api.wordLayout(note).height, 26);
+  delete note.handwriting.style.lockHeight;
+  assert.ok(b.api.wordLayout(note).height < 26);
+});
+
 test('统一字号取整行中位数，锁定水平基线，保留大标题和缩进', () => {
   const b = board();
   Object.assign(b.settings, { uniform: true, snap: 100 });
@@ -939,18 +1030,19 @@ test('统一字号取整行中位数，锁定水平基线，保留大标题和�
   assert.equal(line.place({ x:3, y:40, w:20, h:20 }, '新').box.x, 0);
 });
 
-test('算式漏掉加号、等号，长箭头与涂鸦均保留原笔', async () => {
-  for (const op of ['+', '=']) {
+test('完整算式保留运算符，漏掉或看错加号、等号，长箭头与涂鸦均保留原笔', async () => {
+  for (const op of ['+', '=']) for (const result of ['123', '1+2', '1=2', '1＋2', '1＝2']) {
     const b = board();
-    b.setReply({ text: '123', confidence: 1 });
+    b.setReply({ text: result, confidence: 1 });
     b.add(0, 0);
     Object.assign(b.add(21, 9).bounds, { maxX: 35, maxY: 10 });
     if (op === '=') Object.assign(b.add(21, 14).bounds, { maxX: 35, maxY: 15 });
     else Object.assign(b.add(27, 3).bounds, { maxX: 28, maxY: 17 });
     b.add(38, 0);
     await b.queue.flush();
-    assert.equal(b.cache.size, 4);
-    assert.equal(b.writes.length, 0);
+    const ok = result.normalize('NFKC').includes(op);
+    assert.equal(b.cache.size, ok ? 1 : 4);
+    assert.equal(b.writes.length, ok ? 1 : 0);
   }
   for (const samples of [
     [[0,10],[65,10],[100,10],[82,0],[100,10],[82,20]],
@@ -1044,6 +1136,122 @@ function contextualBoard(recognizeInk, local = new Map(), canvasId = 'one') {
   b.text = () => [...b.cache.values()].map(e => e.note?.text || '_').join('');
   return b;
 }
+
+test('独立窄竖后紧写数字，两榜共同候选 12 优先于单个汉字，歧义保留原迹', async () => {
+  for (const [original, review, vision, expected] of [
+    [['江','12'], ['江','12'], '', '12'], [['江','12'], ['江','12'], '12', '12'],
+    [['12','江'], ['12','江'], '', '12'], [['江','13'], ['江','13'], '', '13'],
+    [['江','12'], ['江'], '', '__'], [['江'], ['江'], '', '__'], [['2'], ['2'], '', '__'],
+    [['江','12','17'], ['江','12','17'], '', '__'], [['12'], ['12'], '江', '__'],
+  ]) {
+    let input;
+    const b = contextualBoard(r => { input = r; return { rankings: { original, review, vision } }; });
+    b.settings.language = 'auto';
+    const one = b.add(0, 0, [1,0,.5,0,0,0, 0,20,.6,0,0,20], 0, undefined, 2);
+    const two = b.add(5, 0, [5,4,.5,0,0,0, 12,0,.5,0,0,10, 15,5,.5,0,0,20, 5,19,.5,0,0,30, 16,19,.5,0,0,40], 60, undefined, 11);
+    await b.queue.flush();
+    assert.equal(input.preferDigits, true);
+    assert.equal(input.preferHan, undefined);
+    assert.equal(b.text(), expected);
+    if (expected !== '__') {
+      const [entry] = b.cache.values();
+      const note = b.api.readNote(entry.element);
+      if (original.includes('江')) assert.ok(note.handwriting.candidates.includes('江'));
+      await b.edits.restoreWord({ ...entry, note });
+    }
+    assert.deepEqual([...b.cache.values()].map(e => [...e.element.payload]), [[...one.payload], [...two.payload]]);
+  }
+});
+
+test('连续写窄数字时按大间隔分组，紧贴的两位数及其补横整组复核', async () => {
+  const inputs = [];
+  const b = contextualBoard(input => {
+    if (input.line) return null;
+    inputs.push(input);
+    const text = ['1','2','3','江'][inputs.length - 1];
+    const rank = text === '江' ? [text, '12'] : [text];
+    return { rankings:{ original:rank, review:rank } };
+  });
+  b.settings.language = 'auto';
+  for (const [x,w] of [[0,2],[22,10],[50,10],[79,3],[82,10]]) b.add(x, 0, pen, x*10, undefined, w);
+  b.add(82, 18, pen, 900, undefined, 11).bounds.maxY = 20;
+  await b.queue.flush();
+  assert.equal(b.text(), '12312');
+  assert.deepEqual(inputs.map(i => i.strokes.length), [1,1,1,3]);
+  assert.ok(inputs.every(i => i.preferDigits));
+});
+
+test('同行已有数字，真正的江仍走中文轨迹，图片回退不能把两位数字吞成一个字', async () => {
+  const inputs = [];
+  const b = contextualBoard(input => {
+    inputs.push(input);
+    return inputs.length === 1 ? { accepted: true, text: '11' } : { rankings: { original: ['江','12'], review: ['江','12'] } };
+  });
+  b.settings.language = 'auto';
+  b.cell(0);
+  await b.queue.flush();
+  for (const [x, y, w, h] of [[23,0,4,4], [22,7,4,4], [22,14,5,6], [30,2,10,2], [34,3,2,14], [28,17,13,2]]) {
+    b.add(x, y, pen, 100 * b.cache.size, undefined, w).bounds.maxY = y + h;
+  }
+  await b.queue.flush();
+  assert.equal(inputs.at(-1).preContext, '11');
+  assert.equal(inputs.at(-1).preferHan, true);
+  assert.equal(inputs.at(-1).preferDigits, undefined);
+  assert.equal(b.text(), '11江');
+  const c = board();
+  c.setReply({ text:'江', confidence:1 });
+  c.add(0,0,undefined,undefined,undefined,2);
+  c.add(5,0,undefined,undefined,undefined,11);
+  await c.queue.flush();
+  assert.equal(c.cache.size, 2);
+  assert.equal(c.writes.length, 0);
+});
+
+test('窄数字 1、11 保持原中心和字号，标点沿用原位置且不影响下一字基线', async () => {
+  for (const text of ['1','11']) {
+    const b = contextualBoard(() => ({ rankings: { original:[text], review:[text] } }));
+    Object.assign(b.settings, { uniform: true, language: 'auto' });
+    b.add(0, 0, pen, 0, undefined, 2);
+    if (text === '11') b.add(4, 0, pen, 50, undefined, 2);
+    await b.queue.flush();
+    const [entry] = b.cache.values();
+    assert.equal(b.text(), text);
+    assert.ok(entry.note.w >= text.length * 6.4);
+    assert.equal(entry.note.h, 20);
+    assert.equal((entry.element.bounds.minX + entry.element.bounds.maxX) / 2, text === '11' ? 3 : 1);
+    b.ctx.recognizeInk = () => ({ accepted:true, text:'.' });
+    const dot = b.add(16, 15, pen, 120, undefined, 2);
+    dot.bounds.maxY = 17;
+    await b.queue.flush();
+    const mark = [...b.cache.values()][1];
+    assert.deepEqual(structuredClone(mark.element.bounds), dot.bounds);
+    assert.equal(mark.note.size, 20);
+    assert.equal(mark.note.text, '.');
+    b.ctx.recognizeInk = () => ({ accepted:true, text:'2' });
+    b.add(19, 3, pen, 200, undefined, 10);
+    await b.queue.flush();
+    assert.equal([...b.cache.values()].at(-1).element.bounds.maxY, 20);
+    assert.ok([...b.cache.values()].at(-1).element.bounds.minX >= dot.bounds.maxX);
+  }
+});
+
+test('独立横竖和点状标点需可信识别，跨行笔迹、低分和错认的汉字不替换', async () => {
+  for (const [text, boxes, ok, confidence = .9] of [
+    ['!', [[0,0,2,12],[0,18,2,2]], true], ['?', [[0,0,12,12],[4,18,2,2]], true],
+    [':', [[0,0,2,2],[0,10,2,2]], true], ['=', [[0,0,20,1],[0,6,20,1]], true],
+    ['"', [[0,0,2,10],[4,0,2,10]], true],
+    ['|', [[0,0,2,20]], true], ['-', [[0,0,20,2]], true], ['@', [[0,0,20,20]], true],
+    ['!', [[0,0,2,12],[0,18,2,2]], false, .89], ['明', [[0,0,2,12],[0,18,2,2]], false],
+    ['江', [[0,0,2,20]], false], [':', [[0,0,12,12],[0,24,12,12]], false],
+  ]) {
+    const b = board();
+    b.setReply({ text, confidence });
+    for (const [x,y,w,h] of boxes) b.add(x, y, undefined, undefined, undefined, w).bounds.maxY = y+h;
+    await b.queue.flush();
+    assert.equal(b.writes.length, ok ? 1 : 0, text);
+    if (ok) assert.equal(b.api.readNote(b.history[0].added[0]).text, text);
+  }
+});
 
 test('先核对整行再按笔组消歧，后段收到同行前文，原笔按组可恢复', async () => {
   const inputs = [];
@@ -1489,4 +1697,85 @@ test('同一行出现过的术语用于近邻纠错，换行或第二轮缺少�
     }
     assert.equal(b.text(), '量子力学' + (!y && shared ? '量子力学' : '量子力字'));
   }
+});
+
+test('续写不等待上一轮识别超时，旧回调不能覆盖新整词', async () => {
+  const b = timedBoard();
+  let finish;
+  b.setReply(new Promise(resolve => { finish = resolve; }));
+  const first = b.add();
+  await b.until(480);
+  assert.equal(b.calls, 1);
+  await b.until(600);
+  const second = b.add(25);
+  b.setReply({ text: 'good', confidence: 1 });
+  await new Promise(setImmediate);
+  await b.until(1079);
+  assert.equal(b.writes.length, 0);
+  await b.until(1080);
+  assert.equal(b.calls, 2);
+  assert.equal(b.history.length, 1);
+  assert.deepEqual(Array.from(b.history[0].removed), [first, second]);
+  finish({ text: 'late', confidence: 1 });
+  await new Promise(setImmediate);
+  await b.until(5000);
+  assert.equal(b.queue.pending, false);
+  assert.equal(b.writes.length, 1);
+  assert.equal(b.api.readNote(b.history[0].added[0]).text, 'good');
+});
+
+test('保存期间又抬笔，未处理的新笔仍能在下一次停笔自动完成', async () => {
+  const b = timedBoard();
+  let finish;
+  b.setReply(new Promise(resolve => { finish = resolve; }));
+  b.add();
+  const flushing = b.queue.flush();
+  await new Promise(setImmediate);
+  b.add(25);
+  b.setReply({ text: 'good', confidence: 1 });
+  finish({ text: 'late', confidence: 1 });
+  await flushing;
+  assert.equal(b.writes.length, 0);
+  await b.until(481);
+  assert.equal(b.writes.length, 1);
+  assert.equal(b.history[0].removed.length, 2);
+  assert.equal(b.queue.pending, false);
+});
+
+test('旧词已替换但写入回执很慢时续写，下一轮只处理新笔', async () => {
+  const b = timedBoard();
+  let release;
+  const saved = new Promise(resolve => { release = resolve; });
+  b.ctx.write = () => saved;
+  const first = b.add();
+  await b.until(480);
+  assert.deepEqual(Array.from(b.history[0].removed), [first]);
+  b.ctx.inkBusy = true;
+  b.queue.interrupt();
+  release();
+  await new Promise(setImmediate);
+  b.ctx.inkBusy = false;
+  const next = b.add(35);
+  await b.until(960);
+  assert.equal(b.history.length, 2);
+  assert.deepEqual(Array.from(b.history[1].removed), [next]);
+  assert.equal(b.queue.pending, false);
+});
+
+test('切换美化方式不等未回包的套索识别，迟到后仍保留原笔', async () => {
+  const b = timedBoard();
+  b.settings.auto = false;
+  const first = b.add();
+  let finish;
+  b.setReply(new Promise(resolve => { finish = resolve; }));
+  const pending = b.queue.convert([first]);
+  assert.equal(b.calls, 1);
+  b.settings.preserveInk = true;
+  b.edits.changeHandwriting();
+  await pending;
+  finish({ text: 'late', confidence: 1 });
+  await new Promise(setImmediate);
+  assert.equal(b.queue.pending, false);
+  assert.equal(b.writes.length, 0);
+  assert.ok(b.cache.has(first.elementId));
 });

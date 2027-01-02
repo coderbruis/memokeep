@@ -30,7 +30,9 @@ canvasBrowserTest('图层改名不刷屏，连写和撤销只合并刷新有变�
   get('.mkc-layer-panel form').requestSubmit();
   await editor.flush();
   await wait(200);
-  check(thumb === get('.mkc-layer-row.on canvas') && get('.mkc-layers-btn span').textContent === '课堂练习' &&
+  const layers = get('.mkc-layers-btn');
+  check(thumb === get('.mkc-layer-row.on canvas') && layers.querySelector('span').textContent === '图层' &&
+    layers.title.includes('课堂练习') && layers.getAttribute('aria-label') === layers.title &&
     get('.mkc-layer-row.on [data-layer-action=select]').title.includes('课堂练习'), '改名没有就地更新图层信息');
   check(!clears.length, '改名触发重绘 ' + clears);
   for (const id of ['fix', 'base', 'answer']) {

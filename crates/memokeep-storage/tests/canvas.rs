@@ -794,3 +794,30 @@ fn library_search_pages_filters_and_tracks_edits() -> Result<(), Box<dyn std::er
     assert!(db.search_notes("学习", 0, None)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn independent_folder_upgrade_preserves_layout_and_does_not_rewrite_boards() -> Result<(),Box<dyn std::error::Error>> {
+    use memokeep_storage::canvas::Folder;
+    let (dir,mut db)=store();
+    let org=serde_json::from_value(serde_json::json!({"folder":"研究/专题","tags":["笔记","主题"],"favorite":true}))?;
+    db.create_organized("a","笔记",None,Some(&org),1,&Unlimited)?;
+    db.create_canvas("b","无布局",2,&Unlimited)?;
+    let before=serde_json::to_value(db.list_canvases(&Unlimited)?)?;
+    db.upgrade_folders(&[Folder{path:"研究/空".into(),color:Some("blue".into())}])?;
+    assert_eq!(serde_json::to_value(db.list_canvases(&Unlimited)?)?,before);
+    let path=dir.path().join("canvas.sqlite");
+    let conn=rusqlite::Connection::open(&path)?;
+    conn.execute_batch("CREATE TRIGGER immutable BEFORE UPDATE ON canvas BEGIN SELECT RAISE(ABORT,'rewritten'); END;")?;
+    assert_eq!(db.move_folder("研究","学习",3)?,1);
+    assert!(db.folders()?.iter().any(|f| f.path=="学习/空" && f.color.as_deref()==Some("blue")));
+    let id:String=conn.query_row("SELECT id FROM canvas_paths WHERE path='学习'",[],|r|r.get(0))?;
+    db.organize("b",&org,5)?;
+    assert!(db.move_folder("学习","研究",6).is_err());
+    assert_eq!(conn.query_row("SELECT id FROM canvas_paths WHERE path='学习'",[],|r|r.get::<_,String>(0))?,id);
+    drop(db);
+    let db=CanvasStore::open(&path)?;
+    let rows=db.list_canvases(&Unlimited)?;
+    assert_eq!(rows[0].canvas_id,"b");
+    assert_eq!(rows[1].layout.as_ref().ok_or("missing layout")?.extra["organization"]["folder"],"学习/专题");
+    Ok(())
+}

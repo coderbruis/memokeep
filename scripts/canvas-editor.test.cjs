@@ -539,6 +539,52 @@ test('艺术钢笔预测时间只供预览使用，原地顿笔保留抬笔时�
   assert.equal(s.predicted.length, 0);
 });
 
+test('缺失起笔压感时只用近处首个有效轻压修正临时中压，不回改真压感或稳定笔段', () => {
+  const ns = load('tools.js', 'canvas-editor.js');
+  const stroke = () => ({ raw: [0, 0, .5, 0, 0, 0], start: 0, style: { zoom: 2 }, waitingPressure: true });
+  const pen = (x, t, pressure) => ({ pointerType: 'pen', clientX: x, clientY: 0, timeStamp: t, pressure });
+  const append = (s, e) => ns.appendInkSamples(s, e, { x: e.clientX, y: 0 }, p => ({ x: p.x / 2, y: 0 }));
+  const light = stroke();
+  append(light, { ...pen(2, 8, .12), getCoalescedEvents: () => [pen(1, 4, 0), pen(2, 8, .12)] });
+  assert.deepEqual(light.raw, [0, 0, .12, 0, 0, 0, .5, 0, .12, 0, 0, 4, 1, 0, .12, 0, 0, 8]);
+  append(light, pen(3, 12, .08));
+  assert.equal(light.raw[2], .12);
+  const dense = stroke();
+  for (let i = 1; i <= 4; i++) append(dense, pen(i / 2, i, 0));
+  append(dense, pen(3, 5, .08));
+  assert.equal(dense.raw[2], .5);
+  for (const e of [pen(1, 4, .5), pen(1, 4, .8), pen(1, 40, .1), pen(4, 4, .1)]) {
+    const s = stroke();
+    append(s, e);
+    append(s, pen(2, e.timeStamp + 4, .08));
+    assert.equal(s.raw[2], .5);
+  }
+});
+
+test('只有稳定行笔才临时补点，转折、急停、提笔、预测折返和乱序时及时撤回', () => {
+  const ns = load('tools.js', 'canvas-editor.js');
+  const pen = (x, y, t, pressure = .5) => ({ pointerType: 'pen', clientX: x, clientY: y, timeStamp: t, pressure });
+  const draw = (move, predicted) => {
+    const s = { raw: [0, 0, .5, 0, 0, 0, 4, 0, .5, 0, 0, 4], start: 0, predicted: [{ x: 7, y: 0 }] };
+    ns.appendInkSamples(s, { ...move, getPredictedEvents: () => predicted },
+      { x: move.clientX, y: move.clientY }, p => p);
+    assert.deepEqual(s.raw.slice(-6), [move.clientX, move.clientY, move.pressure || .5, 0, 0, move.timeStamp]);
+    return plain(s.predicted);
+  };
+  const move = pen(8, 0, 8);
+  assert.deepEqual(draw(move, [pen(10, 0, 12), pen(12, 0, 16), pen(14, 0, 20)]), [{ x: 10, y: 0 }, { x: 12, y: 0 }]);
+  assert.deepEqual(draw(move, [pen(10, 2, 12), pen(12, 0, 16)]), [{ x: 10, y: 2 }]);
+  for (const second of [pen(9, 0, 16), pen(10, 2, 16), pen(12, 0, 11)]) {
+    assert.deepEqual(draw(move, [pen(10, 0, 12), second]), [{ x: 10, y: 0 }]);
+  }
+  for (const [real, next] of [
+    [move, pen(6, 0, 12)], [pen(4, 4, 8), pen(4, 6, 12)], [pen(2, 0, 8), pen(1, 0, 12)],
+    [pen(8, 0, 8, .1), pen(10, 0, 12)], [pen(8, 0, 48), pen(10, 0, 52)],
+    [pen(4.1, 0, 8), pen(6, 0, 12)], [pen(4, 0, 8), pen(6, 0, 12)],
+    [pen(8, 0, 4), pen(10, 0, 8)], [pen(8, 0, 8, 0), pen(10, 0, 12)],
+  ]) assert.deepEqual(draw(real, [next]), []);
+});
+
 test('同帧连续移动只重绘一次，立即落笔、抬笔会取消排队的旧帧', () => {
   const queue = new Map();
   let id = 0, frames = 0, requests = 0;
@@ -924,6 +970,41 @@ test('长笔有界计算尾段，真实点和笔型标记不变，积压或初�
   fallback.move(42); fallback.tasks();
   assert.deepEqual(fallback.requests, [2]);
   assert.ok(fallback.paints() >= 2);
+});
+
+test('长艺术钢笔的接缝沿用速度和压力，预测及收锋仅处理未显示的笔尖', async () => {
+  const wasm = await import(path.join(dir, '../vendor/memokeep-ink/memokeep_ink_wasm.js'));
+  wasm.initSync({ module: fs.readFileSync(path.join(dir, '../vendor/memokeep-ink/memokeep_ink_wasm_bg.wasm')) });
+  const { createInkCore } = await import(path.join(dir, 'ink-core.js'));
+  const handle = createInkCore(wasm), ns = load('tools.js');
+  const type = ns.PEN_TYPES.find(t => t.key === 'calligraphy');
+  const calls = [];
+  const f = wetInkFixture({ livePreview(request) {
+    calls.push({ style: request.style, count: request.points.length / 6 });
+    return handle(request).result.polygon;
+  } });
+  const s = Object.assign(f.stroke, ns.penStyle(type, type.def, ns.COLORS[0]), { tolerance: .5 });
+  for (let i = 1; i < 144; i++) s.raw.push(30 + i, 50, .45, 0, 0, i * 4);
+  f.moveTip(); f.tasks(); f.frame();
+  for (let i = 144; i < 154; i++) s.raw.push(30 + i, 50, .45, 0, 0, i * 4);
+  s.predicted = [{ x: 186, y: 50, t: 620 }];
+  f.moveTip(); f.tasks(); f.frame();
+  const { style, count } = calls.at(-1);
+  assert.equal(style.history, 6);
+  assert.equal(style.predicted, 1);
+  assert.equal(count, 6 + 11 + 1);
+  assert.ok(style.flags & ns.FLAG.CUT_START);
+  const xs = () => s.tip.polygon.filter((_, i) => i % 2 === 0);
+  assert.ok(Math.min(...xs()) > 171 && Math.max(...xs()) > 186);
+  const raw = s.raw.slice();
+  s.predicted = []; s.finishTip = true;
+  f.shared.active = null; f.scene.committing.push(s); f.drawWet(true);
+  assert.equal(calls.at(-1).style.finished, true);
+  assert.equal(calls.at(-1).count, 6 + 11);
+  assert.ok(Math.max(...xs()) < 185);
+  assert.deepEqual(s.raw, raw);
+  assert.equal(s.style.history, undefined);
+  assert.equal(s.style.predicted, undefined);
 });
 
 test('长笔连续输入按帧更新笔尖，整笔预览限频，停笔或积压时及时补齐', () => {

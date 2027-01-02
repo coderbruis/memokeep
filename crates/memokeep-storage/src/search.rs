@@ -88,7 +88,7 @@ pub(crate) fn track(
         if crate::records::is_collection(field) && ids.is_some() {
             for id in ids.iter().flatten() {
                 db.execute(
-                    "INSERT OR IGNORE INTO desktop_search_dirty VALUES(?1,?2)",
+                    "INSERT OR IGNORE INTO desktop_search_dirty(field,id) VALUES(?1,?2)",
                     params![field, id],
                 )?;
             }
@@ -136,11 +136,11 @@ fn index_pairs(db: &Connection, entry: &Entry) -> Result<(), StorageError> {
 fn finish(db: &Connection, expected: i64) -> Result<(), StorageError> {
     db.execute("DELETE FROM desktop_search_dirty", [])?;
     db.execute(
-        "INSERT OR REPLACE INTO desktop_search_progress VALUES(1,?1,?1)",
+        "INSERT INTO desktop_search_progress(slot,base,target) VALUES(1,?1,?1) ON CONFLICT(slot) DO UPDATE SET base=excluded.base,target=excluded.target",
         [expected],
     )?;
     db.execute(
-        "INSERT OR REPLACE INTO desktop_search_revision VALUES(1,?1)",
+        "INSERT INTO desktop_search_revision(slot,revision) VALUES(1,?1) ON CONFLICT(slot) DO UPDATE SET revision=excluded.revision",
         [expected],
     )?;
     Ok(())

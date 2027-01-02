@@ -26,14 +26,7 @@
 }
 .mkc-mm-controls svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .mkc .mkc-mm-controls button:is(:hover,.on) { background: var(--mm-soft); color: var(--mm-accent); }
-.mkc-mm-controls .mkc-mm-left { left: 16px; top: 50%; transform: translateY(-50%); flex-direction: column; border-radius: 26px; }
-.mkc .mkc-mm-left button { width: 48px; padding: 0; height: 54px; flex-direction: column; font-size: 10px; border-radius: 17px; }
-.mkc-mm-left svg { height: 22px; width: 22px; }
-.mkc-mm-top { top: max(12px, var(--mm-inset, 0px)); right: 14px; }
-.mkc .mkc-mm-top [data-mm=exit] { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; max-width: 200px; min-width: 40px; }
-.mkc-mm-top i { padding: 2px 6px; color: white; background: var(--mm-accent); border-radius: 12px; font: 700 10px sans-serif; }
-/* 方案 1：隐藏冗余的脑图独立左栏与顶栏，完全复用画布固定工具栏，仅保留底部单条上下文胶囊。 */
-.mkc-mm-controls .mkc-mm-left,
+/* 复用画布固定工具栏，批注与节点手写共用底部操作栏。 */
 .mkc-mm-controls .mkc-mm-top { display: none !important; }
 .mkc-mm-bottom {
   left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom));
@@ -50,17 +43,11 @@
 .mkc-mm-bar i { display: block; height: 15px; width: 15px; border-radius: 50%; }
 .mkc .mkc-mm-bar [data-mm=delete] { color: #bd3642; }
 .mkc-gesturing .mkc-mm-bar { visibility: hidden; }
-.mkc-mm-controls.narrow .mkc-mm-top { left: 10px; right: auto; }
-.mkc-mm-controls.narrow .mkc-mm-left { left: 6px; }
 .mkc .mkc-mm-controls.narrow button { padding: 0 7px; font-size: 12px; }
-.mkc .mkc-mm-controls.narrow .mkc-mm-left button { width: 38px; height: 46px; padding: 0; font-size: 10px; }
 .mkc .mkc-mm-controls.narrow .mkc-mm-bar button { padding: 0 4px; }
-/* 竖屏把两侧工具移到上下边缘，给节点和连线留下连续的书写区。 */
-.mkc-mm-controls.compact .mkc-mm-left { top: calc(var(--mm-inset) + 56px); left: 10px; transform: none; flex-direction: row; }
-.mkc .mkc-mm-controls.compact .mkc-mm-left button { width: auto; height: 30px; padding: 0 9px; font-size: 12px; flex-direction: row; }
-.mkc-mm-controls.compact .mkc-mm-left svg { width: 16px; height: 16px; }
-.mkc-mm-controls.compact .mkc-mm-bottom { width: max-content; flex-wrap: wrap; justify-content: center; gap: 1px; border-radius: 20px; }
-.mkc-mm-controls.compact .mkc-mm-bar { left: 50%; bottom: calc(max(14px,env(safe-area-inset-bottom)) + 90px); transform: translateX(-50%); }
+/* 窄屏保持单行横滚，不能换行覆盖选中节点的操作。 */
+.mkc-mm-controls .mkc-mm-bottom { width: max-content; }
+.mkc-mm-controls.compact .mkc-mm-bar { left: 50%; bottom: calc(max(16px,env(safe-area-inset-bottom)) + 56px); transform: translateX(-50%); }
 .mkc .mkc-mm-controls.compact .mkc-mm-bar button { padding: 0 3px; font-size: 11px; }
 .mkc .mkc-mm-controls [hidden], .mkc-mm-world [hidden] { display: none; }
 

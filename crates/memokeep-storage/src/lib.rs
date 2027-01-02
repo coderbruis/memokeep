@@ -9,6 +9,7 @@ pub mod backup;
 pub mod canvas;
 pub mod canvas_api;
 pub mod canvas_backup;
+pub mod domains;
 pub mod images;
 pub mod pomodoro;
 pub mod publishing;
@@ -16,7 +17,7 @@ pub mod records;
 pub mod reminders;
 pub mod search;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const MAX_SAFE_REVISION: i64 = 9_007_199_254_740_991;
 pub type Fields = Map<String, Value>;
 // None means the entire field changed. Some contains only the affected record IDs.
@@ -91,7 +92,7 @@ pub fn initialize(path: &Path) -> Result<(), StorageError> {
         backup::install(&tx)?;
         tx.pragma_update(None, "user_version", 3)?;
     }
-    if version == 4 && records::installed_on(&tx)? {
+    if version >= 4 && records::installed_on(&tx)? {
         records::install_versions(&tx)?;
     }
     tx.commit()?;
@@ -107,10 +108,10 @@ pub(crate) fn connect(path: &Path) -> Result<Connection, StorageError> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "foreign_keys", true)?;
     let version = schema_version(&db)?;
-    if !matches!(version, 3 | 4) {
+    if !matches!(version, 3..=SCHEMA_VERSION) {
         return Err(StorageError::UnsupportedSchema(version));
     }
-    if version == 4 && !records::installed_on(&db)? {
+    if version >= 4 && !records::installed_on(&db)? {
         return Err(StorageError::InvalidRecord);
     }
     Ok(db)
@@ -156,12 +157,19 @@ pub fn read_fields_on(
 ) -> Result<Snapshot, StorageError> {
     let revision = revision(db, scope)?;
     let mut data = Fields::new();
+    let domains = domains::active(db, scope)?;
     {
         let mut query =
             db.prepare("SELECT payload FROM workspace_field WHERE scope=?1 AND field=?2")?;
         for name in names {
             if !valid_field(name) {
                 return Err(StorageError::InvalidField);
+            }
+            if let Some(table) = domains::table(name).filter(|_| domains) {
+                if let Some(value) = domains::read(db, scope, name, table)? {
+                    data.insert(name.to_owned(), value);
+                }
+                continue;
             }
             if records::enabled_on(db, scope)? && records::is_collection(name) {
                 if let Some(value) = records::read_collection_on(db, scope, name)? {
@@ -194,6 +202,16 @@ pub fn read_on(db: &Connection, scope: &str) -> Result<Snapshot, StorageError> {
         }
         fields
     };
+    if domains::active(db, scope)? {
+        for (name, table) in domains::TABLES {
+            if data.contains_key(*name) {
+                return Err(StorageError::InvalidRecord);
+            }
+            if let Some(value) = domains::read(db, scope, name, table)? {
+                data.insert((*name).to_owned(), value);
+            }
+        }
+    }
     if records::enabled_on(db, scope)? {
         for name in records::COLLECTIONS {
             data.remove(name);
@@ -270,6 +288,13 @@ fn write_on(
         let names = query.query_map([scope], |row| row.get::<_, String>(0))?;
         names.collect::<Result<BTreeSet<_>, _>>()?
     };
+    if domains::active(db, scope)? {
+        for (field, _) in domains::TABLES {
+            if records::present_on(db, scope, field)? {
+                previous_fields.insert((*field).to_owned());
+            }
+        }
+    }
     if records::enabled_on(db, scope)? {
         for field in records::COLLECTIONS {
             if records::present_on(db, scope, field)? {
@@ -354,12 +379,13 @@ fn apply_fields_records(
         .ok_or(StorageError::InvalidRevision)?;
     if current == 0 {
         db.execute(
-            "INSERT INTO workspace_revision VALUES (?1, ?2)",
+            "INSERT INTO workspace_revision(scope,revision) VALUES (?1, ?2)",
             params![scope, next],
         )?;
     }
     let mut changed = 0;
     let record_mode = records::enabled_on(db, scope)?;
+    let domains = domains::active(db, scope)?;
     let mut publishing_changes: Vec<FieldChange> = Vec::new();
     let mut record_fields = BTreeSet::new();
     for patch in record_patches {
@@ -379,6 +405,13 @@ fn apply_fields_records(
         }
     }
     for (name, value) in fields {
+        if let Some(table) = domains::table(name).filter(|_| domains) {
+            if domains::replace(db, scope, name, table, Some(value))? {
+                changed += 1;
+                publishing_changes.push((name.to_owned(), None));
+            }
+            continue;
+        }
         if record_mode && records::is_collection(name) {
             let (did_change, ids) = records::replace_on(db, scope, name, Some(value))?;
             if did_change {
@@ -389,7 +422,7 @@ fn apply_fields_records(
         }
         let payload = serde_json::to_string(value)?;
         let count = db.execute(
-            "INSERT INTO workspace_field VALUES (?1, ?2, ?3)
+            "INSERT INTO workspace_field(scope,field,payload) VALUES (?1, ?2, ?3)
              ON CONFLICT(scope, field) DO UPDATE SET payload = excluded.payload
              WHERE workspace_field.payload <> excluded.payload",
             params![scope, name, payload],
@@ -400,6 +433,13 @@ fn apply_fields_records(
         }
     }
     for field in removed {
+        if let Some(table) = domains::table(field).filter(|_| domains) {
+            if domains::replace(db, scope, field, table, None)? {
+                changed += 1;
+                publishing_changes.push((field.to_owned(), None));
+            }
+            continue;
+        }
         if record_mode && records::is_collection(field) {
             let (did_change, ids) = records::replace_on(db, scope, field, None)?;
             if did_change {

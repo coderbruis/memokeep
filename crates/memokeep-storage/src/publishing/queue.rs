@@ -8,7 +8,7 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS markdown_publish_queue(collection TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(collection,id));
         CREATE TABLE IF NOT EXISTS markdown_publish_intent(root TEXT NOT NULL,owner TEXT NOT NULL,path TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(root,owner,path,digest));")?;
     if !installed {
-        db.execute("INSERT INTO markdown_publish_queue SELECT '*','*',coalesce((SELECT revision FROM workspace_revision WHERE scope='desktop'),0) FROM markdown_publishing WHERE slot=1 AND (pending<>0 OR published_revision IS NULL OR published_revision<>coalesce((SELECT revision FROM workspace_revision WHERE scope='desktop'),0))", [])?;
+        db.execute("INSERT INTO markdown_publish_queue(collection,id,revision) SELECT '*','*',coalesce((SELECT revision FROM workspace_revision WHERE scope='desktop'),0) FROM markdown_publishing WHERE slot=1 AND (pending<>0 OR published_revision IS NULL OR published_revision<>coalesce((SELECT revision FROM workspace_revision WHERE scope='desktop'),0))", [])?;
     }
     Ok(())
 }
@@ -49,7 +49,7 @@ pub fn enqueue_on(
     install(db)?;
     if matches!(field, "documents" | "cardDocuments") && record_ids.is_some() {
         for id in record_ids.into_iter().flatten() {
-            db.execute("INSERT INTO markdown_publish_queue VALUES(?1,?2,?3) ON CONFLICT(collection,id) DO UPDATE SET revision=max(revision,excluded.revision)", params![field,id,revision])?;
+            db.execute("INSERT INTO markdown_publish_queue(collection,id,revision) VALUES(?1,?2,?3) ON CONFLICT(collection,id) DO UPDATE SET revision=max(revision,excluded.revision)", params![field,id,revision])?;
         }
     } else {
         full_on(db, revision)?;
@@ -59,7 +59,7 @@ pub fn enqueue_on(
 }
 
 pub(super) fn full_on(db: &Connection, revision: i64) -> rusqlite::Result<()> {
-    db.execute("INSERT INTO markdown_publish_queue VALUES('*','*',?1) ON CONFLICT(collection,id) DO UPDATE SET revision=max(revision,excluded.revision)", [revision])?;
+    db.execute("INSERT INTO markdown_publish_queue(collection,id,revision) VALUES('*','*',?1) ON CONFLICT(collection,id) DO UPDATE SET revision=max(revision,excluded.revision)", [revision])?;
     Ok(())
 }
 
@@ -111,7 +111,7 @@ pub(super) fn intent(
     digest: &str,
 ) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT OR IGNORE INTO markdown_publish_intent VALUES(?1,?2,?3,?4)",
+        "INSERT OR IGNORE INTO markdown_publish_intent(root,owner,path,digest) VALUES(?1,?2,?3,?4)",
         params![root, owner, path, digest],
     )?;
     Ok(())

@@ -20,7 +20,7 @@ function toolbar(saved, supported = true, inkModel, readOnly = false) {
   const nodes = new Map(), messages = [];
   const $ = selector => {
     if (!nodes.has(selector)) nodes.set(selector, {
-      style: { setProperty() {} }, classList: { toggle() {} },
+      style: { setProperty() {} }, classList: { toggle() {}, contains() { return false; } },
       children: Array.from({ length: 3 }, () => ({ dataset: {}, classList: { toggle() {} } })),
       addEventListener(type, handler) { this[type] = handler; }, querySelectorAll: () => [],
       querySelector(child) { return $(selector + ' ' + child); },
@@ -46,6 +46,32 @@ function toolbar(saved, supported = true, inkModel, readOnly = false) {
   }
   return { tools, input, click, open, $, messages, saved: () => pens, settle };
 }
+
+test('极速草稿启用日常笔记笔盒，保留用户的快速画布默认模板和书写设置', () => {
+  const storage = new Map([
+    ['memokeep-canvas-quick-presets', JSON.stringify([{ id: 'custom', penCaseId: 'course', isDefault: true }])],
+    ['memokeep.canvas.pens', JSON.stringify({ activePenCase: 'course', current: 'dynamic', natural: { auto: true } })],
+  ]);
+  const context = vm.createContext({ localStorage: {
+    getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+  } });
+  for (const file of ['tools', 'canvas-toolbar', 'paper', 'paper-dialog']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas', file + '.js'), 'utf8'), context);
+  }
+  const api = context.MemoKeepCanvas;
+  const draft = api.draftCanvasPreset();
+  assert.equal(draft.paper.kind, 'dots');
+  assert.equal(draft.paper.spacing, 26);
+  assert.equal(draft.expand, 'both');
+  api.setActivePenCase(draft.penCaseId);
+  const pens = JSON.parse(storage.get('memokeep.canvas.pens'));
+  assert.equal(pens.activePenCase, 'daily');
+  assert.equal(pens.natural.auto, true);
+  assert.equal(api.defaultQuickCanvasPreset().id, 'custom');
+  const tray = toolbar(pens).$('.mkc-tray').innerHTML;
+  assert.match(tray, /data-slot="highlighter"/);
+  assert.doesNotMatch(tray, /data-slot="dynamic"/);
+});
 
 test('仅可写且开启实时美化时按书写语言预热，切换字体和只读查看不触发', () => {
   const warmed = [];

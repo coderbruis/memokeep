@@ -152,7 +152,7 @@ pub fn register_extension(db: &Connection, namespace: &str) -> Result<(), Backup
     )
     .map_err(crate::StorageError::from)?;
     db.execute(
-        "INSERT OR IGNORE INTO workspace_backup_extension VALUES(?1)",
+        "INSERT OR IGNORE INTO workspace_backup_extension(namespace) VALUES(?1)",
         [namespace],
     )
     .map_err(crate::StorageError::from)?;
@@ -352,7 +352,7 @@ pub(crate) fn save_preview(db: &Connection, token: &str, digest: &str) -> Result
     db.execute_batch("CREATE TABLE IF NOT EXISTS desktop_backup_extension_preview(token TEXT PRIMARY KEY,extension_digest TEXT NOT NULL); DELETE FROM desktop_backup_extension_preview")
         .map_err(crate::StorageError::from)?;
     db.execute(
-        "INSERT INTO desktop_backup_extension_preview VALUES(?1,?2)",
+        "INSERT INTO desktop_backup_extension_preview(token,extension_digest) VALUES(?1,?2)",
         params![token, digest],
     )
     .map_err(crate::StorageError::from)?;
@@ -390,7 +390,7 @@ pub(crate) fn save_undo(
 ) -> Result<(), BackupError> {
     install_undo(db)?;
     db.execute(
-        "INSERT OR REPLACE INTO desktop_backup_extension_undo VALUES(1,?1,?2)",
+        "INSERT INTO desktop_backup_extension_undo(slot,checkpoint_digest,extension_digest) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET checkpoint_digest=excluded.checkpoint_digest,extension_digest=excluded.extension_digest",
         params![checkpoint, extensions],
     )
     .map_err(crate::StorageError::from)?;

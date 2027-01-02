@@ -7,6 +7,7 @@
   const doc = global.document;
   const DEFAULT_KEY = 'memokeep-canvas-default-paper';
   const DEFAULT_EXPAND_KEY = 'memokeep-canvas-default-expand';
+  const DEFAULT_PEN_CASE_KEY = 'memokeep-canvas-default-pencase';
   const PALETTE_KEY = 'memokeep-canvas-palette';
   const QUICK_KEY = 'memokeep-canvas-quick-presets';
 
@@ -42,15 +43,28 @@
     const raw = readJson(DEFAULT_EXPAND_KEY);
     return NS.normalizeExpand ? NS.normalizeExpand(raw) : (['both', 'vertical', 'horizontal'].includes(raw) ? raw : 'both');
   }
+  function penCasesList() {
+    if (typeof NS.getPenCases === 'function') return NS.getPenCases();
+    return [{ id: 'daily', icon: '📓', name: '日常笔记笔盒', sysDefault: true, pens: ['fountain', 'calligraphy', 'highlighter'] }];
+  }
+  function penCaseOf(id) {
+    const list = penCasesList();
+    return list.find(c => c.id === id) || list[0];
+  }
+  function defaultPenCase() {
+    const saved = readJson(DEFAULT_PEN_CASE_KEY);
+    return penCaseOf(saved).id;
+  }
   function palette() {
     const saved = readJson(PALETTE_KEY) || {};
     const clean = list => (Array.isArray(list) ? list.filter(c => /^#[0-9A-F]{6}$/.test(c)).slice(0, 24) : []);
     return { background: clean(saved.background), guide: clean(saved.guide) };
   }
+  const DRAFT_PRESET = { id: 'qk-draft', name: '极速草稿', paper: { kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 26 }, expand: 'both', folder: '', penCaseId: 'daily', isDefault: true };
   const SEED_QUICK_PRESETS = [
-    { id: 'qk-draft', name: '极速草稿', paper: { kind: 'dots', background: '#FFFDF8', guide: '#D9D3C4', spacing: 26 }, expand: 'both', folder: '', isDefault: true },
-    { id: 'qk-cornell', name: '课堂康奈尔', paper: { kind: 'dots', template: 'cornell-morandi', accent: '#8FA8B5', background: '#FFFDF8', guide: '#D9D3C4', spacing: 28 }, expand: 'vertical', folder: '', isDefault: false },
-    { id: 'qk-board', name: '架构白板', paper: { kind: 'grid', background: '#FFFFFF', guide: '#C9CDD3', spacing: 24 }, expand: 'horizontal', folder: '', isDefault: false },
+    DRAFT_PRESET,
+    { id: 'qk-cornell', name: '课堂康奈尔', paper: { kind: 'dots', template: 'cornell-morandi', accent: '#8FA8B5', background: '#FFFDF8', guide: '#D9D3C4', spacing: 28 }, expand: 'vertical', folder: '', penCaseId: 'course', isDefault: false },
+    { id: 'qk-board', name: '架构白板', paper: { kind: 'grid', background: '#FFFFFF', guide: '#C9CDD3', spacing: 24 }, expand: 'horizontal', folder: '', penCaseId: 'wrong', isDefault: false },
   ];
   function normalizeQuickPreset(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
@@ -60,7 +74,8 @@
     try { cleanPaper = NS.normalizePaper(raw.paper); } catch { cleanPaper = { ...NS.DEFAULT_PAPER }; }
     const expand = NS.normalizeExpand ? NS.normalizeExpand(raw.expand) : (['both', 'vertical', 'horizontal'].includes(raw.expand) ? raw.expand : 'both');
     const folder = String(raw.folder || '').trim().slice(0, 60);
-    return { id, name, paper: cleanPaper, expand, folder, isDefault: raw.isDefault === true };
+    const penCaseId = String(raw.penCaseId || 'daily').trim().slice(0, 40) || 'daily';
+    return { id, name, paper: cleanPaper, expand, folder, penCaseId, isDefault: raw.isDefault === true };
   }
   function quickCanvasPresets() {
     const saved = readJson(QUICK_KEY);
@@ -86,8 +101,8 @@
     const tplId = p.paper?.template || p.paper?.kind || 'dots';
     const tplName = templates.find(t => t.id === tplId)?.name || NS.PAPER_KIND_LABELS?.[p.paper?.kind] || '点阵纸';
     const expLabel = EXPAND_OPTIONS.find(x => x.id === p.expand)?.label || '自由扩展';
-    const sp = p.paper?.kind === 'blank' && !p.paper?.template ? '' : ` · ${p.paper?.spacing || 28}pt`;
-    return `${tplName} · ${expLabel}${sp}`;
+    const cs = penCaseOf(p.penCaseId);
+    return `${tplName} · ${expLabel} · ${cs.icon} ${cs.name}`;
   }
 
   const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -106,6 +121,7 @@
     let expandTouched = !!expand;
     let selectedCategory = 'all';
     let selectedFolder = String(folder || '').trim();
+    let selectedPenCase = defaultPenCase();
     const folderList = [...new Set([...(Array.isArray(folders) ? folders : []), ...(selectedFolder ? [selectedFolder] : [])].filter(Boolean))];
     let addingFolder = false;
     let spacingTouched = false;
@@ -172,6 +188,10 @@
                       <button type="button" class="mk-folder-inline-ok" data-folder-confirm>添加</button>
                     </div>
                   </div>
+                  <div class="mk-paper-field">
+                    <span data-pencase-lbl>选择笔盒</span>
+                    <div class="mk-paper-pencases" role="radiogroup" aria-label="选择笔盒"></div>
+                  </div>
                 </div>
               ` : ''}
             </div>
@@ -223,12 +243,13 @@
         const expLabel = EXPAND_OPTIONS.find(x => x.id === p.expand)?.label || '自由扩展';
         const svg = NS.renderPaperSvg ? NS.renderPaperSvg(p.paper, `qk_${idx}_`) : '';
         const bgStyle = svg ? '' : cssTextOf(p.paper, 0.45);
+        const cs = penCaseOf(p.penCaseId);
         return `<div class="mk-qk-card${p.isDefault ? ' is-def' : ''}">
           <div class="mk-qk-card-top">
             <span class="mk-qk-thumb" style="${bgStyle}">${svg}</span>
             <div class="mk-qk-info">
               <div class="mk-qk-title"><b>${esc(p.name)}</b>${p.isDefault ? '<em class="mk-qk-def-tag">默认直达</em>' : ''}</div>
-              <div class="mk-qk-tags"><span>${esc(tplName)}</span><span>${esc(expLabel)}</span>${p.paper.kind === 'blank' && !p.paper.template ? '' : `<span>${p.paper.spacing}pt</span>`}${p.folder ? `<span>📁 ${esc(p.folder)}</span>` : ''}</div>
+              <div class="mk-qk-tags"><span>${esc(tplName)}</span><span>${esc(expLabel)}</span><span>${esc(cs.icon)} ${esc(cs.name)}</span>${p.folder ? `<span>📁 ${esc(p.folder)}</span>` : ''}</div>
             </div>
             ${presets.length > 1 ? `<button type="button" class="mk-qk-del" data-qk-del="${esc(p.id)}" title="删除" aria-label="删除 ${esc(p.name)}">×</button>` : ''}
           </div>
@@ -248,6 +269,7 @@
       expandTouched = true;
       spacingTouched = true;
       selectedFolder = p.folder || '';
+      selectedPenCase = penCaseOf(p.penCaseId).id;
       if (selectedFolder && !folderList.includes(selectedFolder)) folderList.push(selectedFolder);
       const nameInp = $('.mk-paper-name');
       if (nameInp) nameInp.value = p.name || '';
@@ -281,6 +303,8 @@
         }
         const nameLbl = $('[data-name-lbl]');
         if (nameLbl) nameLbl.textContent = editingPresetId ? '快速画布名称' : '画布名称';
+        const pcLbl = $('[data-pencase-lbl]');
+        if (pcLbl) pcLbl.textContent = editingPresetId ? '绑定笔盒（快速创建时自动加载）' : '选择笔盒';
         if (activeTab === 'quick') { renderQuickGrid(); return; }
       }
       const showV = !creating || expandMode === 'both' || expandMode === 'vertical';
@@ -335,6 +359,18 @@
           + `<button type="button" class="mk-folder-pill new" data-folder-new>＋ 新建目录</button>`;
         const addRow = $('.mk-paper-folder-add');
         if (addRow) addRow.hidden = !addingFolder;
+      }
+      const penCasesEl = $('.mk-paper-pencases');
+      if (penCasesEl) {
+        const list = penCasesList();
+        if (!list.some(c => c.id === selectedPenCase)) selectedPenCase = list[0].id;
+        penCasesEl.innerHTML = list.map(cs => {
+          const on = selectedPenCase === cs.id;
+          return `<button type="button" role="radio" data-pencase="${esc(cs.id)}" class="mk-pencase-pill${on ? ' on' : ''}" aria-checked="${on}">
+            <span>${esc(cs.icon)} ${esc(cs.name)}</span>
+            ${cs.sysDefault ? '<small>默认</small>' : `<small>${cs.pens.length}支</small>`}
+          </button>`;
+        }).join('');
       }
       const expandEl = $('.mk-paper-expand');
       if (expandEl) {
@@ -469,6 +505,7 @@
             title: placeholder || p.name,
             paper: NS.normalizePaper(p.paper),
             expand: p.expand || 'both',
+            penCaseId: penCaseOf(p.penCaseId).id,
             makeDefault: false,
           });
         }
@@ -482,6 +519,7 @@
             paper: clean,
             expand: expandMode,
             folder: selectedFolder,
+            penCaseId: selectedPenCase,
             isDefault: false,
           };
           presets = saveQuickCanvasPresets([newEntry, ...presets]);
@@ -503,6 +541,7 @@
           if (creating && !expandTouched && tpl.expand) expandMode = tpl.expand;
         }
         else if (button.dataset.accentHex) { state.accent = button.dataset.accentHex; }
+        else if (button.dataset.pencase) { selectedPenCase = button.dataset.pencase; }
         else if (button.dataset.folder !== undefined) { selectedFolder = button.dataset.folder; addingFolder = false; }
         else if (button.hasAttribute('data-folder-new')) {
           addingFolder = !addingFolder;
@@ -576,11 +615,12 @@
               paper: clean,
               expand: expandMode,
               folder: selectedFolder,
+              penCaseId: selectedPenCase,
               isDefault: false,
             }, ...presets]);
           } else {
             presets = saveQuickCanvasPresets(presets.map(x => x.id === editingPresetId
-              ? { ...x, name: rawName, paper: clean, expand: expandMode, folder: selectedFolder }
+              ? { ...x, name: rawName, paper: clean, expand: expandMode, folder: selectedFolder, penCaseId: selectedPenCase }
               : x));
           }
           editingPresetId = null;
@@ -595,13 +635,17 @@
         const makeDefault = $('.mk-paper-default').checked;
         if (makeDefault) {
           writeJson(DEFAULT_KEY, clean);
-          if (creating) writeJson(DEFAULT_EXPAND_KEY, expandMode);
+          if (creating) {
+            writeJson(DEFAULT_EXPAND_KEY, expandMode);
+            writeJson(DEFAULT_PEN_CASE_KEY, selectedPenCase);
+          }
         }
         finish({
           organization,
           title: creating ? ($('.mk-paper-name').value.trim() || placeholder) : null,
           paper: clean,
           expand: creating ? expandMode : undefined,
+          penCaseId: creating ? selectedPenCase : undefined,
           makeDefault,
         });
       });
@@ -619,6 +663,7 @@
     openPaperDialog,
     defaultCanvasPaper: defaultPaper,
     defaultCanvasExpand: defaultExpand,
+    draftCanvasPreset: () => normalizeQuickPreset(DRAFT_PRESET),
     quickCanvasPresets,
     defaultQuickCanvasPreset,
     quickCanvasSummary,

@@ -11,6 +11,39 @@
   const brushes = [...PEN_TYPES, NS.HIGHLIGHTER_TYPE, laser];
   const toolOf = t => ['highlighter', 'laser'].includes(t.key) ? t.key : 'pen';
   const DOCK_KEY = 'memokeep.canvas.dock', PENS_KEY = 'memokeep.canvas.pens';
+  const MAX_CASE_PENS = 5;
+  const DEFAULT_PEN_CASES = [
+    { id: 'daily',  icon: '📓', name: '日常笔记笔盒', sysDefault: true,  pens: ['fountain', 'calligraphy', 'highlighter'] },
+    { id: 'wrong',  icon: '📝', name: '错题集笔盒',   sysDefault: false, pens: ['calligraphy', 'fineliner', 'highlighter', 'underline'] },
+    { id: 'course', icon: '🎓', name: '课程学习笔盒', sysDefault: false, pens: ['fountain', 'dynamic', 'highlighter', 'laser'] },
+    { id: 'sketch', icon: '🎨', name: '手账绘画笔盒', sysDefault: false, pens: ['calligraphy', 'pencil', 'brush', 'marker'] },
+  ];
+  function getPenCases() {
+    let saved = null;
+    try { saved = JSON.parse(global.localStorage?.getItem(PENS_KEY) || 'null'); } catch {}
+    const list = Array.isArray(saved?.penCases) && saved.penCases.length ? saved.penCases : DEFAULT_PEN_CASES;
+    return list.map(cs => ({
+      id: String(cs.id || 'daily'),
+      icon: String(cs.icon || '✨'),
+      name: String(cs.name || '自定义笔盒').slice(0, 16),
+      sysDefault: cs.id === 'daily' || cs.sysDefault === true,
+      pens: Array.isArray(cs.pens) && cs.pens.length ? cs.pens.slice(0, MAX_CASE_PENS) : ['fountain', 'calligraphy', 'highlighter'],
+    }));
+  }
+  function setActivePenCase(caseId) {
+    if (!caseId) return;
+    try {
+      const saved = JSON.parse(global.localStorage?.getItem(PENS_KEY) || '{}') || {};
+      const cases = getPenCases();
+      const target = cases.find(c => c.id === caseId);
+      if (!target) return;
+      saved.activePenCase = target.id;
+      if (target.pens.length && (!saved.current || !target.pens.includes(saved.current))) {
+        saved.current = target.pens[0];
+      }
+      global.localStorage?.setItem(PENS_KEY, JSON.stringify(saved));
+    } catch {}
+  }
 
   const ICON = {
     pen: '<path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/><path d="M13 7l3 3"/>',
@@ -220,6 +253,7 @@
           ${brushes.map(t => penButton(t)).join('')}
         </span>
         <button class="mkc-tool mkc-pen mkc-eraser-btn" data-tool="eraser" title="橡皮擦（再点一次调整大小和擦除方式）" aria-label="橡皮擦">${penArt('eraser')}</button>
+        <button type="button" class="mkc-tool mkc-tray-more" data-act="tray-more" title="笔盒与更多画笔" aria-label="笔盒与更多画笔"><svg class="mkc-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <span class="mkc-sep"></span>
         <span class="mkc-group mkc-colors"></span>
         <span class="mkc-sep mkc-sep-sizes"></span>
@@ -234,6 +268,8 @@
       </div>`;
   const popsMarkup = () => `
       <div class="mkc-pop mkc-writing-pop" role="group" aria-label="书写设置"></div>
+      <div class="mkc-pop mkc-more-pens-pop" role="group" aria-label="场景笔盒与全部画笔"></div>
+      <div class="mkc-drag-ghost" aria-hidden="true"></div>
       <div class="mkc-pop mkc-pen-pop">
         <div class="mkc-pop-head mkc-pop-drag" title="按住顶部可拖动并固定位置"><button data-act="pen-reset">重置</button><h3 class="mkc-pop-title">钢笔</h3><span class="mkc-pop-head-r"><button type="button" class="mkc-pin-btn" data-act="pen-pin" title="固定在画布上，边写边调参数">固定</button><button data-act="pen-adv">高级</button></span></div>
         <div class="mkc-preview-wrap">
@@ -330,6 +366,7 @@
       font: typeof savedNatural.font === 'string' && savedNatural.font || 'wenkai-lite',
       dynamicBold: savedNatural.dynamicBold !== false, uniform: savedNatural.uniform !== false,
       snapPaper: savedNatural.snapPaper !== false,
+      preserveSymbols: savedNatural.preserveSymbols !== false,
       fixedSize: Number.isInteger(savedNatural.fixedSize) && savedNatural.fixedSize >= 0 && savedNatural.fixedSize <= 64 ? savedNatural.fixedSize : 0,
       letterSpacing: Number.isInteger(savedNatural.letterSpacing) && savedNatural.letterSpacing >= -2 && savedNatural.letterSpacing <= 8 ? savedNatural.letterSpacing : 0,
       lineHeight: Number.isFinite(savedNatural.lineHeight) && savedNatural.lineHeight >= 1.1 && savedNatural.lineHeight <= 2.0 ? +Number(savedNatural.lineHeight).toFixed(1) : 1.4,
@@ -387,11 +424,30 @@
     if (eraser.hlOnly) eraser.eraseTape = false;
     let dock = ctx.readJson(DOCK_KEY, 'top');
     let advanced = false, recFold = savedPens.recFold === true, namingPreset = false, autoSavedFlag = false;
+    const normalizeCase = cs => {
+      if (!cs || typeof cs !== 'object' || !cs.id) return null;
+      const validPens = Array.isArray(cs.pens)
+        ? cs.pens.filter((id, i, a) => slots.has(id) && a.indexOf(id) === i).slice(0, MAX_CASE_PENS)
+        : [];
+      if (!validPens.length) validPens.push(...Array.from(slots.keys()).slice(0, 3));
+      return { id: String(cs.id), icon: String(cs.icon || '✨'), name: String(cs.name || '自定义笔盒').slice(0, 16), pens: validPens };
+    };
+    const savedCases = Array.isArray(savedPens.penCases) ? savedPens.penCases.map(normalizeCase).filter(Boolean) : [];
+    let penCases = savedCases.length ? savedCases : DEFAULT_PEN_CASES.map(normalizeCase).filter(Boolean);
+    let activeCaseId = penCases.some(c => c.id === savedPens.activePenCase) ? savedPens.activePenCase : penCases[0].id;
+    const currentCase = () => penCases.find(c => c.id === activeCaseId) || penCases[0];
+    let moreTab = 'cases', creatingCase = false;
+    // 已有的副本笔槽确保在当前笔盒中可见，不丢失用户复制的笔。
+    for (const id of slots.keys()) {
+      if (id !== slots.get(id).key && !currentCase().pens.includes(id) && currentCase().pens.length < MAX_CASE_PENS) {
+        currentCase().pens.push(id);
+      }
+    }
     const savePens = () => {
       pens[penKey].color = color;
       const copies = Object.fromEntries(Array.from(slots, ([id, t]) => [id, t.key]).filter(([id, key]) => id !== key));
       ctx.writeJson(PENS_KEY, {
-        ...pens, copies, customPresets, customColors, deviceCards: true, customFirst: true, eraser, current: penKey, color, recFold,
+        ...pens, copies, penCases, activePenCase: activeCaseId, customPresets, customColors, deviceCards: true, customFirst: true, eraser, current: penKey, color, recFold,
         // 不支持识别的宿主只更新开关和强度，保留已有的字体、语言等偏好。
         natural: canRecognize ? natural : { ...savedNatural, auto: natural.auto, autoShape: natural.autoShape, strength: natural.strength },
       });
@@ -430,9 +486,122 @@
     }
     $('.mkc-sizes').innerHTML = $('.mkc-cur-sizes').innerHTML = sizes;
     function renderTray() {
-      $('.mkc-tray').innerHTML = Array.from(slots, ([id, t]) => penButton(t, id)).join('');
+      const c = currentCase();
+      const visibleIds = Array.from(slots.keys()).filter(id => c.pens.includes(id) || id === penKey);
+      $('.mkc-tray').innerHTML = visibleIds.map(id => penButton(slots.get(id), id)).join('');
+      const moreBtn = $('.mkc-tray-more');
+      if (moreBtn) {
+        moreBtn.hidden = slots.size <= 1;
+        moreBtn.classList.toggle('on', !!$('.mkc-more-pens-pop')?.classList.contains('on'));
+      }
+      $$('.mkc-tray [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool && b.dataset.slot === penKey));
+      renderSwatches();
     }
-    if (slots.size > brushes.length) renderTray();
+    function renderMorePens() {
+      const pop = $('.mkc-more-pens-pop');
+      if (!pop) return;
+      const c = currentCase();
+      const inIds = c.pens.filter(id => slots.has(id));
+      const availIds = Array.from(slots.keys()).filter(id => !inIds.includes(id));
+      const penCard = (id, inCase) => {
+        const t = slots.get(id);
+        const active = id === penKey && (tool === 'pen' || tool === 'highlighter' || tool === 'laser');
+        const col = rgba(id === penKey ? color : pens[id].color);
+        const disabled = inCase ? inIds.length <= 1 : inIds.length >= MAX_CASE_PENS;
+        return `<div class="mkc-mp-card${inCase ? '' : ' avail'}${active ? ' on' : ''}" data-mp-drag="${id}" data-in-case="${inCase ? '1' : '0'}" style="--mkc-pen:${col}">
+          <div class="mkc-mp-top">
+            <span class="mkc-mp-art" data-type="${t.key}">${penArt(t.key, 'mp-' + id)}</span>
+            <button type="button" class="mkc-mp-act ${inCase ? 'rem' : 'add'}" data-mp-toggle="${id}" ${disabled ? 'disabled' : ''} title="${inCase ? '移出笔盒' : '加入笔盒'}">${inCase ? '−' : '+'}</button>
+          </div>
+          <div class="mkc-mp-name"><b>${escHtml(t.name)}</b><small>${pens[id].size}pt</small></div>
+        </div>`;
+      };
+      const shortName = escHtml(c.name.replace(/笔盒$/, ''));
+      if (moreTab === 'cases') {
+        const cardsHtml = penCases.map(cs => {
+          const on = cs.id === activeCaseId;
+          const isCustom = cs.id.startsWith('case_');
+          const valid = cs.pens.filter(id => slots.has(id));
+          return `<div class="mkc-case-card${on ? ' on' : ''}" data-case-pick="${escHtml(cs.id)}">
+            <div class="mkc-cc-top">
+              <span class="mkc-cc-title"><span>${escHtml(cs.icon)}</span><span>${escHtml(cs.name)}</span></span>
+              <span class="mkc-cc-top-r">
+                <span class="mkc-cc-badge">${on ? '使用中' : `${valid.length} 支`}</span>
+                <button type="button" class="mkc-cc-edit" data-case-edit="${escHtml(cs.id)}">编辑</button>
+                ${isCustom ? `<button type="button" class="mkc-cc-del" data-case-del="${escHtml(cs.id)}" title="删除笔盒">✕</button>` : ''}
+              </span>
+            </div>
+            <div class="mkc-cc-preview">
+              ${valid.map(id => {
+                const t = slots.get(id), col = rgba(id === penKey ? color : pens[id].color);
+                return `<span class="mkc-cc-mini mkc-mp-art" data-type="${t.key}" style="--mkc-pen:${col}">${penArt(t.key, 'cc-' + cs.id + '-' + id)}</span>`;
+              }).join('')}
+            </div>
+            <div class="mkc-cc-names">${valid.map(id => escHtml(slots.get(id).name)).join(' · ')}</div>
+          </div>`;
+        }).join('');
+        pop.innerHTML = `
+          <div class="mkc-mp-seg">
+            <button type="button" class="on" data-mp-tab="cases">我的笔盒 (${penCases.length})</button>
+            <button type="button" data-mp-tab="pens">编辑 · ${shortName} (${inIds.length}/${MAX_CASE_PENS})</button>
+          </div>
+          <div class="mkc-mp-scroll">
+            <div class="mkc-case-list">${cardsHtml}</div>
+            ${creatingCase
+              ? `<div class="mkc-new-case"><input class="mkc-new-case-inp" placeholder="输入笔盒名，如：英语精读笔盒" maxlength="16"><button type="button" data-case-act="confirm-new">创建并编辑</button></div>`
+              : `<button type="button" class="mkc-add-case-cta" data-case-act="start-new">＋ 新建自定义笔盒</button>`}
+          </div>`;
+      } else {
+        pop.innerHTML = `
+          <div class="mkc-mp-seg">
+            <button type="button" data-mp-tab="cases">我的笔盒 (${penCases.length})</button>
+            <button type="button" class="on" data-mp-tab="pens">编辑 · ${shortName} (${inIds.length}/${MAX_CASE_PENS})</button>
+          </div>
+          <div class="mkc-edit-banner">
+            <div class="mkc-edit-name-wrap">
+              <span>${escHtml(c.icon)}</span>
+              <input class="mkc-case-name-inp" value="${escHtml(c.name)}" placeholder="输入笔盒名称" maxlength="16" aria-label="笔盒名称">
+            </div>
+            <button type="button" data-mp-tab="cases">完成</button>
+          </div>
+          <div class="mkc-mp-scroll">
+            <div class="mkc-drop-zone" data-drop-zone="add">
+              <div class="mkc-dz-hd"><span>已装入笔盒 (${inIds.length}/${MAX_CASE_PENS})</span><span class="mkc-dz-hint">长按拖到底部移除</span></div>
+              <div class="mkc-mp-grid">${inIds.map(id => penCard(id, true)).join('')}</div>
+            </div>
+            ${availIds.length ? `<div class="mkc-avail-zone" data-drop-zone="avail">
+              <div class="mkc-dz-hd"><span>更多画笔</span><span class="mkc-dz-hint">长按拖入上方添加</span></div>
+              <div class="mkc-mp-grid">${availIds.map(id => penCard(id, false)).join('')}</div>
+            </div>` : ''}
+          </div>
+          <div class="mkc-trash-zone" data-drop-zone="trash">🗑️ 拖到此处移出笔盒</div>`;
+      }
+      clampPop(pop);
+    }
+    function addPenToCase(id) {
+      const c = currentCase();
+      if (!slots.has(id) || c.pens.includes(id)) return;
+      if (c.pens.length >= MAX_CASE_PENS) { ctx.toast?.(`每个笔盒最多装 ${MAX_CASE_PENS} 支笔`); return; }
+      c.pens.push(id);
+      savePens();
+      renderTray();
+      renderMorePens();
+      layoutToolbar();
+      ctx.toast?.(`已将「${slots.get(id).name}」加入${c.name}`);
+    }
+    function removePenFromCase(id) {
+      const c = currentCase();
+      if (!c.pens.includes(id)) return;
+      if (c.pens.length <= 1) { ctx.toast?.('笔盒里至少保留 1 支笔'); return; }
+      c.pens = c.pens.filter(x => x !== id);
+      if (penKey === id) selectTool(toolOf(slots.get(c.pens[0])), c.pens[0]);
+      savePens();
+      renderTray();
+      renderMorePens();
+      layoutToolbar();
+      ctx.toast?.(`已将「${slots.get(id).name}」移出${c.name}`);
+    }
+    renderTray();
     rebuildSwatches();
     function removeCustomColor(target) {
       const idx = customColors.indexOf(target >>> 0);
@@ -504,17 +673,34 @@
       const open = $$('.mkc-pop.on').filter(p => force || !p.classList.contains('mkc-pop-pinned'));
       if (open.includes(writingPop)) ctx.writingBtn.setAttribute('aria-expanded', 'false');
       open.forEach(p => p.classList.remove('on'));
+      $('.mkc-tray-more')?.classList.remove('on');
       $$('.mkc-note-selected').forEach(n => n.classList.remove('mkc-note-selected'));
       return open.length > 0;
     }
+    function popTopInset(x, pw) {
+      const bar = ctx.slotted ? ctx.writingBtn?.closest('.mk-canvas-bar') : $('.mkc-corner-right');
+      if (!bar) return 12;
+      const bounds = bar.getBoundingClientRect(), area = root.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return 12;
+      const barL = bounds.left - area.left;
+      const barR = bounds.right - area.left;
+      const barB = bounds.bottom - area.top;
+      if (x + pw + 8 > barL && x - 8 < barR) return Math.max(12, Math.ceil(barB + 10));
+      return 12;
+    }
     function clampPop(pop) {
       if (!pop || !pop.classList.contains('on')) return;
-      const pw = pop.offsetWidth, ph = pop.offsetHeight;
+      const pw = pop.offsetWidth;
       const curL = parseFloat(pop.style.left) || 12;
       const curT = parseFloat(pop.style.top) || 12;
-      pop.style.left = `${Math.min(Math.max(12, ctx.width - pw - 12), Math.max(12, curL))}px`;
-      pop.style.top = `${Math.min(Math.max(12, ctx.height - ph - 12), Math.max(12, curT))}px`;
+      const x = Math.min(Math.max(12, ctx.width - pw - 12), Math.max(12, curL));
+      const minTop = popTopInset(x, pw);
+      pop.style.maxHeight = `${Math.max(220, ctx.height - minTop - 12)}px`;
+      const ph = pop.offsetHeight;
+      pop.style.left = `${x}px`;
+      pop.style.top = `${Math.min(Math.max(minTop, ctx.height - ph - 12), Math.max(minTop, curT))}px`;
     }
+    ctx.clampPop = clampPop;
     function openPop(pop, button) {
       ctx.outline?.close();
       closePops(pop.classList.contains('mkc-pen-pop'));
@@ -532,8 +718,9 @@
       else if (dock === 'bottom') { x = bx + b.width / 2 - 44; y = by - 14 - ph; }
       else if (dock === 'left') { x = bx + b.width + 14; y = by - 40; }
       else { x = bx - 14 - pw; y = by - 40; }
-      pop.style.left = `${Math.min(Math.max(12, ctx.width - pw - 12), Math.max(12, x))}px`;
-      pop.style.top = `${Math.min(Math.max(12, ctx.height - ph - 12), Math.max(12, y))}px`;
+      pop.style.left = `${x}px`;
+      pop.style.top = `${y}px`;
+      clampPop(pop);
     }
     // 粗细按对数刻度。艺术钢笔保留旧书法笔的 24pt 上限，兼容已有的粗笔预设。
     const sizeRange = () => [0.5, type().key === 'calligraphy' ? 24 : Math.max(6, type().def.size * 4)];
@@ -673,6 +860,7 @@
                   ${row('snapPaper', '吸附纸张横线 / 网格')}
                   ${row('uniform', '统一整行字号')}
                   ${row('dynamicBold', '动态加粗')}
+                  ${row('preserveSymbols', '标点与特殊符号保留原笔迹')}
                 </div>
               </div>
             ` : ''}
@@ -758,7 +946,7 @@
             sync();
           });
         }
-        for (const key of ['dynamicBold', 'uniform', 'snapPaper']) $(`[data-natural="${key}"]`).checked = natural[key];
+        for (const key of ['dynamicBold', 'uniform', 'snapPaper', 'preserveSymbols']) $(`[data-natural="${key}"]`).checked = natural[key];
         $('[data-natural="snap"]').value = natural.snap;
         $('[data-v="snap"]').textContent = natural.snap + '%';
         $('[data-natural="fixedSize"]').value = natural.fixedSize;
@@ -1223,9 +1411,11 @@
         slots.set(id, t);
         pens[id] = { ...pens[penKey] };
         customPresets[id] = customOf().map(item => ({ ...item }));
+        if (!currentCase().pens.includes(id)) currentCase().pens.push(id);
       } else {
         if (id === penKey) return;
         slots.delete(penKey);
+        for (const cs of penCases) cs.pens = cs.pens.filter(x => x !== penKey);
         delete pens[penKey];
         delete customPresets[penKey];
       }
@@ -1255,6 +1445,19 @@
         if (pop.classList.contains('on')) pop.classList.remove('on'); else openPop(pop, b);
         return;
       }
+      if (b.dataset.act === 'tray-more') {
+        const pop = $('.mkc-more-pens-pop');
+        if (pop.classList.contains('on')) {
+          pop.classList.remove('on');
+          b.classList.remove('on');
+          return;
+        }
+        creatingCase = false;
+        openPop(pop, b);
+        b.classList.add('on');
+        renderMorePens();
+        return;
+      }
       const name = b.dataset.tool;
       if (!name) return;
       ctx.onPick();
@@ -1272,6 +1475,187 @@
       }
       closePops();
       selectTool(name);
+    });
+    const morePop = $('.mkc-more-pens-pop'), dragGhost = $('.mkc-drag-ghost');
+    let mpDrag = null, mpSuppressClick = false;
+    const hitEl = (el, x, y) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+    const cleanupMpDrag = () => {
+      if (!mpDrag) return;
+      clearTimeout(mpDrag.timer);
+      mpDrag.el?.classList.remove('dragging-src');
+      dragGhost?.classList.remove('on', 'danger');
+      morePop?.querySelector('[data-drop-zone="add"]')?.classList.remove('ready-add', 'hot-add');
+      morePop?.querySelector('[data-drop-zone="trash"]')?.classList.remove('show', 'hot');
+      mpDrag = null;
+    };
+    morePop?.addEventListener('pointerdown', e => {
+      if (e.target.closest('button, input')) return;
+      const card = e.target.closest('[data-mp-drag]');
+      if (!card) return;
+      const id = card.dataset.mpDrag, inCase = card.dataset.inCase === '1';
+      const d = { pid: e.pointerId, id, inCase, el: card, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, active: false, timer: null };
+      d.timer = setTimeout(() => {
+        if (mpDrag !== d) return;
+        d.active = true;
+        mpSuppressClick = true;
+        try { morePop.setPointerCapture(d.pid); } catch { /* 指针已释放时照常处理 */ }
+        d.el.classList.add('dragging-src');
+        const t = slots.get(d.id), col = rgba(d.id === penKey ? color : pens[d.id].color);
+        if (dragGhost && t) {
+          dragGhost.style.setProperty('--mkc-pen', col);
+          dragGhost.innerHTML = `<div class="mkc-mp-top"><span class="mkc-mp-art" data-type="${t.key}">${penArt(t.key, 'ghost-' + d.id)}</span>
+            <span class="mkc-ghost-tag">${d.inCase ? '拖到底部移除' : '拖到上方加入'}</span></div>
+            <div class="mkc-mp-name"><b>${escHtml(t.name)}</b><small>${pens[d.id].size}pt</small></div>`;
+          dragGhost.style.left = `${d.x}px`;
+          dragGhost.style.top = `${d.y}px`;
+          dragGhost.classList.add('on');
+          dragGhost.classList.toggle('danger', d.inCase);
+        }
+        const addZone = morePop.querySelector('[data-drop-zone="add"]');
+        const trashZone = morePop.querySelector('[data-drop-zone="trash"]');
+        if (!d.inCase && addZone) {
+          addZone.classList.add('ready-add');
+          const h = addZone.querySelector('.mkc-dz-hint');
+          if (h) h.textContent = '拖到这里松手加入';
+        }
+        if (d.inCase && trashZone) trashZone.classList.add('show');
+      }, 200);
+      mpDrag = d;
+    });
+    morePop?.addEventListener('pointermove', e => {
+      if (!mpDrag || e.pointerId !== mpDrag.pid) return;
+      mpDrag.x = e.clientX; mpDrag.y = e.clientY;
+      if (!mpDrag.active) {
+        if (Math.hypot(e.clientX - mpDrag.sx, e.clientY - mpDrag.sy) > 10) cleanupMpDrag();
+        return;
+      }
+      e.preventDefault();
+      if (dragGhost) { dragGhost.style.left = `${e.clientX}px`; dragGhost.style.top = `${e.clientY}px`; }
+      const addZone = morePop.querySelector('[data-drop-zone="add"]');
+      const trashZone = morePop.querySelector('[data-drop-zone="trash"]');
+      const availZone = morePop.querySelector('[data-drop-zone="avail"]');
+      if (!mpDrag.inCase) {
+        const over = hitEl(addZone, e.clientX, e.clientY);
+        addZone?.classList.toggle('hot-add', over);
+        const h = addZone?.querySelector('.mkc-dz-hint');
+        if (h) h.textContent = over ? '松手立刻加入笔盒 ✓' : '拖到这里松手加入';
+      } else {
+        const over = hitEl(trashZone, e.clientX, e.clientY) || hitEl(availZone, e.clientX, e.clientY);
+        trashZone?.classList.toggle('hot', over);
+        if (trashZone) trashZone.textContent = over ? '🗑️ 松手移出当前笔盒' : '🗑️ 拖到此处移出笔盒';
+      }
+    });
+    const endMpDrag = e => {
+      if (!mpDrag || e.pointerId !== mpDrag.pid) return;
+      const d = mpDrag;
+      if (d.active) {
+        const addZone = morePop.querySelector('[data-drop-zone="add"]');
+        const trashZone = morePop.querySelector('[data-drop-zone="trash"]');
+        const availZone = morePop.querySelector('[data-drop-zone="avail"]');
+        const doAdd = !d.inCase && hitEl(addZone, e.clientX, e.clientY);
+        const doRem = d.inCase && (hitEl(trashZone, e.clientX, e.clientY) || hitEl(availZone, e.clientX, e.clientY));
+        cleanupMpDrag();
+        if (doAdd) addPenToCase(d.id);
+        else if (doRem) removePenFromCase(d.id);
+        setTimeout(() => { mpSuppressClick = false; }, 60);
+      } else {
+        cleanupMpDrag();
+      }
+    };
+    morePop?.addEventListener('pointerup', endMpDrag);
+    morePop?.addEventListener('pointercancel', cleanupMpDrag);
+    morePop?.addEventListener('input', e => {
+      if (!e.target.classList.contains('mkc-case-name-inp')) return;
+      const val = e.target.value.trim();
+      if (!val) return;
+      const c = currentCase();
+      c.name = val.slice(0, 16);
+      savePens();
+      const tabBtn = morePop.querySelector('[data-mp-tab="pens"]');
+      if (tabBtn) tabBtn.textContent = `编辑 · ${c.name.replace(/笔盒$/, '')} (${c.pens.filter(id => slots.has(id)).length}/${MAX_CASE_PENS})`;
+    });
+    morePop?.addEventListener('keydown', e => {
+      if (e.target.classList.contains('mkc-new-case-inp') && e.key === 'Enter') {
+        e.preventDefault();
+        morePop.querySelector('[data-case-act="confirm-new"]')?.click();
+      }
+    });
+    morePop?.addEventListener('click', e => {
+      if (mpSuppressClick) { mpSuppressClick = false; return; }
+      const tab = e.target.closest('[data-mp-tab]');
+      if (tab) { moreTab = tab.dataset.mpTab; creatingCase = false; renderMorePens(); return; }
+      const editCase = e.target.closest('[data-case-edit]');
+      if (editCase) {
+        e.stopPropagation();
+        activeCaseId = editCase.dataset.caseEdit;
+        const c = currentCase();
+        if (!c.pens.includes(penKey) && slots.has(c.pens[0])) selectTool(toolOf(slots.get(c.pens[0])), c.pens[0]);
+        moreTab = 'pens'; creatingCase = false;
+        savePens(); renderTray(); renderMorePens(); layoutToolbar();
+        return;
+      }
+      const delCase = e.target.closest('[data-case-del]');
+      if (delCase) {
+        e.stopPropagation();
+        const cid = delCase.dataset.caseDel;
+        penCases = penCases.filter(x => x.id !== cid);
+        if (!penCases.length) penCases = DEFAULT_PEN_CASES.map(normalizeCase).filter(Boolean);
+        if (activeCaseId === cid) {
+          activeCaseId = penCases[0].id;
+          const first = currentCase().pens[0];
+          if (slots.has(first)) selectTool(toolOf(slots.get(first)), first);
+        }
+        savePens(); renderTray(); renderMorePens(); layoutToolbar();
+        return;
+      }
+      const pickCase = e.target.closest('[data-case-pick]');
+      if (pickCase) {
+        activeCaseId = pickCase.dataset.casePick;
+        const c = currentCase();
+        if (!c.pens.includes(penKey) && slots.has(c.pens[0])) selectTool(toolOf(slots.get(c.pens[0])), c.pens[0]);
+        savePens(); renderTray(); renderMorePens(); layoutToolbar();
+        ctx.toast?.(`已切换至「${c.name}」`);
+        return;
+      }
+      const act = e.target.closest('[data-case-act]')?.dataset.caseAct;
+      if (act === 'start-new') {
+        creatingCase = true; renderMorePens();
+        morePop.querySelector('.mkc-new-case-inp')?.focus();
+        return;
+      }
+      if (act === 'confirm-new') {
+        const val = (morePop.querySelector('.mkc-new-case-inp')?.value || '').trim();
+        if (!val) return;
+        const name = (val.endsWith('笔盒') ? val : val + '笔盒').slice(0, 16);
+        const initPens = ['fountain', 'highlighter'].filter(id => slots.has(id));
+        const cid = 'case_' + Date.now();
+        penCases.push({ id: cid, icon: '✨', name, pens: initPens.length ? initPens : [Array.from(slots.keys())[0]] });
+        activeCaseId = cid;
+        moreTab = 'pens'; creatingCase = false;
+        savePens(); renderTray(); renderMorePens(); layoutToolbar();
+        return;
+      }
+      const tog = e.target.closest('[data-mp-toggle]');
+      if (tog) {
+        e.stopPropagation();
+        const id = tog.dataset.mpToggle;
+        if (currentCase().pens.includes(id)) removePenFromCase(id);
+        else addPenToCase(id);
+        return;
+      }
+      const card = e.target.closest('[data-mp-drag]');
+      if (!card) return;
+      const id = card.dataset.mpDrag, t = slots.get(id);
+      if (!t) return;
+      ctx.onPick();
+      selectTool(toolOf(t), id);
+      renderTray();
+      renderMorePens();
+      layoutToolbar();
     });
     $('.mkc-pen-pop').addEventListener('click', e => {
       const delColor = e.target.closest('[data-del-color]');
@@ -1353,10 +1737,9 @@
         const dx = e.clientX - popDrag.sx, dy = e.clientY - popDrag.sy;
         if (Math.hypot(dx, dy) > 4) popDrag.moved = true;
         if (!popDrag.moved) return;
-        const x = Math.min(Math.max(12, ctx.width - penPopEl.offsetWidth - 12), Math.max(12, popDrag.ox + dx));
-        const y = Math.min(Math.max(12, ctx.height - penPopEl.offsetHeight - 12), Math.max(12, popDrag.oy + dy));
-        penPopEl.style.left = `${x}px`;
-        penPopEl.style.top = `${y}px`;
+        penPopEl.style.left = `${popDrag.ox + dx}px`;
+        penPopEl.style.top = `${popDrag.oy + dy}px`;
+        clampPop(penPopEl);
       });
       const endPopDrag = () => {
         if (!popDrag) return;
@@ -1591,5 +1974,5 @@
     };
   }
 
-  Object.assign(NS, { ICON, svg, toolbarMarkup: markup, toolbarPopsMarkup: popsMarkup, mountToolbar });
+  Object.assign(NS, { ICON, svg, toolbarMarkup: markup, toolbarPopsMarkup: popsMarkup, mountToolbar, getPenCases, setActivePenCase });
 })(typeof window !== 'undefined' ? window : globalThis);

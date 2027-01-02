@@ -3,12 +3,14 @@ use crate::{adjust_pressure, InkPoint, Stroke, Tool, ToolStyle};
 
 /// 两遍对称滤波，等速直线没有相位滞后。首尾锁定，追加点只影响末端局部。
 pub fn stabilize(points: &[InkPoint], amount: f64) -> Vec<InkPoint> {
-    smooth(points.to_vec(), amount, 1.0)
+    let mut points = points.to_vec();
+    smooth_samples(&mut points, amount, 1.0, true);
+    points
 }
 
-fn smooth(mut points: Vec<InkPoint>, amount: f64, scale: f64) -> Vec<InkPoint> {
+fn smooth_samples(points: &mut [InkPoint], amount: f64, scale: f64, pressure: bool) {
     if points.len() < 3 || !amount.is_finite() || amount <= 0.0 {
-        return points;
+        return;
     }
     let strength = amount.min(1.0).sqrt();
     let weight = 0.25 * strength;
@@ -25,11 +27,119 @@ fn smooth(mut points: Vec<InkPoint>, amount: f64, scale: f64) -> Vec<InkPoint> {
             let k = weight * (2.0 - deviation2 / limit2).clamp(0.0, 1.0);
             points[i].x += k * dx;
             points[i].y += k * dy;
-            points[i].pressure += weight * (prev.pressure + next.pressure - 2.0 * p.pressure);
+            if pressure {
+                points[i].pressure += weight * (prev.pressure + next.pressure - 2.0 * p.pressure);
+            }
             prev = p;
         }
     }
-    points
+}
+
+// 只处理新落笔的输入。没有这些选项的旧草稿沿用原先的计算。
+#[derive(Clone, Copy, Default)]
+pub struct PenInput {
+    pub soft_start: bool,
+    pub adaptive: bool,
+    pub pressure: bool,
+    pub history: usize,
+}
+
+// 以时间控制压力响应。首尾保持真值，均匀提按不被抹平，重复时间戳不参与估速。
+fn smooth_pressure(points: &mut [InkPoint]) {
+    if points.len() < 3 { return; }
+    let mut prev = points[0];
+    for i in 1..points.len() - 1 {
+        let p = points[i];
+        let next = points[i + 1];
+        let (a, b) = (p.t - prev.t, next.t - p.t);
+        if a >= 1.0 && b >= 1.0 && a.max(b) <= 32.0 {
+            let target = (prev.pressure * b + next.pressure * a) / (a + b);
+            let weight = 6.0 / (6.0 + a + b);
+            points[i].pressure += ((target - p.pressure) * weight).clamp(-0.10, 0.10);
+        }
+        prev = p;
+    }
+}
+
+// 比较转向角的余弦平方，避免逐点求角度。重复坐标没有有效方向。
+fn turns(a: InkPoint, p: InkPoint, b: InkPoint, cos2: f64) -> bool {
+    let (x, y, u, v) = (p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y);
+    let dot = x * u + y * v;
+    dot < 0.0 || dot * dot < cos2 * (x * x + y * y) * (u * u + v * v)
+}
+
+fn corner(a: InkPoint, p: InkPoint, b: InkPoint) -> bool {
+    turns(a, p, b, 0.25) // 60°
+}
+
+fn distance(a: InkPoint, b: InkPoint) -> f64 {
+    let (x, y) = (a.x - b.x, a.y - b.y);
+    (x * x + y * y).sqrt()
+}
+
+// 按屏幕弧长就近取已有样本，不在稀疏长线内插点；始终保留起止、转折和提按。
+fn spatial_samples(points: &mut Vec<InkPoint>, spacing: f64) {
+    let last = points.len() - 1;
+    let mut prev = points[0];
+    let mut saved = 1;
+    let mut arc = distance(prev, points[1]);
+    for i in 1..last {
+        let p = points[i];
+        let next = points[i + 1];
+        let step = distance(p, next);
+        let peak = (p.pressure - prev.pressure) * (next.pressure - p.pressure) < 0.0
+            && (p.pressure - points[saved - 1].pressure).abs() > 0.035;
+        // 小字的圈和弧不能被抽成三角形。相对上次保留点已偏转约 15° 就提前取点。
+        if arc + 0.5 * step >= spacing || peak || turns(points[saved - 1], p, next, 0.933) {
+            points[saved] = p;
+            saved += 1;
+            arc = 0.0;
+        }
+        prev = p;
+        arc += step;
+    }
+    points[saved] = points[last];
+    points.truncate(saved + 1);
+}
+
+fn stabilize_pen(points: &mut Vec<InkPoint>, amount: f64, scale: f64) {
+    if points.len() < 3 || !amount.is_finite() || amount <= 0.0 { return; }
+    let amount = amount.min(1.0);
+    let spacing = (0.5 + 5.0 * amount).min(2.0) / scale;
+    spatial_samples(points, spacing);
+    let weight = 0.25 * amount.sqrt();
+    let last = points.len() - 1;
+    for _ in 0..2 {
+        let mut prev = points[0];
+        for i in 1..last {
+            let p = points[i];
+            let next = points[i + 1];
+            // 小圈和尖角的点比直线密，按实际距离复核折角，避免把单点突刺锁死。
+            if corner(prev, p, next) {
+                let reach = 4.0 / scale;
+                let mut a = i - 1;
+                let mut b = i + 1;
+                while a > 0 && i - a < 6 && distance(points[a], p) < reach { a -= 1; }
+                while b < last && b - i < 6 && distance(points[b], p) < reach { b += 1; }
+                if corner(points[a], p, points[b]) {
+                    prev = p;
+                    continue;
+                }
+            }
+            let dx = (prev.x - p.x) + (next.x - p.x);
+            let dy = (prev.y - p.y) + (next.y - p.y);
+            let dt = next.t - prev.t;
+            let velocity = if (1.0..=64.0).contains(&dt) {
+                distance(prev, next) * scale / dt
+            } else { 0.3 };
+            // 低速压抖，快划降低干预；邻点过远时限制单点位移。
+            let speed = (1.3 / (1.0 + velocity)).clamp(0.35, 1.15);
+            let k = weight * speed * (2.0 - (dx * dx + dy * dy) / (4.0 * spacing * spacing)).clamp(0.0, 1.0);
+            points[i].x += k * dx;
+            points[i].y += k * dy;
+            prev = p;
+        }
+    }
 }
 
 /// 以屏幕距离和时间调节笔锋。相邻两段合并估速，避免单个密集采样造成粗细跳变。
@@ -46,7 +156,7 @@ fn speed_bias(a: InkPoint, b: InkPoint, scale: f64) -> f64 {
 
 // 在原始采样上估算屏幕速度。只看已经走过的路程，连续补点不改变前一段的速度。
 // 按时间滤波，重复时间沿用上一段，长时间停笔后重置。
-fn art_pressure(points: &mut [InkPoint], gain: f64, speed: f64, scale: f64) {
+fn art_pressure(points: &mut [InkPoint], gain: f64, speed: f64, scale: f64, limit_turn: bool) {
     let sensitivity = if gain.is_finite() { 0.205 * gain.clamp(0.0, 2.0).sqrt() } else { 0.0 };
     let mut motion: Option<f64> = None;
     for i in 0..points.len() {
@@ -55,9 +165,14 @@ fn art_pressure(points: &mut [InkPoint], gain: f64, speed: f64, scale: f64) {
             let prev = points[i - 1];
             let dt = p.t - prev.t;
             if (1.0..=64.0).contains(&dt) {
-                let v = (p.x - prev.x).hypot(p.y - prev.y) * scale / dt;
+                let length = if limit_turn { distance(prev, p) } else { (p.x - prev.x).hypot(p.y - prev.y) };
+                let v = length * scale / dt;
                 let bias = (0.35 - v) / (0.35 + v);
-                motion = Some(motion.map_or(bias, |old| old + (bias - old) * dt / (dt + 9.0)));
+                // 转向的减速不等于加压，保留真实重按带来的变化。
+                let turning = limit_turn && i >= 2 && corner(points[i - 2], prev, p);
+                motion = Some(motion.map_or(bias, |old| {
+                    if turning && bias > old { old } else { old + (bias - old) * dt / (dt + 9.0) }
+                }));
             } else if !(0.0..1.0).contains(&dt) {
                 motion = None;
             }
@@ -77,6 +192,18 @@ pub fn shape_input(
     speed: f64,
     tolerance: f64,
 ) {
+    shape_pen_input(stroke, gain, amount, zoom, speed, tolerance, PenInput::default());
+}
+
+pub fn shape_pen_input(
+    stroke: &mut Stroke,
+    gain: f64,
+    amount: f64,
+    zoom: f64,
+    speed: f64,
+    tolerance: f64,
+    pen: PenInput,
+) {
     let scale = if zoom.is_finite() && zoom > 0.0 {
         zoom
     } else {
@@ -88,8 +215,9 @@ pub fn shape_input(
         0.0
     };
     let pts = &mut stroke.points;
+    if pen.pressure { smooth_pressure(pts); }
     if stroke.tool == Tool::ART_PEN {
-        art_pressure(pts, gain, speed, scale);
+        art_pressure(pts, gain, speed, scale, pen.pressure);
     } else {
         for i in 0..pts.len() {
             let bias = if speed > 0.0 {
@@ -105,7 +233,15 @@ pub fn shape_input(
             pts[i].pressure = adjust_pressure(pts[i].pressure + bias, gain);
         }
     }
-    *pts = smooth(std::mem::take(pts), amount, scale);
+    // 临时续段的历史只用于预热压力和速度，已经显示过的部分不能再叠一层墨。
+    if pen.history > 0 && pen.history < pts.len() {
+        pts.drain(..pen.history);
+    }
+    if pen.adaptive {
+        stabilize_pen(pts, amount, scale);
+    } else {
+        smooth_samples(pts, amount, scale, !pen.pressure);
+    }
     if tolerance > 0.0 {
         crate::geometry::compact_points(pts, tolerance);
     }
@@ -190,23 +326,57 @@ pub fn shape_art_tip(stroke: &mut Stroke, contrast: f64, angle: f64, zoom: f64, 
 /// 在已经防抖、补点的中心线上按弧长收尖。用 v1 压力和两端免收尖标记固化结果，
 /// 旧画布仍走原轮廓算法，重放或擦除时不再对新笔锋叠加一次固定收尖。
 pub fn shape_tip(stroke: &mut Stroke, sharpness: f64) {
+    shape_pen_tip(stroke, sharpness, false);
+}
+
+pub fn shape_pen_tip(stroke: &mut Stroke, sharpness: f64, soft_start: bool) {
     let span = ToolStyle::of(stroke.tool).taper * stroke.width;
     let pts = &mut stroke.points;
     if !sharpness.is_finite() || span <= 0.0 || pts.len() < 2 { return; }
-    let distance = |a: &InkPoint, b: &InkPoint| (a.x - b.x).hypot(a.y - b.y);
-    let total: f64 = pts.windows(2).map(|pair| distance(&pair[0], &pair[1])).sum();
+    let length = |a: InkPoint, b: InkPoint| if soft_start { distance(a, b) } else { (a.x - b.x).hypot(a.y - b.y) };
+    let total: f64 = pts.windows(2).map(|pair| length(pair[0], pair[1])).sum();
     if total < 1e-6 { return; }
+    // 从单点过渡到短横时，两端不能同时收成细丝。只改新钢笔的输入，不改剪断端。
+    let mut sharpness = sharpness.clamp(0.0, 1.0);
+    if soft_start && !stroke.cut_start && !stroke.cut_end {
+        sharpness *= ease((total / stroke.width - 0.35) / 1.65);
+        // 两端收尖区相遇时，稀疏采样可能正好跳过最宽处。只在缺少笔腹时补一个点。
+        if sharpness > 0.0 && total <= 2.0 * span {
+            let middle = 0.5 * total;
+            let mut left = middle;
+            for i in 1..pts.len() {
+                let step = distance(pts[i - 1], pts[i]);
+                if step >= left {
+                    if left.min(step - left) > 0.1 * middle {
+                        pts.insert(i, interpolate(pts[i - 1], pts[i], left / step));
+                    }
+                    break;
+                }
+                left -= step;
+            }
+        }
+    }
     let span = span.min(total * 0.5);
     let mut run = 0.0;
     for i in 0..pts.len() {
-        if i > 0 { run += distance(&pts[i - 1], &pts[i]); }
+        if i > 0 { run += length(pts[i - 1], pts[i]); }
         let start = if stroke.cut_start { span } else { run };
         let end = if stroke.cut_end { span } else { total - run };
         let weight = (1.0 - start.min(end) / span).clamp(0.0, 1.0);
-        pts[i].pressure *= 1.0 - sharpness.clamp(0.0, 1.0) * weight;
+        pts[i].pressure *= 1.0 - sharpness * weight;
     }
     stroke.cut_start = true;
     stroke.cut_end = true;
+}
+
+fn interpolate(from: InkPoint, to: InkPoint, k: f64) -> InkPoint {
+    InkPoint {
+        x: from.x + (to.x - from.x) * k,
+        y: from.y + (to.y - from.y) * k,
+        t: from.t + (to.t - from.t) * k,
+        pressure: from.pressure + (to.pressure - from.pressure) * k,
+        ..from
+    }
 }
 
 // 快划时可能一段就跨过整个收尖区，只有两个尖端会使整笔变成细丝。
@@ -218,13 +388,6 @@ fn complete_taper(points: &mut Vec<InkPoint>, span: f64, tolerance: f64) {
     let second = points[1]; // 两点快划补完尾端后，points[1] 不再是原始终点。
     let start = (a.x - second.x).hypot(a.y - second.y);
     let end = (b.x - points[last - 1].x).hypot(b.y - points[last - 1].y);
-    let interpolate = |from: InkPoint, to: InkPoint, k: f64| InkPoint {
-        x: from.x + (to.x - from.x) * k,
-        y: from.y + (to.y - from.y) * k,
-        t: from.t + (to.t - from.t) * k,
-        pressure: from.pressure + (to.pressure - from.pressure) * k,
-        ..from
-    };
     if last == 1 && start <= 2.0 * span {
         if start > 2.0 * tolerance {
             points.insert(1, interpolate(a, b, 0.5));

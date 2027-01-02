@@ -3,6 +3,8 @@
 //
 // 请求 { op, ... }，返回 { result, transfer }：
 // - preview  { style, points, gain, stabilization, minDistance }          → { polygon }   书写中：输入处理 + 轮廓
+// - previewAppend 同 preview，另带 session、offset，只传从 offset 起的真实点，返回完整轮廓或 reset
+// - closePreview { session } 释放这一笔的预览缓存，无回执
 // - commit   { style, points, gain, stabilization, minDistance } → { strokes: [{ bytes, bounds }] }  抬笔：输入处理 + 整理编码
 // - render   { payloads: [Uint8Array] }                       → { strokes: [{ tool, color, polygon } | null] }  损坏的为 null
 // - erase    { items: [{ id, bytes }], circles, r }           → { changes: [{ id, pieces: [{ bytes, bounds }] }] }  只返回擦到的
@@ -24,6 +26,8 @@ export function createInkCore(ink) {
   const withStyle = (style, use) => {
     const s = new ink.StrokeStyle(style.tool, style.color >>> 0, style.width, style.flags | 0, style.nibFlatness || 0, style.nibAngle || 0);
     try {
+      const pen = style.penInput;
+      if (pen) s.setPenInput(!!pen.softStart, !!pen.adaptive, !!pen.pressure, style.history || 0, style.predicted || 0);
       if (style.finished) s.finished = true;
       if (Number.isFinite(style.sharpness)) s.sharpness = style.sharpness;
       if (style.pattern) s.pattern = style.pattern;
@@ -48,7 +52,33 @@ export function createInkCore(ink) {
   const writing = (fn, { style, points, gain = 1, stabilization = 0, minDistance = 0.25 }) =>
     withStyle(style, s => fn(s, points, gain, stabilization, style.zoom ?? 1, style.speed ?? 0, minDistance));
 
+  // 页面共用一个 Worker。只缓存最近一笔，最多 16384 点（768 KiB），不参与正式提交。
+  const maxPrefix = 16384 * 6;
+  let prefix = null;
   const ops = {
+    previewAppend: request => {
+      const { session, offset, points } = request;
+      const end = offset + points.length;
+      if (end > maxPrefix || (offset && (prefix?.session !== session || prefix.end !== offset))) {
+        if (prefix?.session === session) prefix = null;
+        return { result: { reset: true }, transfer: [] };
+      }
+      if (!offset) prefix = { session, end, data: points };
+      else {
+        if (end > prefix.data.length) {
+          const data = new Float64Array(Math.min(maxPrefix, Math.max(end, 2 * prefix.data.length)));
+          data.set(prefix.data);
+          prefix.data = data;
+        }
+        prefix.data.set(points, offset);
+        prefix.end = end;
+      }
+      return ops.preview({ ...request, points: prefix.data.subarray(0, end) });
+    },
+    closePreview: ({ session }) => {
+      if (prefix?.session === session) prefix = null;
+      return { result: {}, transfer: [] };
+    },
     preview: request => {
       // 一张样字卡片只发一次消息，每一笔独立收锋，字间不连线。
       if (Array.isArray(request.points)) {

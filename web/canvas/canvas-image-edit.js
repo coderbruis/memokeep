@@ -7,7 +7,40 @@
 (function (global) {
   'use strict';
   const NS = (global.MemoKeepCanvas = global.MemoKeepCanvas || {});
-  const IMG_MIN = 24, HOLD_MS = 450, HOLD_SLOP = 8, MOVE_SLOP = 3;
+  const IMG_MIN = 24, HOLD_MS = 450, HOLD_SLOP = 8, MOVE_SLOP = 3, MAX_RECENT_SHOTS = 6;
+  const recentShots = [];
+  const shotListeners = new Set();
+  function notifyShots() { for (const fn of shotListeners) try { fn(recentShots); } catch {} }
+  function pushRecentScreenshot(blob, title = '套索截图') {
+    if (!blob) return null;
+    const url = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '';
+    const item = { id: 'shot_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), blob, url, title, at: Date.now() };
+    recentShots.unshift(item);
+    while (recentShots.length > MAX_RECENT_SHOTS) {
+      const drop = recentShots.pop();
+      if (drop?.url) try { URL.revokeObjectURL(drop.url); } catch {}
+    }
+    notifyShots();
+    return item;
+  }
+  function removeRecentScreenshot(id) {
+    const idx = recentShots.findIndex(x => x.id === id);
+    if (idx < 0) return;
+    const [drop] = recentShots.splice(idx, 1);
+    if (drop?.url) try { URL.revokeObjectURL(drop.url); } catch {}
+    notifyShots();
+  }
+  function clearRecentScreenshots() {
+    while (recentShots.length) {
+      const drop = recentShots.pop();
+      if (drop?.url) try { URL.revokeObjectURL(drop.url); } catch {}
+    }
+    notifyShots();
+  }
+  function formatShotTime(ts) {
+    const d = new Date(ts);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
 
   /** ctx 即编辑器的 shared（见 canvas-editor.js 的「模块共用」）。 */
   function mountImageEditor(ctx) {
@@ -15,7 +48,136 @@
     const enc = new TextEncoder();
     const $ = sel => root.querySelector(sel);
     const layer = $('.mkc-imgedit'), sel = $('.mkc-imgsel'), bar = $('.mkc-imgbar'), input = $('.mkc-image-input');
+    const shotPop = document.createElement('div');
+    shotPop.className = 'mkc-pop mkc-img-pop';
+    root.appendChild(shotPop);
     let mode = false, selected = null, importing = null;
+    const syncShotDot = () => $('.mkc-image-btn')?.classList.toggle('has-shots', recentShots.length > 0);
+    const closeShotPop = () => shotPop.classList.remove('on');
+    function renderShotPop() {
+      if (!recentShots.length) { closeShotPop(); return; }
+      const [latest, ...rest] = recentShots;
+      const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      shotPop.innerHTML = `
+        <div class="mkc-img-pop-hd">
+          <h3 class="mkc-pop-title">导入图片</h3>
+          <button type="button" class="mkc-img-clear" data-shot-clear>清空截图</button>
+        </div>
+        <div class="mkc-img-sec-lbl"><span>刚截取的图片 · 点击或拖入画布</span><small>${recentShots.length} 张</small></div>
+        <div class="mkc-shot-hero" data-shot-use="${latest.id}" role="button" tabindex="0">
+          <img src="${latest.url}" alt="${esc(latest.title)}" />
+          <span class="mkc-shot-badge">刚截取 · ${formatShotTime(latest.at)}</span>
+          <button type="button" class="mkc-shot-del" data-shot-del="${latest.id}" aria-label="删除截图">×</button>
+        </div>
+        ${rest.length ? `<div class="mkc-shot-grid">${rest.map(item => `
+          <div class="mkc-shot-item" data-shot-use="${item.id}" role="button" tabindex="0">
+            <img src="${item.url}" alt="${esc(item.title)}" />
+            <span class="mkc-shot-time">${formatShotTime(item.at)}</span>
+            <button type="button" class="mkc-shot-del" data-shot-del="${item.id}" aria-label="删除截图">×</button>
+          </div>`).join('')}</div>` : ''}
+        <button type="button" class="mkc-img-pick-local" data-shot-local>从相册 / 本地选择图片…</button>
+      `;
+    }
+    function openPicker() {
+      if (!recentShots.length) return input.click();
+      if (shotPop.classList.contains('on')) { closeShotPop(); return; }
+      ctx.closePops();
+      renderShotPop();
+      shotPop.classList.add('on');
+      const btn = $('.mkc-image-btn');
+      const r = root.getBoundingClientRect(), b = btn ? btn.getBoundingClientRect() : { right: r.left + 64, top: r.top + 120 };
+      shotPop.style.left = `${b.right - r.left + 12}px`;
+      shotPop.style.top = `${b.top - r.top - 40}px`;
+      if (ctx.clampPop) ctx.clampPop(shotPop);
+    }
+    let shotDragging = null;
+    function endShotDrag() {
+      if (!shotDragging) return;
+      shotDragging.ghost?.remove();
+      shotPop.classList.remove('dragging');
+      global.removeEventListener('pointermove', onShotMove);
+      global.removeEventListener('pointerup', onShotUp);
+      global.removeEventListener('pointercancel', onShotCancel);
+      shotDragging = null;
+    }
+    function onShotMove(ev) {
+      if (!shotDragging || ev.pointerId !== shotDragging.pointerId) return;
+      const dx = ev.clientX - shotDragging.sx, dy = ev.clientY - shotDragging.sy;
+      if (!shotDragging.moved && Math.hypot(dx, dy) >= 10) {
+        shotDragging.moved = true;
+        shotPop.classList.add('dragging');
+        const ghost = document.createElement('div');
+        ghost.className = 'mkc-shot-ghost';
+        ghost.innerHTML = `<img src="${shotDragging.item.url}" alt="" />`;
+        document.body.appendChild(ghost);
+        shotDragging.ghost = ghost;
+      }
+      if (shotDragging.ghost) {
+        shotDragging.ghost.style.left = `${ev.clientX}px`;
+        shotDragging.ghost.style.top = `${ev.clientY}px`;
+      }
+    }
+    function onShotUp(ev) {
+      if (!shotDragging || ev.pointerId !== shotDragging.pointerId) return;
+      const cur = shotDragging;
+      endShotDrag();
+      if (!cur.moved) return;
+      closeShotPop();
+      const rect = root.getBoundingClientRect();
+      const inside = ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
+      if (inside && cur.item?.blob) {
+        const worldCenter = ctx.toWorld(ctx.local(ev));
+        importFile(cur.item.blob, { worldCenter });
+      }
+    }
+    function onShotCancel(ev) {
+      if (!shotDragging || ev.pointerId !== shotDragging.pointerId) return;
+      endShotDrag();
+    }
+    shotPop.addEventListener('pointerdown', e => {
+      if (e.target.closest('[data-shot-del], [data-shot-clear], [data-shot-local]')) return;
+      const use = e.target.closest('[data-shot-use]');
+      if (!use) return;
+      const item = recentShots.find(x => x.id === use.dataset.shotUse);
+      if (!item) return;
+      e.preventDefault();
+      endShotDrag();
+      shotDragging = { pointerId: e.pointerId, item, sx: e.clientX, sy: e.clientY, moved: false, ghost: null };
+      global.addEventListener('pointermove', onShotMove);
+      global.addEventListener('pointerup', onShotUp);
+      global.addEventListener('pointercancel', onShotCancel);
+    });
+    shotPop.addEventListener('click', e => {
+      const del = e.target.closest('[data-shot-del]');
+      if (del) {
+        e.stopPropagation();
+        removeRecentScreenshot(del.dataset.shotDel);
+        renderShotPop();
+        return;
+      }
+      if (e.target.closest('[data-shot-clear]')) {
+        clearRecentScreenshots();
+        closeShotPop();
+        return;
+      }
+      if (e.target.closest('[data-shot-local]')) {
+        closeShotPop();
+        input.click();
+        return;
+      }
+      const use = e.target.closest('[data-shot-use]');
+      if (use) {
+        const hit = recentShots.find(x => x.id === use.dataset.shotUse);
+        closeShotPop();
+        if (hit?.blob) importFile(hit.blob);
+      }
+    });
+    const onShotsChange = () => {
+      syncShotDot();
+      if (shotPop.classList.contains('on')) renderShotPop();
+    };
+    shotListeners.add(onShotsChange);
+    syncShotDot();
     // 一次拖动（操作层上的移动、缩放、平移，或长按拿起后的移动），同一时间只有一个。
     let drag = null;
     // 长按等待中：{ pointerId, id, at, x, y, timer }。
@@ -100,15 +262,15 @@
       await ctx.write([{ op: 'update', element: back }]);
       return { imageEdit: entry.imageEdit, before: cur.element };
     }
-    async function importFile(file) {
+    async function importFile(file, opts) {
       if (ctx.readOnly) return;
       if (ctx.layers?.writable === false) return ctx.toast('请先选择可写图层');
       // 连续粘贴时一次只解码一张大图。离开画布前也要等资源入库、元素写入。
-      const task = Promise.resolve(importing).then(() => insertFile(file));
+      const task = Promise.resolve(importing).then(() => insertFile(file, opts));
       importing = task;
       try { await task; } finally { if (importing === task) importing = null; }
     }
-    async function insertFile(file) {
+    async function insertFile(file, opts) {
       let prepared;
       try { prepared = await NS.prepareImageFile(file); } catch (error) { ctx.toast(error?.message || '这张图片无法导入'); return; }
       const { src, data, nw, nh } = prepared;
@@ -120,7 +282,7 @@
       const r = ctx.viewRect(), vw = r.maxX - r.minX, vh = r.maxY - r.minY;
       const s = Math.min(1, (vw * 0.6) / nw, (vh * 0.6) / nh);
       const w = Math.max(IMG_MIN, nw * s), h = Math.max(IMG_MIN, nh * s);
-      const c = ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
+      const c = opts?.worldCenter || ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
       const meta = { v: 2, asset: asset.assetId, nw, nh, flipX: false, flipY: false, rot: 0 };
       const element = { elementId: ctx.newId(), kind: NS.IMAGE_KIND, z: ctx.nextZ(), bounds: { minX: c.x - w / 2, minY: c.y - h / 2, maxX: c.x + w / 2, maxY: c.y + h / 2 }, payload: encode(meta), version: ctx.nextVersion() };
       await ctx.enqueue(async () => {
@@ -364,11 +526,15 @@
       entryAt,
       /** 正在等长按（这时不切临时橡皮擦）。 */
       get holding() { return !!hold; },
-      setMode, exit: () => setMode(false), renderSel, boundsOf, getAsset, invertEdit,
-      openPicker: () => input.click(),
+      setMode, exit: () => { closeShotPop(); setMode(false); }, renderSel, boundsOf, getAsset, invertEdit,
+      openPicker, closePicker: closeShotPop,
       pointerDown, pointerMove, pointerUp, visibleImages,
       destroy() {
         cancelHold();
+        endShotDrag();
+        closeShotPop();
+        shotPop.remove();
+        shotListeners.delete(onShotsChange);
         root.classList.remove('mkc-image-mode');
         root.removeEventListener('lostpointercapture', lostCapture);
         global.removeEventListener('keydown', onKey);
@@ -377,5 +543,11 @@
     };
   }
 
-  NS.mountImageEditor = mountImageEditor;
+  Object.assign(NS, {
+    mountImageEditor,
+    pushRecentScreenshot,
+    getRecentScreenshots: () => recentShots.slice(),
+    removeRecentScreenshot,
+    clearRecentScreenshots,
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

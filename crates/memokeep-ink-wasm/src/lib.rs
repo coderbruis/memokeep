@@ -24,6 +24,8 @@ pub struct StrokeStyle(Header, BrushInput);
 
 #[derive(Clone, Copy, Default)]
 struct BrushInput {
+    pen: memokeep_ink::PenInput,
+    predicted: usize,
     finished: bool,
     sharpness: Option<f64>,
     pattern: u8,
@@ -42,6 +44,14 @@ impl StrokeStyle {
     }
     #[wasm_bindgen(setter)]
     pub fn set_finished(&mut self, value: bool) { self.1.finished = value; }
+    #[wasm_bindgen(js_name = setPenInput)]
+    pub fn set_pen_input(&mut self, soft_start: bool, adaptive: bool, pressure: bool, history: usize, predicted: usize) {
+        use memokeep_ink::{PenInput, Tool};
+        if matches!(Tool(self.0.tool), Tool::PEN | Tool::ART_PEN) {
+            self.1.pen = PenInput { soft_start, adaptive, pressure, history };
+            self.1.predicted = predicted.min(2);
+        }
+    }
     #[wasm_bindgen(setter)]
     pub fn set_sharpness(&mut self, value: f64) { self.1.sharpness = Some(value); }
     #[wasm_bindgen(setter)]
@@ -144,13 +154,15 @@ pub fn prepare_input(points: &[f64], pressure_gain: f64, stabilization: f64) -> 
 fn writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<memokeep_ink::Stroke, JsError> {
     let mut stroke = flat::to_stroke(style.0, points).map_err(js_err)?;
     memokeep_ink::streamline(&mut stroke.points, style.1.streamline, zoom);
-    memokeep_ink::shape_input(&mut stroke, gain, amount, zoom, speed, tolerance);
+    memokeep_ink::shape_pen_input(&mut stroke, gain, amount, zoom, speed, tolerance, style.1.pen);
     if stroke.tool == memokeep_ink::Tool::ART_PEN {
         memokeep_ink::shape_art_tip(&mut stroke, style.1.contrast, style.0.nib_angle, zoom, speed, style.1.finished);
     } else if matches!(stroke.tool, memokeep_ink::Tool::CALLIGRAPHY | memokeep_ink::Tool::ART_PEN_V1) {
         memokeep_ink::apply_contrast(&mut stroke, style.1.contrast, style.0.nib_angle);
     }
-    if let Some(sharpness) = style.1.sharpness { memokeep_ink::shape_tip(&mut stroke, sharpness); }
+    if let Some(sharpness) = style.1.sharpness {
+        memokeep_ink::shape_pen_tip(&mut stroke, sharpness, style.1.pen.soft_start);
+    }
     Ok(stroke)
 }
 
@@ -168,7 +180,16 @@ fn patterned(style: &StrokeStyle, stroke: &memokeep_ink::Stroke) -> Result<Optio
 
 #[wasm_bindgen(js_name = previewWriting)]
 pub fn preview_writing(style: &StrokeStyle, points: &[f64], gain: f64, amount: f64, zoom: f64, speed: f64, tolerance: f64) -> Result<Vec<f64>, JsError> {
-    let stroke = writing(style, points, gain, amount, zoom, speed, tolerance)?;
+    // 预测只延伸笔尖，不能参与真实笔画的压力、转向、收锋或去重。
+    let end = points.len().saturating_sub(style.1.predicted * flat::POINT_STRIDE);
+    let mut stroke = writing(style, &points[..end], gain, amount, zoom, speed, tolerance)?;
+    if end < points.len() {
+        if let Some(tip) = stroke.points.last().copied() {
+            for sample in points[end..].chunks_exact(flat::POINT_STRIDE) {
+                stroke.points.push(memokeep_ink::InkPoint { x: sample[0], y: sample[1], ..tip });
+            }
+        }
+    }
     let Some(pieces) = patterned(style, &stroke)? else { return Ok(flat::outline_flat(&stroke)); };
     // 各闭合轮廓间沿同一条边往返，填充时不会把间隔连起来。
     let mut polygon = Vec::new();

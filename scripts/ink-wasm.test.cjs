@@ -28,6 +28,115 @@ const styleOf = c => ({ tool: c.tool, color: parseInt(c.color, 16), width: c.wid
 const line = n => new Float64Array(Array.from({ length: n }, (_, i) => [i, 0, 0.5, 0, 0, 0]).flat());
 const PEN = { tool: 0, color: 0x1f2328ff, width: 2, flags: 0 };
 
+function preset(key) {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/canvas/tools.js'), 'utf8'), ctx);
+  const c = ctx.MemoKeepCanvas, type = c.PEN_TYPES.find(t => t.key === key);
+  return { ...c.penStyle(type, type.def, PEN.color), minDistance: .5 };
+}
+
+function centerline(handle, request) {
+  const { strokes } = handle({ ...request, op: 'commit' }).result;
+  const decoded = ink.decodeStroke(strokes[0].bytes);
+  try {
+    const p = decoded.points;
+    return Array.from({ length: p.length / 6 }, (_, i) => ({ x: p[i*6], y: p[i*6+1], pressure: p[i*6+2] }));
+  } finally { decoded.free(); }
+}
+
+test('普通钢笔点到短横不突然收窄，旧草稿和灵动笔保留原响应', async () => {
+  const handle = await core(), pen = preset('fountain');
+  const height = poly => {
+    const y = poly.filter((_, i) => i % 2);
+    return Math.max(...y) - Math.min(...y);
+  };
+  assert.equal(preset('dynamic').style.penInput, undefined);
+  assert.equal(preset('brush').style.penInput, undefined);
+  const legacy = { ...pen.style, penInput: undefined };
+  for (const zoom of [.5, 1, 2]) for (const pressure of [.1, .5, .9]) {
+    let previous;
+    for (let i = 0; i <= 12; i++) {
+      const points = flat(Array.from({ length: i + 1 }, (_, j) => ({ x: j/zoom, y: 0, t: j*4, pressure })));
+      const input = { ...pen, style: { ...pen.style, zoom }, points, minDistance: .5/zoom };
+      const h = height(handle({ ...input, op: 'preview' }).result.polygon);
+      const [{ bytes }] = handle({ ...input, op: 'commit' }).result.strokes;
+      assert.ok(Math.abs(height(ink.outlineBytes(bytes)) - h) < .04);
+      if (i) assert.ok(Math.abs(previous - h) < pen.style.width * .10, [zoom, pressure, i, previous, h].join(','));
+      previous = h;
+      if (i === 1 && zoom === 1 && pressure === .5) {
+        const old = height(handle({ ...input, style: legacy, op: 'preview' }).result.polygon);
+        assert.ok(old < 1.8 && h > 2.4);
+      }
+    }
+  }
+});
+
+test('相同横折不同密度保持折点，快写少干预，细小弧线与回勾保形', async () => {
+  const handle = await core();
+  for (const key of ['fountain', 'calligraphy']) {
+    const pen = preset(key);
+    const write = (xy, dt = 4, stabilization = pen.stabilization, zoom = 1) => centerline(handle, {
+      ...pen, style: { ...pen.style, zoom }, minDistance: .5/zoom, stabilization,
+      points: flat(xy.map(([x, y], i) => ({ x: x/zoom, y: y/zoom, pressure: .5, t: i*dt }))),
+    }).map(p => [p.x*zoom, p.y*zoom]);
+    const trace = Array.from({ length: 97 }, (_, i) => [Math.min(64, i),
+      i < 48 ? .4*[0, 1, 2, 1, 0, -1, -2, -1][i%8] : Math.max(0, i-64)]);
+    const sparse = trace.filter((_, i) => i % 2 === 0);
+    const wave = path => Math.max(...path.filter(([x]) => x >= 8 && x <= 40).map(([, y]) => Math.abs(y)));
+    for (const zoom of [1, 2]) {
+      const dense = write(trace, 4, .32, zoom), light = write(sparse, 8, .32, zoom);
+      for (const p of [dense, light]) {
+        assert.ok(p.some(([x,y]) => x === 64 && y === 0));
+        assert.ok(wave(p) <= .45);
+      }
+      assert.ok(Math.abs(wave(dense) - wave(light)) < .1);
+    }
+    assert.ok(wave(write(sparse, 2)) > wave(write(sparse, 16)));
+    assert.ok(wave(write(sparse, 8, 0)) >= .75);
+    const hook = write([[0,0],[0,2],[0,4],[0,6],[-1,5]]);
+    assert.deepEqual(hook.slice(-2), [[0,6],[-1,5]]);
+    const loop = write(Array.from({ length: 33 }, (_, i) => [2*Math.cos(i*Math.PI/16), 2*Math.sin(i*Math.PI/16)]));
+    assert.ok(loop.length >= 12 && loop.every(([x,y]) => Math.hypot(x,y) > 1.75));
+    const spike = write(Array.from({ length: 17 }, (_, i) => [i, i === 8 ? 1.5 : 0]));
+    assert.ok(Math.max(...spike.map(([,y]) => y)) < 1.25);
+  }
+});
+
+test('压力响应与位置防抖独立，时间重复不制造压力尖峰，预览预测不参与真点成形', async () => {
+  const handle = await core();
+  for (const key of ['fountain', 'calligraphy']) {
+    const pen = preset(key);
+    const points = flat(Array.from({ length: 41 }, (_, i) => ({ x: i, y: 0, pressure: i === 20 ? .9 : .5, t: i*4 })));
+    const peak = stabilization => centerline(handle, { ...pen, points, stabilization }).find(p => p.x === 20).pressure;
+    assert.equal(peak(0), peak(1));
+    assert.ok(peak(.32) > .55);
+    const repeated = points.slice();
+    repeated[20*6+5] = repeated[19*6+5];
+    assert.ok(handle({ ...pen, op: 'preview', points: repeated }).result.polygon.every(Number.isFinite));
+    const draw = (x, pressure) => handle({ ...pen, op: 'preview', style: { ...pen.style, predicted: 1 },
+      points: Float64Array.from([...points, x, 0, pressure, 0, 0, 161]) }).result.polygon;
+    assert.deepEqual(draw(43, 0), draw(43, 1));
+    assert.notDeepEqual(draw(43, 1), draw(46, 1));
+  }
+});
+
+test('艺术钢笔转弯减速不鼓包，真正重按和直线放慢仍可加粗', async () => {
+  const handle = await core(), pen = preset('calligraphy');
+  // 关闭方向反差，单独检查横折后第一段从 4 px 减到 1 px 时的压力。
+  const draw = (turn, press) => centerline(handle, {
+    ...pen, style: { ...pen.style, contrast: 0, speed: 1 }, stabilization: 0,
+    points: flat(Array.from({ length: 16 }, (_, i) => {
+      const after = i > 8 ? 1 + 4 * (i - 9) : 0;
+      return { x: Math.min(i, 8) * 4 + (turn ? 0 : after), y: turn ? after : 0,
+        pressure: press && i === 9 ? .9 : .5, t: i * 8 };
+    })),
+  });
+  const normal = draw(true, false);
+  assert.equal(normal[9].pressure, normal[8].pressure);
+  assert.ok(draw(false, false)[9].pressure > normal[9].pressure + .03);
+  assert.ok(draw(true, true)[9].pressure > normal[9].pressure + .06);
+});
+
 test('随源码提交的 WASM 与 Rust 源码一致（改了笔迹核心要重新运行 node scripts/build-ink-wasm.cjs）', () => {
   const recorded = JSON.parse(fs.readFileSync(path.join(vendorDir, 'source.json'), 'utf8'));
   assert.equal(recorded.sourceHash, sourceHash());

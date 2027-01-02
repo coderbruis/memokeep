@@ -61,10 +61,21 @@ pub(crate) fn install_versions(db: &Connection) -> Result<(), StorageError> {
         PRIMARY KEY(scope,field,id)) WITHOUT ROWID;",
     )?;
     for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+        // Existing v4 databases may still have the positional INSERT in this trigger.
+        let name = format!("workspace_record_version_{event}");
+        let positional: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?1
+             AND sql LIKE '%INSERT INTO workspace_record_version VALUES%')",
+            [&name],
+            |r| r.get(0),
+        )?;
+        if positional {
+            db.execute_batch(&format!("DROP TRIGGER {name}"))?;
+        }
         db.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS workspace_record_version_{event}
+            "CREATE TRIGGER IF NOT EXISTS {name}
             AFTER {event} ON workspace_record BEGIN
-            INSERT INTO workspace_record_version VALUES({row}.scope,{row}.field,{row}.id,1)
+            INSERT INTO workspace_record_version(scope,field,id,version) VALUES({row}.scope,{row}.field,{row}.id,1)
             ON CONFLICT(scope,field,id) DO UPDATE SET version=version+1; END;"
         ))?;
     }
@@ -210,7 +221,9 @@ pub fn activate_on(db: &Connection, scope: &str, expected: i64) -> Result<i64, S
     }
     if enabled_on(db, scope)? {
         install_versions(db)?;
-        db.pragma_update(None, "user_version", 4)?;
+        if crate::schema_version(db)? < 4 {
+            db.pragma_update(None, "user_version", 4)?;
+        }
         return Ok(expected);
     }
     db.execute_batch("CREATE TABLE IF NOT EXISTS workspace_record_mode(scope TEXT PRIMARY KEY,version INTEGER NOT NULL);
@@ -218,10 +231,13 @@ pub fn activate_on(db: &Connection, scope: &str, expected: i64) -> Result<i64, S
       CREATE TABLE IF NOT EXISTS workspace_record(scope TEXT NOT NULL,field TEXT NOT NULL,id TEXT NOT NULL,position INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)),PRIMARY KEY(scope,field,id));
       CREATE INDEX IF NOT EXISTS workspace_record_order ON workspace_record(scope,field,position,id);
       CREATE INDEX IF NOT EXISTS workspace_record_recent ON workspace_record(scope,field,coalesce(json_extract(payload,'$.updatedAt'),json_extract(payload,'$.importedAt'),'') DESC,id);")?;
-    db.execute("INSERT INTO workspace_record_mode VALUES(?1,1)", [scope])?;
+    db.execute(
+        "INSERT INTO workspace_record_mode(scope,version) VALUES(?1,1)",
+        [scope],
+    )?;
     for field in COLLECTIONS {
         db.execute(
-            "INSERT INTO workspace_record_collection VALUES(?1,?2,0)",
+            "INSERT INTO workspace_record_collection(scope,field,present) VALUES(?1,?2,0)",
             params![scope, field],
         )?;
         let payload: Option<String> = db
@@ -241,7 +257,9 @@ pub fn activate_on(db: &Connection, scope: &str, expected: i64) -> Result<i64, S
     }
     install_versions(db)?;
     // Older v3 readers must reject this database rather than mistake removed arrays for empty notes.
-    db.pragma_update(None, "user_version", 4)?;
+    if crate::schema_version(db)? < 4 {
+        db.pragma_update(None, "user_version", 4)?;
+    }
     Ok(expected)
 }
 fn checked(field: &str, changes: &[RecordChange]) -> Result<(), StorageError> {
@@ -278,7 +296,7 @@ pub(crate) fn apply_on(
     for change in changes {
         let count = match &change.value {
             Some(value) => {
-                let count = db.execute("INSERT INTO workspace_record VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope,field,id) DO UPDATE SET payload=excluded.payload WHERE workspace_record.payload<>excluded.payload",params![scope,field,change.id,position,serde_json::to_string(value)?])?;
+                let count = db.execute("INSERT INTO workspace_record(scope,field,id,position,payload) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope,field,id) DO UPDATE SET payload=excluded.payload WHERE workspace_record.payload<>excluded.payload",params![scope,field,change.id,position,serde_json::to_string(value)?])?;
                 position += 1;
                 count
             }
@@ -345,7 +363,7 @@ pub(crate) fn replace_on(
                 *prior_position != position as i64 || prior_payload != &payload
             })
         {
-            db.execute("INSERT INTO workspace_record VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope,field,id) DO UPDATE SET position=excluded.position,payload=excluded.payload",params![scope,field,id,position as i64,payload])?;
+            db.execute("INSERT INTO workspace_record(scope,field,id,position,payload) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope,field,id) DO UPDATE SET position=excluded.position,payload=excluded.payload",params![scope,field,id,position as i64,payload])?;
             changed.push(id.to_owned());
         }
     }

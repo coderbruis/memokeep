@@ -579,7 +579,7 @@ fn restore_on(
     for (id, bytes) in media.iter() {
         changed |= tx
             .execute(
-                "INSERT INTO note_image VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE
+                "INSERT INTO note_image(id,payload) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE
              SET payload = excluded.payload WHERE payload <> excluded.payload",
                 params![id, bytes],
             )
@@ -782,7 +782,7 @@ pub fn preview_with_extensions(
     let changes = preview_changes(&tx, &snapshot.data, &candidate)?;
     let expires = OffsetDateTime::now_utc().unix_timestamp() + 15 * 60;
     tx.execute(
-        "INSERT OR REPLACE INTO desktop_backup_preview VALUES(1,?1,?2,?3,?4,?5)",
+        "INSERT INTO desktop_backup_preview(slot,token,source,digest,revision,expires) VALUES(1,?1,?2,?3,?4,?5) ON CONFLICT(slot) DO UPDATE SET token=excluded.token,source=excluded.source,digest=excluded.digest,revision=excluded.revision,expires=excluded.expires",
         params![
             token,
             source_path,
@@ -917,7 +917,7 @@ where
             &extension::fingerprint(&attachment_state),
         )?;
         tx.execute(
-            "INSERT OR REPLACE INTO desktop_backup_undo VALUES(1,?1,?2)",
+            "INSERT INTO desktop_backup_undo(slot,revision,checkpoint) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET revision=excluded.revision,checkpoint=excluded.checkpoint",
             params![report.revision, checkpoint_path],
         )
         .map_err(StorageError::from)?;

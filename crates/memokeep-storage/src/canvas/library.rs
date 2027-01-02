@@ -1,4 +1,4 @@
-//! 归类只改布局中的独立字段。列表整理和编辑器保存拼页都以事务中的最新值为准。
+//! 旧库内嵌归类，v6 使用独立目录。列表整理和编辑器保存拼页都以事务中的最新值为准。
 use super::{journal, Bounds, CanvasError, CanvasLayout, CanvasStore};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub struct Organization {
     favorite: bool,
 }
 
-fn folder_path(raw: &str) -> Result<String, CanvasError> {
+pub(super) fn folder_path(raw: &str) -> Result<String, CanvasError> {
     let parts: Vec<_> = raw
         .split('/')
         .map(str::trim)
@@ -45,12 +45,12 @@ impl Organization {
         {
             return Err(CanvasError::InvalidLayout("目录或标签无效".into()));
         }
-        layout.extra.insert(
-            "organization".into(),
-            serde_json::json!({
-                "folder": folder, "tags": tags, "favorite": self.favorite
-            }),
-        );
+        let mut fields = layout.extra.get("organization")
+            .and_then(serde_json::Value::as_object).cloned().unwrap_or_default();
+        fields.insert("folder".into(), serde_json::json!(folder));
+        fields.insert("tags".into(), serde_json::json!(tags));
+        fields.insert("favorite".into(), serde_json::json!(self.favorite));
+        layout.extra.insert("organization".into(), serde_json::Value::Object(fields));
         Ok(())
     }
 
@@ -61,7 +61,7 @@ impl Organization {
     }
 }
 
-fn blank() -> CanvasLayout {
+pub(super) fn blank() -> CanvasLayout {
     CanvasLayout {
         pages: vec![[0, 0]],
         anchors: vec![],
@@ -78,8 +78,13 @@ fn current(db: &Connection, id: &str) -> Result<Option<CanvasLayout>, CanvasErro
         )
         .optional()?
         .ok_or(CanvasError::CanvasNotFound)?;
-    raw.map(|s| serde_json::from_str(&s).map_err(|e| CanvasError::InvalidLayout(e.to_string())))
-        .transpose()
+    let mut layout = raw
+        .map(|s| serde_json::from_str(&s).map_err(|e| CanvasError::InvalidLayout(e.to_string())))
+        .transpose()?;
+    if super::folders::enabled(db)? {
+        super::folders::materialize(db, id, layout.get_or_insert_with(blank))?;
+    }
+    Ok(layout)
 }
 
 pub(super) fn editor_layout(
@@ -121,6 +126,12 @@ fn save_organization(
     layout: &CanvasLayout,
     now: i64,
 ) -> Result<(), CanvasError> {
+    if super::folders::enabled(db)? {
+        if super::folders::store(db, id, &layout.extra["organization"])? {
+            journal(db, id, "", "canvas.organization", now)?;
+        }
+        return Ok(());
+    }
     let text = layout.encode()?;
     if db.execute(
         "UPDATE canvas SET layout=?2 WHERE canvas_id=?1 AND layout IS NOT ?2",
@@ -164,6 +175,11 @@ impl CanvasStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if super::folders::enabled(&tx)? {
+            let count = super::folders::move_path(&tx, &from, &target, now)?;
+            tx.commit()?;
+            return Ok(count);
+        }
         let mut occupied = HashSet::new();
         let mut moves = Vec::new();
         {

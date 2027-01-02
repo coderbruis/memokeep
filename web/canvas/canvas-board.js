@@ -46,6 +46,7 @@
       if (choice.expand && choice.expand !== 'both' && typeof store.setLayout === 'function') {
         await store.setLayout(id, { pages: [[0, 0]], anchors: [], expand: choice.expand });
       }
+      if (choice.penCaseId) NS.setActivePenCase?.(choice.penCaseId);
     } catch (error) {
       throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
     }
@@ -67,6 +68,7 @@
       if (p.expand && p.expand !== 'both' && typeof store.setLayout === 'function') {
         await store.setLayout(id, { pages: [[0, 0]], anchors: [], expand: p.expand });
       }
+      if (p.penCaseId) NS.setActivePenCase?.(p.penCaseId);
     } catch (error) {
       throw Object.assign(new Error(error.code === 'CANVAS_QUOTA' ? QUOTA_TEXT : `新建失败：${error.message}`), { code: error.code });
     }
@@ -140,24 +142,29 @@
     container.hidden = true;
     container.innerHTML = `
         <div class="mk-canvas-bar">
-          <button type="button" class="mk-canvas-back" title="返回画布列表" aria-label="返回画布列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5.5 9 12l6.5 6.5"/></svg></button>
-          <span class="mk-canvas-slot" data-slot="history"></span>
-          <div class="mk-canvas-mid"><button type="button" class="mk-canvas-title" title="点击重命名"></button></div>
-          <span class="mk-canvas-slot" data-slot="finger"></span>
-          <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5L14 3.5Z"/><path d="M14 3.5V8.5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></svg><span class="mk-tb-lbl">纸张</span></button>
-          <div class="mk-canvas-export">
-            <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg><span class="mk-tb-lbl">导出</span></button>
-            <div class="mk-canvas-export-menu" role="menu" hidden>
-              <button type="button" role="menuitem" data-format="screen">全屏截图<small>保存当前画面，不含工具栏</small></button>
-              <button type="button" role="menuitem" data-format="region">套索区域截图<small>自由圈选或矩形框选后保存</small></button>
-              <button type="button" role="menuitem" data-format="quiz" hidden>自测版 PNG<small>盖住全部胶带，合并为图片</small></button>
-              <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
-              <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
-            </div>
+          <div class="mk-canvas-island mk-canvas-island-left">
+            <button type="button" class="mk-canvas-back" title="返回画布列表" aria-label="返回画布列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5.5 9 12l6.5 6.5"/></svg></button>
+            <div class="mk-canvas-mid"><button type="button" class="mk-canvas-title" title="点击重命名"></button></div>
+            <span class="mk-canvas-bar-sep" aria-hidden="true"></span>
+            <span class="mk-canvas-slot" data-slot="history"></span>
           </div>
-          <span class="mk-canvas-slot" data-slot="writing"></span>
-          <span class="mk-canvas-bar-sep" aria-hidden="true"></span>
-          <button type="button" class="mk-canvas-labels-toggle" title="收起/展开菜单名称" aria-label="收起/展开菜单名称"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+          <div class="mk-canvas-island mk-canvas-island-right">
+            <span class="mk-canvas-slot" data-slot="finger"></span>
+            <button type="button" class="mk-canvas-paper-btn" title="纸张：更换纸张类型和颜色" aria-label="纸张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5L14 3.5Z"/><path d="M14 3.5V8.5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></svg><span class="mk-tb-lbl">纸张</span></button>
+            <div class="mk-canvas-export">
+              <button type="button" class="mk-canvas-export-btn" title="导出" aria-label="导出" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5V18a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.5"/></svg><span class="mk-tb-lbl">导出</span></button>
+              <div class="mk-canvas-export-menu" role="menu" hidden>
+                <button type="button" role="menuitem" data-format="screen">全屏截图<small>保存当前画面，不含工具栏</small></button>
+                <button type="button" role="menuitem" data-format="region">套索区域截图<small>自由圈选或矩形框选后保存</small></button>
+                <button type="button" role="menuitem" data-format="quiz" hidden>自测版 PNG<small>盖住全部胶带，合并为图片</small></button>
+                <button type="button" role="menuitem" data-format="png">PNG 图片<small>适合分享、插入笔记</small></button>
+                <button type="button" role="menuitem" data-format="svg">SVG 矢量图<small>放大不模糊，可再编辑</small></button>
+              </div>
+            </div>
+            <span class="mk-canvas-slot" data-slot="writing"></span>
+            <span class="mk-canvas-bar-sep" aria-hidden="true"></span>
+            <button type="button" class="mk-canvas-labels-toggle" title="收起/展开菜单名称" aria-label="收起/展开菜单名称"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+          </div>
         </div>
         <div class="mk-canvas-stage"></div>`;
     const $ = sel => container.querySelector(sel);

@@ -199,6 +199,16 @@ export class StrokeStyle {
         return ret;
     }
     /**
+     * @param {boolean} soft_start
+     * @param {boolean} adaptive
+     * @param {boolean} pressure
+     * @param {number} history
+     * @param {number} predicted
+     */
+    setPenInput(soft_start, adaptive, pressure, history, predicted) {
+        wasm.strokestyle_setPenInput(this.__wbg_ptr, soft_start, adaptive, pressure, history, predicted);
+    }
+    /**
      * @param {number} value
      */
     set contrast(value) {

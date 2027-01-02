@@ -12,5 +12,5 @@ self.onmessage = async event => {
   } catch (error) {
     reply = { result: { error: String(error?.message || error) }, transfer: [] };
   }
-  self.postMessage({ id, ...reply.result }, reply.transfer);
+  if (id != null) self.postMessage({ id, ...reply.result }, reply.transfer);
 };

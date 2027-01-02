@@ -5,14 +5,15 @@
  *   美化字和原笔同帧缩放，编辑器单独移动点击区、文本框和便利贴。
  * - 变换比例变化较大或拖出较远时，以半分辨率重画干墨层。预览可用时连续移动期间先沿用当前画面，停顿时再重画，
  *   干墨层换成新的基准；DOM 图层始终相对手势开始时的位置变换。
- * - 结束（end）时去掉所有变换，由编辑器在同一帧恢复完整画面。
+ * - 结束时可保留最后一帧，高清干墨完成后再原子替换。期间再次捏合沿用原基准。
  *
  * 拖动接着双指、双指接着惯性都在同一个会话里，不需要交接基准。
  */
 (function (global) {
   'use strict';
   const NS = global.MemoKeepCanvas = global.MemoKeepCanvas || {};
-  const REBASE_GAP = 180, GESTURE_IDLE = 50, LITE_RES = 0.5;
+  const REBASE_GAP = 180, LITE_RES = 0.5;
+  NS.OVERVIEW_ZOOM = 0.3;
   const tf = (x, y, s) => `translate3d(${x}px, ${y}px, 0) scale(${s})`;
 
   // 惯性速度用每个标准帧的位移表示。按采样时间加权，同一段轨迹分批派发时不放大末速。
@@ -89,7 +90,7 @@
     const span = (a, b) => Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
     let base = span(first, second);
     let paired = false, waitingSince, prevA = first, prevB = second, lastStep = 0;
-    let slop, gain = 0;
+    let slop, gain = 0, drifting = false;
     // 越过阈值时只应用超出的距离，随后逐步跟上真实倍率。回捏时保留已达到的响应比例，
     // 不再穿过一段倍率不变的起步区。
     function zoom(delta) {
@@ -131,7 +132,10 @@
         const steady = together && !drift && Math.abs(step) < slop && ax * bx + ay * by > 0;
         const mixed = steady && step * lastStep > 0;
         lastStep = steady ? step : 0;
-        if (mixed) slop = 6;
+        // 两指沿指距方向相向或背向运动时无需等到平移防抖阈值。
+        const opposed = !drifting && ax * bx + ay * by < 0 && Math.abs(step) > travel * 2;
+        if (drift) drifting = true;
+        if (mixed || opposed) slop = 6;
         else if (drift || (caughtUp && ax * bx + ay * by > 0)) {
           if (change <= slop) base = d;
           return 1;
@@ -139,7 +143,7 @@
       } else if (change > slop) {
         if (ending && paired) return 1;
         waitingSince ??= now;
-        if (!ending && now - waitingSince < 32) return null;
+        if (!ending && now - waitingSince < FRAME_MS * .9) return null;
       }
       if (change <= slop) { waitingSince = undefined; return 1; }
       first = a; second = b; waitingSince = undefined;
@@ -158,7 +162,7 @@
    * @param {() => void} [o.onRebase]          中途重画之后（编辑器借此加载新露出区域的内容）
    */
   function createGestureView(o) {
-    let session = null, queued = 0;
+    let session = null, held = null, queued = 0;
     const view = o.view;
     function transformDry(transform) {
       o.dry.style.transform = transform;
@@ -168,7 +172,8 @@
     function begin() {
       if (session) return false;
       const at = { x: view.x, y: view.y, z: view.z };
-      session = { layers: o.layers(), dom: at, dry: { ...at, lite: false, at: 0 } };
+      session = { layers: o.layers(), dom: at, dry: held || { ...at, lite: false, at: 0 } };
+      held = null;
       for (const el of [o.dry, ...session.layers]) { el.style.transformOrigin = '0 0'; el.style.willChange = 'transform'; }
       return true;
     }
@@ -191,8 +196,9 @@
       // 平移、惯性和缩放都先用现成预览，只有停顿后才补画。没有预览时保留定期重画。
       if (preview) {
         cancelRebase();
-        // 纯平移时保留清晰的干墨层。短暂掉帧或换向时，不抢下一帧重画和查询。
-        idle = setTimeout(queueRebase, ds === 1 ? REBASE_GAP : GESTURE_IDLE);
+        // 缩小时原墨层精度足够，露出的区域用预览补齐。放大或平移停稳后才补画。
+        if (ds < 1 || view.z <= NS.OVERVIEW_ZOOM) return;
+        idle = setTimeout(queueRebase, REBASE_GAP);
       } else if (!d.lite || performance.now() - d.at >= REBASE_GAP) queueRebase();
     }
 
@@ -231,18 +237,27 @@
       rebase();
     }
 
-    /** 结束手势后由调用方同步重画完整画面，销毁编辑器时无需再画。 */
-    function end() {
-      if (!session) return;
-      const { layers } = session;
-      session = null;
-      cancelRebase();
-      for (const el of [o.dry, ...layers]) { el.style.transform = ''; el.style.willChange = ''; }
-      if (o.aboveNotes) o.aboveNotes.style.transform = '';
+    function clearPreview() {
+      held = null;
+      transformDry('');
+      o.dry.style.willChange = '';
       o.overview.hide();
     }
+    function end(defer = false) {
+      if (!session) return;
+      const { layers, dry, dom } = session;
+      if (defer && view.z !== dom.z && o.overview.ready) {
+        // 最后一批触点可能在 rAF 前抬起，先将预览放到真正的终点。
+        frame();
+        held = dry;
+      }
+      session = null;
+      cancelRebase();
+      for (const el of layers) { el.style.transform = ''; el.style.willChange = ''; }
+      if (!held) clearPreview();
+    }
 
-    return { begin, frame, end, repaint, get active() { return !!session; } };
+    return { begin, frame, end, repaint, clearPreview, get holding() { return !!held; }, get active() { return !!session; } };
   }
 
   /**

@@ -479,7 +479,7 @@
     const area = (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY);
     const rectangle = area === pages.size * NS.PAGE_W * NS.PAGE_H;
     const ruledRect = rectangle && paper.kind === 'lines';
-    let last;
+    let last, clip;
     return function move(cover) {
       const { base, dx, dy, ds, width, height } = cover;
       const w = width / ds, h = height / ds;
@@ -494,7 +494,24 @@
         draw(base, left, top, right, bottom, fixedX);
         last = { base, left, top, right, bottom, fixedX };
       }
-      svg.style.transform = `translate3d(${fixedX ? 0 : dx}px, ${dy}px, 0) scale(${ds})`;
+      // 纸纹和干墨始终用 CSS 变换。大幅缩小时限制 SVG 栅格大小并预留四周各 1/4 屏，
+      // 只有越界才更换 viewBox。折返时保留到接近原比例，避免反复切换。
+      if (ds < .7 || (clip?.base === base && ds < .9)) {
+        if (!clip || clip.base !== base || x < clip.x || y < clip.y ||
+            x + w > clip.x + clip.w || y + h > clip.y + clip.h || clip.w > w * 2.5) {
+          clip = { base, x: x - w / 4, y: y - h / 4, w: w * 1.5, h: h * 1.5 };
+          svg.style.overflow = 'hidden';
+          svg.setAttribute('viewBox', `${clip.x} ${clip.y} ${clip.w} ${clip.h}`);
+        }
+        svg.style.transform = `translate3d(${dx + clip.x * ds}px, ${dy + clip.y * ds}px, 0) scale(${ds * clip.w / width})`;
+      } else {
+        if (svg.style.overflow === 'hidden') {
+          clip = null;
+          svg.removeAttribute('viewBox');
+          svg.style.overflow = '';
+        }
+        svg.style.transform = `translate3d(${fixedX ? 0 : dx}px, ${dy}px, 0) scale(${ds})`;
+      }
       svg.style.visibility = 'visible';
     };
 

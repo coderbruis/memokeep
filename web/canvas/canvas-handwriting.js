@@ -29,12 +29,20 @@
   }
   // 「二」「三」的横画之间本来就有留白。只放行对齐、横向重叠的短组，识别后再核对字数和笔画。
   function stackedBars(source, box) {
-    if (source.length < 2 || source.length > 3 || box.w < box.h * .8 || box.w > box.h * 3) return;
+    if (source.length < 2 || source.length > 3 || box.w < box.h * .8 || box.w > box.h * 5) return;
     const center = box.x + box.w / 2;
     if (source.every(({ bounds: b }) => b.minX < center && center < b.maxX &&
         b.maxX - b.minX >= box.w * .35 && b.maxY - b.minY <= box.h * .32)) {
+      if (box.w > box.h * 3) return source.length === 2 ? '=' : undefined;
       return source.length === 2 ? '二' : '三';
     }
+  }
+  // 问号、叹号、冒号等有独立的下点。放行后仍需识别器确认标点，不能用一个字覆盖两行。
+  function dottedMark(source, box) {
+    if (source.length !== 2 || box.w > box.h) return false;
+    const [a, b] = source.map(e => e.bounds).sort((a, b) => a.minY - b.minY);
+    return b.maxY - b.minY < box.h * .3 && b.maxX - b.minX < box.h * .3 &&
+      Math.abs(a.minX + a.maxX - b.minX - b.maxX) < box.h * .55;
   }
   // 长度检查之外再核对独立的整字区域。例如「第2章」的三个区域不能只用「第章」覆盖。
   // 只在明显偏宽时检查，窄偏旁、补点和穿过分界的连笔不单独计数。
@@ -92,7 +100,9 @@
         const part = source.slice(from, cut.end), b = inkBox(part);
         const han = language === 'zh' || (language === 'auto' && chineseInk && likelyHan(part.length, b));
         const minAspect = han ? .35 : strongOnly ? .8 : 1.1;
-        if (b.h < box.h * .32 || b.w < b.h * minAspect || b.w > b.h * 30 ||
+        // 间隔明显的数字列可能只有一笔宽，不能因为其中一个窄字而放弃整行。
+        const narrow = part.length <= 2 && b.h >= box.h * .65 && (han || (strongOnly && chineseInk));
+        if (b.h < box.h * .32 || (!narrow && b.w < b.h * minAspect) || b.w > b.h * 30 ||
             Math.abs(b.y + b.h / 2 - box.y - box.h / 2) > box.h * .28) break;
         groups.push({ source: part, samples: samples && samples.slice(start, cut.sampleEnd), box: b, offset: from });
         from = cut.end;
@@ -123,7 +133,7 @@
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(box.w * scale) + 2 * pad;
     canvas.height = Math.ceil(box.h * scale) + 2 * pad;
-    const g = canvas.getContext('2d');
+    const g = canvas.getContext('2d', { willReadFrequently: true });
     g.fillStyle = '#fff';
     g.fillRect(0, 0, canvas.width, canvas.height);
     g.setTransform(scale, 0, 0, scale, pad - box.x * scale, pad - box.y * scale);
@@ -137,7 +147,9 @@
       for (let i = 0; i < pixels.length; i += 4) ink += 255 - pixels[i];
       bold = ink > pixels.length / 4 * 255 * .17;
     }
-    return { png: canvas.toDataURL('image/png').split(',')[1], bold };
+    const png = canvas.toDataURL('image/png').split(',')[1];
+    canvas.width = canvas.height = 0; // WebKit 上及时释放识别用的临时位图。
+    return { png, bold };
   }
   // 只沿完整的抬笔边界切开。后补笔、左右偏旁和穿过分界的连笔不强行分字。
   function columns(source, samples, height, minGap = .045, wholeCells = false) {
@@ -189,17 +201,30 @@
     }
     return glyphs;
   }
+  // 两列均接近整字高且左列只有一根窄竖。与「氵」的多个短笔区分，不根据编号顺序猜下一位。
+  function leadingOnePair({ source, samples, box }) {
+    const count = samples?.length ?? source.length;
+    if (count < 2 || count > 3) return false;
+    // 笔锋可能轻微接触。右侧可含补写的底横，左侧必须是一次独立落笔。
+    const parts = columns(source, samples, box.h, -.04);
+    if (parts.length !== 2 || parts[0].sampleEnd !== 1) return false;
+    const [left, right] = parts.map(p => p.box);
+    return left.w <= box.h * .28 && left.h >= box.h * .7 && right.x > left.x + .06 * box.h &&
+      right.h >= box.h * .65 && right.w <= box.h * .9;
+  }
   // 若独立运算符被识别器漏掉，不把整道算式当数字串。与中文的「十」「二」按上下文区分。
   function missingOperator(group, text) {
     if (!/\d/.test(text) || /\p{Script=Han}/u.test(text) || group.source.length < 4) return false;
     const parts = columns(group.source, group.samples, group.box.h);
+    const operators = text.normalize('NFKC').match(/[+=]/g) || [];
     return parts.slice(1, -1).some(({ source, box }) => {
       if (source.length !== 2 || box.w < group.box.h * .25) return false;
       const [a, b] = source.map(e => e.bounds);
       const flat = r => r.maxY - r.minY < .25 * (r.maxX - r.minX);
       const cross = (r, v) => flat(r) && v.maxX - v.minX < .25 * (v.maxY - v.minY) &&
         r.minX < v.minX && r.maxX > v.maxX && v.minY < r.minY && v.maxY > r.maxY;
-      return cross(a, b) || cross(b, a) || (flat(a) && flat(b) && box.h < group.box.h * .65);
+      if (cross(a, b) || cross(b, a)) return operators.shift() !== '+';
+      return flat(a) && flat(b) && box.h < group.box.h * .65 && operators.shift() !== '=';
     });
   }
   // 紧写时相邻笔画的外接框可能相交。只在笔顺连续且两边都像完整汉字时允许轻微重叠。
@@ -343,7 +368,7 @@
     }
     return phrases;
   }
-  async function readInk(ctx, group, language, valid, line, png) {
+  async function readInk(ctx, group, language, valid, line, png, digitPair) {
     const { source, samples, box } = group;
     const timed = samples !== undefined;
     const strokes = timed ? timedStrokes(samples) :
@@ -351,15 +376,20 @@
     if (strokes?.length !== (timed ? samples.length : source.length) || !valid()) return;
     const input = { strokes, timed, language };
     if (ctx.inkContext) Object.assign(input, line.context(box, group.previous));
-    if (ctx.chineseInk && language === 'auto' && (likelyHan(strokes.length, box) || stackedBars(source, box))) input.preferHan = true;
+    if (ctx.chineseInk && language === 'auto') {
+      const numericRow = /\d$/.test(input.preContext || '') && strokes.length <= 2 && box.w < 1.5 * box.h;
+      if (!group.groups && (digitPair || (strokes.length === 1 && box.w < .35 * box.h) || numericRow)) input.preferDigits = true;
+      else if (likelyHan(strokes.length, box) || stackedBars(source, box)) input.preferHan = true;
+    }
     if (group.groups) {
       if (language === 'auto' && group.groups.some(g => likelyHan(g.source.length, g.box))) input.preferHan = true;
       return ctx.recognizeInk({ ...input, line: true });
     }
     const result = await ctx.recognizeInk({ ...input, png, ...(group.hint ? { hint: group.hint } : {}) });
+    if (!valid()) return;
     if (!result?.rankings) return result;
     const resolved = line.resolve(result.rankings, input.preContext, group.hint,
-      text => characters(group, { text, candidates: [] }), box);
+      text => characters(group, { text, candidates: [] }), box, digitPair);
     if (resolved.accepted && resolved.text === result.rankings.vision) resolved.confirmedByVision = true;
     return resolved;
   }
@@ -390,11 +420,12 @@
 
   async function readWord(ctx, group, png, language, valid, line) {
     const { source, samples } = group;
+    const digitPair = leadingOnePair(group);
     let result;
     const chinese = ctx.chineseInk === true && (language === 'zh' || language === 'auto');
     if (ctx.recognizeInk && samples !== null && (language === 'en' || language === 'auto' || chinese)) {
       try {
-        result = await readInk(ctx, group, language, valid, line, png);
+        result = await readInk(ctx, group, language, valid, line, png, digitPair);
       } catch (error) {
         global.MemoKeepDiagnostics?.record('ink.trajectory', error);
       }
@@ -417,9 +448,11 @@
     // 宿主明确判定后不重复识图。只有支持中文轨迹的宿主能直接返回可信汉字。
     if (!NS.isWordText(text)) return;
     const hasHan = /\p{Script=Han}/u.test(text);
+    if (digitPair && [...text].length === 1 && !NS.isSymbolText(text)) return;
+    if (group.box.w < .35 * group.box.h && !NS.isSymbolText(text) && !/^1{1,2}$/.test(text)) return;
     if ((language === 'en' && hasHan) || (language === 'zh' && /[a-z]/i.test(text))) return;
     const extended = !HAN.test(text) && !ENGLISH.test(text);
-    if (extended && source.length === 1 && !/^\d+$/.test(text) &&
+    if (extended && source.length === 1 && !/^\d+$/.test(text) && !NS.isSymbolText(text) &&
         !(hasHan && accepted === true && result.confirmedByVision)) return;
     if (accepted !== undefined) {
       if (accepted !== true || (hasHan && !chinese)) return;
@@ -471,7 +504,13 @@
     return Math.min(w, h) > 54 && Math.hypot(raw[0] - raw.at(-6), raw[1] - raw.at(-5)) < .1 * Math.max(w, h)
       && !!NS.recognizeAutoShape?.(raw);
   }
-  async function recognize(ctx, source, settings, valid, samples, rewrite, overlap) {
+  // 原生请求可能迟迟不返回。让作废的任务立即交还队列，迟到的结果仍须通过版本校验。
+  function recognitionTask() {
+    let wake;
+    const stop = new Promise(resolve => { wake = resolve; });
+    return { stop, cancelled: false, cancel() { this.cancelled = true; wake(); } };
+  }
+  async function recognize(ctx, source, settings, valid, task, samples, rewrite, overlap) {
     if (!source.length || source.length > 4 * MAX_STROKES) return;
     const box = inkBox(source), { w, h } = box;
     const flow = samples === undefined && ctx.inkContext && settings.language !== 'en' && source.length > 24
@@ -483,11 +522,12 @@
     if (entries.some((r, i) => !r?.path || r.element.version !== source[i].version ||
         r.tool === NS.TOOL.HIGHLIGHTER || r.color !== entries[0].color)) return;
     const language = settings.language;
-    if (!(w > 0 && h > 0 && w / h >= .35 && w / h <= (long ? 120 : 30))) return;
+    if (!(w > 0 && h > 0 && w / h <= (long ? 120 : 30))) return;
     if (drawing(samples, box, ctx.inkContext && ctx.chineseInk && language !== 'en')) return;
     const rows = separated(source, 'minY', 'maxY', h * .24);
-    const bars = rows && language !== 'en' && stackedBars(source, box);
-    if (rows && !bars) return;
+    const bars = rows && stackedBars(source, box);
+    const dotted = rows && !bars && dottedMark(source, box);
+    if (rows && !bars && !dotted) return;
     const autoHan = language === 'auto' && ctx.chineseInk === true && (bars || likelyHan(samples?.length ?? source.length, box));
     // 按中文间距分组，避免把左右偏旁拆成两个字。识别时仍保留用户选择的自动语言。
     const script = autoHan ? 'zh' : language;
@@ -503,13 +543,16 @@
     const deadline = Date.now() + timeoutMs;
     const unchanged = () => valid() && source.every(e => entryFor(ctx, e)?.element.version === e.version);
     const current = () => Date.now() < deadline && unchanged();
+    async function waitForPen() {
+      while (ctx.inkBusy && current()) await new Promise(resolve => setTimeout(resolve, BUSY_RETRY));
+    }
     let timeout;
-    const stop = new Promise(resolve => {
+    const stop = Promise.race([task.stop, new Promise(resolve => {
       timeout = setTimeout(() => {
         if (valid()) global.MemoKeepDiagnostics?.record('ink.timeout');
         resolve();
       }, timeoutMs);
-    });
+    })]);
     try {
       const removed = [], added = [], observations = [], line = NS.writingLine(ctx, settings);
       // 上一窗口末字只参与复核，不能重复提交。字数、原文或空间关系不符就放弃该线索。
@@ -533,6 +576,8 @@
       const partial = ctx.inkContext && !rewrite;
       while (pending.length) {
         const group = pending.shift();
+        // 已分段的长行与套索可以保留进度，但不要在下一笔期间同步读像素、编码 PNG。
+        if (ctx.inkBusy) await waitForPen();
         if (!current()) break;
         const { source: part, box: b, offset } = group;
         // 汉字优先逐字读压力，避免邻字墨量影响本字；套索和英文整词沿用墨量判断。
@@ -552,11 +597,13 @@
         if (!current()) break;
         const text = result?.text;
         if (text && missingOperator(group, text)) continue;
+        if (dotted && !/^[!?;:！？；：]$/.test(text)) continue;
         // 不能只按整词宽高比放行。「人人」被读成「人」时，两个字的总宽度也可能不足 1.9 倍字高。
         const checkCells = !bars && language !== 'en' && (!text || /\p{Script=Han}/u.test(text));
         const cells = checkCells ? group.cells || compactCells(group, ctx.inkContext) : [];
         const missing = text && cells.length > [...text].length && b.w >= b.h * cells.length * .72;
-        if (missing || !text || (bars ? text !== bars : !coversInk(text, part, b))) {
+        const matchesBars = text === bars || (bars && bars !== '三' && /^[=＝]$/.test(text));
+        if (missing || !text || (bars ? !matchesBars : !coversInk(text, part, b))) {
           if (checkCells && !rewrite) {
             const next = retryGroups(group, cells, ctx.inkContext);
             if (retries + next.length <= (ctx.inkContext ? source.length * 2 : MAX_WORDS)) {
@@ -570,6 +617,7 @@
         if (groups.length > 1 && ctx.chineseInk !== true && /\p{Script=Han}/u.test(text)) continue;
         const made = [];
         for (const glyph of characters(group, result)) {
+          if (settings.preserveSymbols !== false && NS.isSymbolText(glyph.text)) continue;
           const placement = rewrite ? { box: glyph.box } : line.place(glyph.box, glyph.text);
           if (!placement) continue;
           const { box, gap } = placement;
@@ -581,9 +629,10 @@
             if (box.w < glyph.box.w * .4) continue;
           }
           const { style, lean } = NS.penTraits(glyph.box, glyph.samples, glyph.source, line.tilt, bold, dynamic, placement.previousSlant);
+          if ((settings.uniform || settings.fixedSize) && /\p{Script=Han}/u.test(glyph.text)) style.lockHeight = true;
           const entry = NS.makeWordEntry(glyph.source, box, {
             text: glyph.text, candidates: glyph.candidates, style, bold: dynamic && (bold || style.outline >= 1.4),
-            color: entries[0].color, font: settings.font, size: box.h, spacing: Number(settings.letterSpacing) || 0,
+            color: entries[0].color, font: settings.font, size: placement.size || box.h, spacing: Number(settings.letterSpacing) || 0,
           });
           if (!entry) return;
           line.append(entry);
@@ -594,11 +643,13 @@
           }
           made.push(entry.element);
           removed.push(...glyph.source);
-          observations.push({ height: glyph.box.h, tilt: lean, gap });
+          if (!NS.isSymbolText(glyph.text)) observations.push({ height: glyph.box.h, tilt: lean, gap });
         }
         added.push(...made);
       }
       // 每个词独立保留原迹，只替换通过校验的词，整批共用一次写入和撤销。
+      // 套索识别也只在本轮截止时间内等待抬笔，不能无限阻塞保存或离开画布。
+      if (added.length && samples === undefined && ctx.inkBusy) await waitForPen();
       if (added.length) return { removed, added, current: partial ? unchanged : current, observations,
         overlap: lastGlyph?.source.at(-1) === source.at(-1) && /^\p{Script=Han}$/u.test(lastGlyph.text) ? lastGlyph : undefined };
     } finally { clearTimeout(timeout); }
@@ -661,7 +712,7 @@
   }
 
   NS.handwritingQueue = function (ctx, settings, commit) {
-    let waiting = [], timer, running, dueAt = 0, disposed = false, overflow = false;
+    let waiting = [], timer, running, flight, dueAt = 0, disposed = false, overflow = false;
     let samples = [], points = 0, target, lastLift, overlap;
     const ready = [], intervals = [];
     function pause(start, unfinished) {
@@ -685,6 +736,10 @@
     }
     const manual = new Set();
     const enabled = () => !disposed && !ctx.disposed && !ctx.readOnly && settings.auto;
+    function interrupt() {
+      // 只中断仍可能追加笔画的尾词。已经独立的前缀只有被补笔、擦除或取消时才作废。
+      if (flight && (!flight.job || ready[0] !== flight.job)) flight.cancel();
+    }
     function schedule() {
       clearTimeout(timer);
       // 只有新笔改变截止时间。写入和上一轮识别占用的时间都算在停笔间隔内。
@@ -693,6 +748,7 @@
     function clear() {
       clearTimeout(timer);
       ready.length = 0;
+      interrupt();
       overlap = undefined;
       resetTail();
     }
@@ -718,14 +774,17 @@
       const batch = job?.source || waiting, language = job?.language || settings.language;
       const rewrite = job ? job.target : target;
       // 已分离的前缀可以在写下一字时完成计算，提交仍须等空闲并校验原始版本。
-      const sameBatch = () => enabled() && (job ? ready[0] === job : !overflow && waiting === batch && !ctx.inkBusy) &&
+      const task = flight = recognitionTask();
+      task.job = job;
+      let committed = false;
+      const sameBatch = () => !task.cancelled && enabled() && (job ? ready[0] === job : !overflow && waiting === batch && !ctx.inkBusy) &&
         settings.language === language;
       const valid = () => sameBatch() && !ctx.inkBusy;
       running = (async () => {
         try {
           if (!valid()) return;
           if (rewrite && batch.length === 1 && scratch((job ? job.samples : samples)?.[0]?.raw, rewrite.element)) {
-            await commit([...batch, rewrite.element], [], valid, rewrite.element);
+            committed = await commit([...batch, rewrite.element], [], valid, rewrite.element);
             return;
           }
           if (rewrite) {
@@ -735,9 +794,9 @@
               let active = true, timer;
               const live = () => active && valid() && entryFor(ctx, old)?.element.version === old.version;
               try {
-                const added = await Promise.race([addToWord(ctx, rewrite, batch, settings, live),
+                const added = await Promise.race([task.stop, addToWord(ctx, rewrite, batch, settings, live),
                   new Promise(resolve => { timer = setTimeout(resolve, TIMEOUT); })]);
-                if (added && live()) await commit([...batch, old], [added], live, old);
+                if (added && live()) committed = await commit([...batch, old], [added], live, old);
               } finally { active = false; clearTimeout(timer); }
               return;
             }
@@ -745,7 +804,7 @@
             if (box.h < .28 * h || box.x < b.minX - .35 * h || box.y < b.minY - .35 * h ||
                 box.x + box.w > b.maxX + .35 * h || box.y + box.h > b.maxY + .35 * h) return;
           }
-          const result = job?.result || await recognize(ctx, batch, settings, sameBatch, job ? job.samples : samples, rewrite, overlap);
+          const result = job?.result || await recognize(ctx, batch, settings, sameBatch, task, job ? job.samples : samples, rewrite, overlap);
           if (!result?.current()) return;
           if (job) job.result = result;
           const canCommit = () => valid() && result.current();
@@ -757,28 +816,41 @@
             const old = rewrite.element;
             const note = { ...replacement, w: rewrite.note.w, h: rewrite.note.h, size: rewrite.note.size };
             const added = { ...result.added[0], z: old.z, bounds: old.bounds, payload: new TextEncoder().encode(JSON.stringify(note)) };
-            if (await commit([...batch, old], [added], canCommit, old)) NS.rememberChoice(ctx, rewrite, note.text);
-          } else if (await commit(result.removed, result.added, canCommit)) {
-            NS.learnWriting(ctx, result.observations);
-            overlap = job && ctx.inkContext ? result.overlap : undefined;
+            committed = await commit([...batch, old], [added], canCommit, old);
+            if (committed) NS.rememberChoice(ctx, rewrite, note.text);
+          } else {
+            committed = await commit(result.removed, result.added, canCommit);
+            if (committed) {
+              NS.learnWriting(ctx, result.observations);
+              overlap = job && ctx.inkContext ? result.overlap : undefined;
+            }
           }
         } catch {
           if (valid()) ctx.toast('暂时无法识别，已保留原迹');
         } finally {
-          if (job && ready[0] === job && (!ctx.inkBusy || flushing || !enabled() || settings.language !== language)) ready.shift();
-          if (!job && waiting === batch && (flushing || !enabled() || settings.language !== language || valid())) resetTail();
+          // 写入回执可能晚于下一次落笔，已经提交的原笔不能再拼进下一词。
+          const complete = committed || !enabled() || settings.language !== language;
+          if (job && ready[0] === job && (complete || !ctx.inkBusy || flushing)) ready.shift();
+          if (!job && waiting === batch && (complete || (!task.cancelled && (flushing || valid())))) resetTail();
           if (!ready.length && !waiting.length) overlap = undefined;
         }
       })();
       try { await running; }
       finally {
-        running = null;
+        flight = running = null;
         if (!flushing && (waiting.length || ready.length) && !disposed) schedule();
       }
     }
+    function cancelPending() {
+      clear();
+      for (const job of manual) job.cancel();
+      manual.clear();
+    }
     return {
+      interrupt,
       add(step, raw, start, liftedAt = performance.now(), word) {
         if (!enabled() || !step.added.length) return;
+        interrupt();
         // 换行或离开已超限的笔团时，下一组独立识别。
         const previous = waiting.length && inkBox(waiting), incoming = inkBox(step.added);
         const newLine = previous && waiting.length >= 4 && previous.w >= previous.h &&
@@ -795,6 +867,7 @@
             const pieces = patchWindow(ready[i], incoming, step.added, raw, start);
             if (!pieces) continue;
             ready.splice(i, 1, ...pieces);
+            interrupt();
             schedule();
             return;
           }
@@ -814,6 +887,7 @@
           if (step.added.some(({ bounds: b }) => (b.minX + b.maxX) / 2 < box.x + box.w - .16 * box.h &&
               b.maxX > box.x && b.minY < box.y + box.h && b.maxY > box.y)) ready.splice(ready.indexOf(job), 1);
         }
+        if (flight?.job && flight.job !== ready[0]) interrupt();
         if (waiting.length + step.added.length > MAX_STROKES) overflow = true;
         if (!overflow) waiting = waiting.concat(step.added);
         // 单横或窄偏旁很可能还没写完，给下一笔留出与慢写相同的时间。
@@ -839,25 +913,27 @@
       },
       exclude(source) {
         const overlaps = batch => batch.some(e => source.some(s => s.elementId === e.elementId));
-        if (overlaps(waiting)) resetTail();
+        if (overlaps(waiting)) { interrupt(); resetTail(); }
         for (const job of ready.slice()) if (overlaps(job.source)) ready.splice(ready.indexOf(job), 1);
+        if (flight?.job && flight.job !== ready[0]) interrupt();
         for (const job of manual) {
-          if (job.source.some(e => source.some(s => s.elementId === e.elementId))) manual.delete(job);
+          if (overlaps(job.source)) { job.cancel(); manual.delete(job); }
         }
       },
       convert(source) {
         source = source.slice().sort(NS.byLayer);
-        const job = { source, language: settings.language };
+        const job = { ...recognitionTask(), source, language: settings.language };
         manual.add(job);
         const valid = () => manual.has(job) && !ctx.disposed && !ctx.readOnly && job.language === settings.language;
-        job.done = recognize(ctx, source, { ...settings }, valid).then(result => {
-          if (result?.current()) return commit(result.removed, result.added, result.current);
+        job.done = recognize(ctx, source, { ...settings }, valid, job).then(result => {
+          const canCommit = () => !ctx.inkBusy && result?.current();
+          if (canCommit()) return commit(result.removed, result.added, canCommit);
           if (valid()) ctx.toast('请圈选清晰的词，已保留原迹');
         }, () => { if (valid()) ctx.toast('暂时无法识别，已保留原迹'); }).finally(() => manual.delete(job));
         return job.done;
       },
       get pending() { return ready.length > 0 || waiting.length > 0 || manual.size > 0; },
-      cancelPending() { clear(); manual.clear(); },
+      cancelPending,
       async flush() {
         clearTimeout(timer);
         if (manual.size) await Promise.all(Array.from(manual, job => job.done));
@@ -865,8 +941,10 @@
         clearTimeout(timer);
         while (ready.length) await run(true);
         if (waiting.length || overflow) await run(true);
+        // 保存末尾也可能收到新笔，不能让它等到下一次 add 才安排识别。
+        if ((waiting.length || ready.length) && !disposed) schedule();
       },
-      dispose() { disposed = true; clear(); manual.clear(); },
+      dispose() { disposed = true; cancelPending(); },
     };
   };
 })(typeof window !== 'undefined' ? window : globalThis);

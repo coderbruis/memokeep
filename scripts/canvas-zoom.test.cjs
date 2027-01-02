@@ -241,6 +241,20 @@ test('双指同向斜移时持续拉开或收拢，不能一直停在平移状�
   }
 });
 
+test('明确对向捏合比单指抖动更早响应，固定一指的拉伸只等一帧', () => {
+  const { api } = setup(), p = x => ({ x, y: 100 });
+  const a = p(0), b = p(400);
+  for (const direction of [-1, 1]) {
+    const scale = api.createPinchScale(a, b);
+    assert.equal(scale(p(-2 * direction), p(400 + 2 * direction), 0), 1);
+    const start = scale(p(-6 * direction), p(400 + 6 * direction), 16);
+    assert.ok((start - 1) * direction > 0 && Math.abs(start - 1) <= .03);
+  }
+  const stretch = api.createPinchScale(a, b), right = p(510);
+  assert.equal(stretch(a, right, 0), null);
+  assert.equal(stretch(a, right, 16), 510 / 400);
+});
+
 test('小幅缩放后立即回捏，不再卡在起步阈值内', () => {
   const { api } = setup(), p = x => ({ x, y: 100 });
   const scale = api.createPinchScale(p(0), p(240));
@@ -364,7 +378,7 @@ test('整板尚未就绪时，小幅平移首次露边即补画，来回移动�
   gesture.end();
 });
 
-test('双指连续移动使用缓存预览，停顿后只补画一次，松手取消尚未执行的重画', () => {
+test('缩小停顿保留原像素，放大停稳才补画，反向和松手取消过期重画', () => {
   const timers = new Map(), frames = new Map(), renders = [];
   let seq = 0, delay;
   const context = vm.createContext({
@@ -388,11 +402,20 @@ test('双指连续移动使用缓存预览，停顿后只补画一次，松手�
     run(frames);
   }
   assert.deepEqual(renders, []);
-  assert.equal(timers.size, 1);
-  assert.equal(delay, 50);
+  assert.equal(timers.size, 0);
+  view.z = 1.8;
+  gesture.frame();
+  assert.equal(delay, 180);
+  run(timers);
+  view.z = .52;
+  gesture.frame();
   run(timers); run(frames);
-  assert.deepEqual(renders, [[.4, 1]]);
+  assert.deepEqual(renders, []);
   view.z = 2;
+  gesture.frame();
+  run(timers); run(frames);
+  assert.deepEqual(renders, [[2, 1]]);
+  view.z = 4;
   gesture.frame();
   gesture.end();
   assert.equal(timers.size, 0);
@@ -549,6 +572,49 @@ test('密集单页松手只复制原精度的新鲜预览，变更、跨页、�
   assert.equal(copy(), false);
 });
 
+test('最小倍率复用跨负坐标页面的墨层，保留当前纸纹，预览过期或精度不足时回退', async () => {
+  const { api, create, tick } = setupOverview();
+  const pages = api.createPages({ pages: [[-1, 0], [0, 0], [1, 0], [2, 0]] });
+  const bounds = { minX: -200, minY: 90, maxX: -120, maxY: 140 };
+  const rows = Array.from({ length: 512 }, (_, i) => ({ element: { elementId: i, bounds }, path: {} }));
+  rows.push({ element: { elementId: 'word', bounds }, note: { handwriting: {} } });
+  api.byLayer = () => 0;
+  api.paintStroke = () => {};
+  api.wordBounds = entry => entry.element.bounds;
+  api.paintLayerNote = () => {};
+  const paper = { ...api.DEFAULT_PAPER };
+  const overview = create({ pages, guides: { style: {} }, paper: () => paper });
+  const copies = [], dst = { drawImage(...args) { copies.push(args); } };
+  const copy = (list = rows, dpr = 2) => overview.copyPage(dst, { x: 41.5, y: -12.3, z: .2 }, dpr, list);
+  await overview.load({ bounds: pages.bounds(), entries: rows });
+  tick();
+  assert.equal(copy(), true);
+  const [src, x, y, w, h] = copies[0];
+  assert.deepEqual([x, y, w], [-768, 0, 3072]);
+  assert.ok(Math.abs(h - 1024) < 1);
+  assert.match(src.style.backgroundImage, /radial-gradient/);
+  assert.equal(copy(rows, 4), false);
+  assert.equal(copy(rows.slice(1)), false);
+  assert.equal(copy([...rows.slice(0, -1), { ...rows.at(-1) }]), false);
+  rows[0].tool = api.TOOL.HIGHLIGHTER;
+  assert.equal(copy(), false);
+  delete rows[0].tool;
+  for (const kind of ['lines', 'grid', 'blank']) {
+    paper.kind = kind;
+    overview.relayout();
+    assert.equal(copy(), false);
+    tick();
+    assert.equal(copy(), true);
+  }
+  overview.remove(['word']);
+  assert.equal(copy(rows.slice(0, -1)), false);
+  tick();
+  assert.equal(copy(rows.slice(0, -1)), true);
+  pages.add(3, 0);
+  assert.equal(copy(rows.slice(0, -1)), false);
+  overview.dispose();
+});
+
 test('平移和放大只在露出新纸面时开启整板预览，回到覆盖区不反复切换', async () => {
   const { api, create, tick } = setupOverview();
   const c = { save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, setTransform() {}, clearRect() {}, fillRect() {} };
@@ -624,6 +690,37 @@ test('横线纸按干墨基准排线，跨负坐标拼页平移复用纸纹，�
   const end = Number(lines.d.match(/H([\d.]+)/)[1]);
   assert.ok(Math.abs(end - (768 * 1.64 - 930)) < .001); // L 形拼页右上缺页，不得铺满
   gesture.end(); overview.dispose();
+});
+
+test('大幅缩小时横线和网格按干墨坐标裁到屏幕，放大后清除裁剪', () => {
+  const { api } = setupOverview();
+  const pages = api.createPages({ pages: [[-1, 0], [0, 0]] });
+  const path = () => ({ setAttribute(key, value) { this[key] = value; } });
+  for (const kind of ['lines', 'grid']) {
+    const svg = { ...path(), style: {}, removeAttribute(key) { delete this[key]; }, children: [path(), path()] };
+    const move = api.createPaperPreview(svg, { ...api.DEFAULT_PAPER, kind, spacing: 24 }, pages, pages.bounds());
+    const base = { x: 20, y: -31.3, z: 1 };
+    const cover = { width: 768, height: 1024, base, dx: 240, dy: -10, ds: .2 };
+    move(cover);
+    assert.equal(svg.viewBox, '-2160 -1230 5760 7680');
+    assert.equal(svg.style.overflow, 'hidden');
+    assert.equal(svg.style.transform, 'translate3d(-192px, -256px, 0) scale(1.5)');
+    assert.match(svg.children[1].d, / 64\.5H/);
+    assert.equal(svg.children[1].d.includes('M-3.5 '), kind === 'grid');
+    move({ ...cover, dx: 239 });
+    assert.equal(svg.viewBox, '-2160 -1230 5760 7680');
+    assert.equal(svg.style.transform, 'translate3d(-193px, -256px, 0) scale(1.5)');
+    move({ ...cover, ds: .68 });
+    const clipped = svg.viewBox;
+    move({ ...cover, ds: .72 });
+    assert.equal(svg.viewBox, clipped);
+    move({ ...cover, ds: .69 });
+    assert.equal(svg.viewBox, clipped);
+    move({ ...cover, ds: 1 });
+    assert.equal(svg.viewBox, undefined);
+    assert.equal(svg.style.overflow, '');
+    assert.equal(svg.style.transform, `translate3d(${kind === 'lines' ? 0 : 240}px, -10px, 0) scale(1)`);
+  }
 });
 
 test('擦除后立即缩小先清除已删笔段，连续移动复用已清理的预览', async () => {

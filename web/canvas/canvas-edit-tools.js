@@ -184,7 +184,7 @@
   function naturalQueue(ctx, tools, apply) {
     const waiting = [];
     const pauseMs = 600;
-    let timer, disposed = false;
+    let timer, interrupt, disposed = false;
     function schedule(delay) {
       clearTimeout(timer);
       // 上个计时器可能已进入写队列。若后续笔画重置了计时，旧任务不能提前处理新笔画。
@@ -198,21 +198,37 @@
       while (waiting.length && !disposed) {
         if (!tools.natural.auto || ctx.readOnly) { waiting.length = 0; return; }
         const strength = tools.natural.strength;
-        const idle = () => !disposed && !ctx.readOnly && tools.natural.auto && !ctx.inkBusy
-          && tools.natural.strength === strength;
-        if (!idle()) { schedule(pauseMs); return; }
+        if (ctx.inkBusy) { schedule(pauseMs); return; }
+        let cancel;
+        const stop = new Promise(resolve => { cancel = resolve; });
+        interrupt = cancel;
+        const idle = () => interrupt === cancel && !disposed && !ctx.readOnly && tools.natural.auto &&
+          !ctx.inkBusy && tools.natural.strength === strength;
         const batch = waiting.slice(0, 32);
         const source = batch.flatMap(job => job.elements).filter(e => currentStroke(ctx, e));
         // 预览期间再次落笔，丢弃计算结果，等下一个空隙再应用。
-        const done = !source.length || await apply(source, strength, idle, replacements => {
-          for (const { step } of batch) step.added = step.added.map(e => replacements.get(e.elementId) || e);
-        });
-        if (!done) { if (!disposed) schedule(pauseMs); return; }
+        let done;
+        try {
+          done = !source.length || await apply(source, strength, idle, replacements => {
+            for (const { step } of batch) step.added = step.added.map(e => replacements.get(e.elementId) || e);
+          }, stop);
+        } catch (error) {
+          // 失败批次保留原笔，由写队列报告错误，后续批次继续独立处理。
+          waiting.splice(0, batch.length);
+          if (waiting.length && !disposed) schedule(pauseMs);
+          throw error;
+        } finally { interrupt = null; }
+        if (!done) { if (waiting.length && !disposed) schedule(pauseMs); return; }
         waiting.splice(0, batch.length);
         if (!flush && waiting.length) { schedule(0); return; }
       }
     }
+    function pause() {
+      interrupt?.();
+      interrupt = null;
+    }
     return {
+      interrupt: pause,
       add(step) {
         if (disposed || !tools.natural?.auto || !step.added.length) return;
         // 历史项在撤销时可能指向新 ID。已撤销或重新编辑的笔画不能再次被自动处理。
@@ -225,9 +241,9 @@
         for (const job of waiting) job.elements = job.elements.filter(e => !ids.has(e.elementId));
       },
       flush() { return ctx.enqueue(() => run(true)); },
-      cancelPending() { clearTimeout(timer); waiting.length = 0; },
+      cancelPending() { pause(); clearTimeout(timer); waiting.length = 0; },
       get pending() { return waiting.length > 0; },
-      dispose() { disposed = true; clearTimeout(timer); waiting.length = 0; },
+      dispose() { disposed = true; pause(); clearTimeout(timer); waiting.length = 0; },
     };
   }
 
@@ -241,17 +257,31 @@
     let drag, box, selected = [], clip = [], shape = 'line', mode = 'free', epoch = 0;
     // 截图和制卡保留套索轮廓，与当前可编辑图层的笔画选集分开。
     let region = null, moving = null, hasWords = false;
+    // selected 保留整件用于版本校验和撤销。只有部分命中的美化文字需要临时分段。
+    let wordParts = null;
     let beautifying = null;
     const canSelect = () => tools.tool === 'shape' || tools.tool === 'lasso';
     const regionLasso = () => tools.tool === 'lasso' && !!(ctx.screenshot || ctx.cards);
     const freeRegion = () => tools.tool === 'lasso' && mode === 'free' ? region : null;
     const active = () => regionLasso() || (!ctx.readOnly && ctx.layers?.writable !== false && (canSelect() || tools.tool === 'text'));
     const editable = e => !ctx.layers || ctx.layers.canEdit(e);
+    function selectedContent(elements) {
+      if (!wordParts) return elements;
+      return elements.flatMap(e => wordParts.get(e.elementId)?.picked.map(p => p.element) ?? e);
+    }
+    function unselectedContent(removed) {
+      // 只有替换原件时才写回未圈中的字。复制和粘贴不拆画布上的原件。
+      if (!wordParts) return [];
+      return removed.flatMap(e => wordParts.get(e.elementId)?.kept.map(p => p.element) ?? []);
+    }
+    function selectedNote(element) {
+      const cached = ctx.cache.get(element.elementId);
+      return cached?.element === element ? cached.note : NS.readNote(element);
+    }
     function selectionBounds(elements) {
       return bounds(elements.flatMap(element => {
         if (element.kind !== NS.NOTE_KIND) return corners(element.bounds);
-        const note = ctx.cache.get(element.elementId)?.note || NS.readNote(element);
-        return corners(ctx.wordBounds({ element, note }));
+        return corners(ctx.wordBounds({ element, note: selectedNote(element) }));
       }));
     }
     const screen = p => ({ x: p.x * ctx.view.z + ctx.view.x, y: p.y * ctx.view.z + ctx.view.y });
@@ -499,11 +529,11 @@
           ...(clip.length && !ctx.readOnly && ctx.layers?.writable !== false ? { paste: '粘贴' } : {}),
           ...(region ? { close: '完成' } : {}) }, mode);
       }
-      box = freeRegion()?.bounds || selectionBounds(selected);
+      box = freeRegion()?.bounds || selectionBounds(selectedContent(selected));
       renderSelection(box);
       // 美化字保留可编辑文字和原迹，不对文字载荷执行笔画专用的变形操作。
       if (hasWords) {
-        show({ ...make, copy: '复制', cut: '剪切', paste: '粘贴', remove: '删除', close: '完成' });
+        show({ ...make, original: '恢复原迹', copy: '复制', cut: '剪切', paste: '粘贴', remove: '删除', close: '完成' });
         bar.querySelector('[data-edit="paste"]').disabled = !clip.length;
         return;
       }
@@ -519,6 +549,7 @@
       epoch++;
       beautifying = null;
       region = null;
+      wordParts = null;
       drag?.session.cancel();
       selected = []; box = null;
       render();
@@ -566,6 +597,7 @@
       if (!active() || !canSelect() || !list?.length || !list.every(editable)) return;
       epoch++;
       region = null;
+      wordParts = null;
       selected = list.slice();
       render();
     }
@@ -582,12 +614,17 @@
         const hits = new Set(await strokesInSelection(ink, entries, poly, () => ticket !== epoch));
         if (ticket !== epoch) return;
         const area = bounds(poly);
+        // 按实际字形中心判断，套索擦过相邻字的边缘时不把它一并带走。
+        const includesGlyph = b => inside({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, poly);
+        wordParts = null;
         selected = [];
         for (const entry of entries) {
           if (entry.note?.handwriting) {
             const { minX: x, minY: y, maxX: u, maxY: v } = ctx.wordBounds(entry);
-            if (u < area.minX || x > area.maxX || v < area.minY || y > area.maxY ||
-                !intersectsSelection([x, y, u, y, u, v, x, v], poly)) continue;
+            if (u < area.minX || x > area.maxX || v < area.minY || y > area.maxY) continue;
+            const parts = NS.partitionWord(entry, includesGlyph);
+            if (!parts) continue;
+            if (parts.kept.length) (wordParts ??= new Map()).set(entry.element.elementId, parts);
           } else if (!hits.has(entry.element)) continue;
           selected.push(entry.element);
         }
@@ -607,18 +644,22 @@
     }
     function replace(removed, prepare, nextRegion = null) {
       const ticket = ++epoch;
+      const kept = unselectedContent(removed);
+      wordParts = null;
       region = null;
       selected = []; box = null;
       render();
       return ctx.enqueue(async () => {
         const current = () => !ctx.disposed && !ctx.readOnly && ctx.layers?.writable !== false && removed.every(e => currentStroke(ctx, e));
         if (!current()) return;
-        const added = await prepare();
+        const edited = await prepare();
+        if (!edited) return;
+        const added = edited.concat(kept.map(element => ({ ...element, elementId: ctx.newId(), version: ctx.nextVersion() })));
         const entries = await toEntries(added);
         if (!current()) return;
         await commitEdit(removed, added, entries, () => {
           ctx.record({ added, removed });
-          if (ticket === epoch && canSelect()) { region = nextRegion; selected = added.slice(); render(); }
+          if (ticket === epoch && canSelect()) { region = nextRegion; selected = edited; render(); }
         });
       });
     }
@@ -626,12 +667,21 @@
       return { elementId: ctx.newId(), z, version: ctx.nextVersion(),
         kind: 'stroke', payload: bytes, bounds: { minX, minY, maxX, maxY } };
     }
-    async function restyle(source, strength, valid, onApply) {
+    async function restyle(source, strength, valid, onApply, stop) {
+      // 续写只打断自动美化的 Worker 等待，已提交的存储事务必须按顺序完成。
+      function prepare(work) {
+        if (!work?.then) return work;
+        let timer;
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('美化超时，已保留原迹')), 4000);
+        });
+        return Promise.race(stop ? [work, stop, timeout] : [work, timeout]).finally(() => clearTimeout(timer));
+      }
       const replacements = new Map(), removed = [], added = [], entries = [];
       for (let start = 0; start < source.length; start += 64) {
         if (!valid()) return false;
         const batch = source.slice(start, start + 64);
-        const result = await ink.restyle(batch.map(e => e.payload), strength);
+        const result = await prepare(ink.restyle(batch.map(e => e.payload), strength));
         if (!valid()) return false;
         if (result.length !== batch.length) throw new Error('美化结果不完整，已保留原迹');
         const fresh = [];
@@ -643,7 +693,11 @@
           fresh.push(after);
         });
         added.push(...fresh);
-        if (fresh.length) entries.push(...await toEntries(fresh));
+        if (fresh.length) {
+          const prepared = await prepare(toEntries(fresh));
+          if (!valid()) return false;
+          entries.push(...prepared);
+        }
       }
       if (!valid() || !source.every(e => currentStroke(ctx, e))) return false;
       if (added.length) await commitEdit(removed, added, entries, () => onApply(replacements, added, removed));
@@ -664,7 +718,7 @@
       natural = createQueue();
       render();
     }
-    function applyNatural(source, strength, valid, updateHistory) {
+    function applyNatural(source, strength, valid, updateHistory, stop) {
       const ticket = epoch;
       return restyle(source, strength, () => ticket === epoch && valid(), replacements => {
         updateHistory(replacements);
@@ -672,7 +726,7 @@
           selected = selected.map(e => replacements.get(e.elementId) || e);
           render();
         }
-      });
+      }, stop);
     }
     // 一次替换或恢复是一笔编辑。提交前再次检查所有原始 ID 和版本，防止识别覆盖撤销或擦除。
     function replaceWord(source, makeElements, valid, original) {
@@ -700,9 +754,19 @@
       const payload = new TextEncoder().encode(JSON.stringify(next));
       if (await replaceWord([element], () => [{ ...element, payload }], () => true)) NS.rememberChoice(ctx, entry, text);
     }
+    function originalStrokes(note) {
+      return note.handwriting.strokes.map(({ b, bounds, z }) => ({ kind: 'stroke', z, bounds, payload: NS.noteInkBytes(b) }));
+    }
     function restoreWord({ element, note }) {
-      if (note.handwriting?.strokes.length) return replaceWord([element], () => note.handwriting.strokes.map(({ b, bounds, z }) =>
-        ({ kind: 'stroke', z, bounds, payload: NS.noteInkBytes(b) })), () => true);
+      if (note.handwriting?.strokes.length) return replaceWord([element], () => originalStrokes(note), () => true);
+    }
+    function restoreSelectedWords() {
+      // 混选的普通笔迹保持原样。缺少独立原笔时不能删除选中的美化字或借用整词原笔。
+      const words = selected.filter(e => e.kind === NS.NOTE_KIND);
+      const notes = selectedContent(words).map(selectedNote);
+      if (notes.some(n => !n?.handwriting?.strokes.length)) return ctx.toast('选区中有字没有独立原迹，已保留美化字');
+      const kept = unselectedContent(words);
+      return replaceWord(words, () => notes.flatMap(originalStrokes).concat(kept), () => true);
     }
     function restyleSelection(strength) {
       const ticket = ++epoch, source = selected;
@@ -715,7 +779,27 @@
         if (ticket === epoch && active()) render();
       }));
     }
+    function pasteOffset(source) {
+      const b = selectionBounds(source), p = ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
+      const dx = p.x - (b.minX + b.maxX) / 2, dy = p.y - (b.minY + b.maxY) / 2;
+      if (source.length !== 1 || source[0].kind !== NS.NOTE_KIND) return { dx, dy };
+      // 在写队列内检查落点，快速连点粘贴时也能看到刚落下的副本。
+      const occupied = ctx.visible.filter(e => e.note?.handwriting && editable(e.element)).map(e => ctx.wordBounds(e));
+      const w = b.maxX - b.minX, h = b.maxY - b.minY, gap = 6 / ctx.view.z;
+      const offsets = [0, 1, -1, 2, -2];
+      for (const row of offsets) for (const col of offsets) {
+        const x = col * (w + gap), y = row * (h + gap);
+        if ((col && (2 * Math.abs(x) + w) * ctx.view.z > ctx.width) ||
+            (row && (2 * Math.abs(y) + h) * ctx.view.z > ctx.height)) continue;
+        const at = shifted(b, dx + x, dy + y);
+        if (occupied.some(o => o.maxX > at.minX && o.minX < at.maxX && o.maxY > at.minY && o.minY < at.maxY)) continue;
+        if (ctx.canCover && !ctx.canCover(at)) continue;
+        return { dx: dx + x, dy: dy + y };
+      }
+      ctx.toast('附近没有空位，请移动画布后再粘贴');
+    }
     function transform(source, change, copy = false) {
+      const content = copy ? source : selectedContent(source);
       // 跨过边界的笔画会整笔移动，截图仍沿原套索裁剪。
       let nextRegion = null;
       if (region && !copy) {
@@ -725,9 +809,18 @@
         nextRegion = { bounds: bounds(polygon), polygon };
       }
       return replace(copy ? [] : source, async () => {
+        if (copy) {
+          change = pasteOffset(content);
+          if (!change) return;
+        }
+        if (!copy && content.length === 1 && content[0].kind === NS.NOTE_KIND &&
+            ctx.canCover && !ctx.canCover(shifted(selectionBounds(content), change.dx, change.dy))) {
+          ctx.toast('移动超出画布范围，已保留原位');
+          return;
+        }
         // 原迹按世界坐标保存，和普通笔迹一起平移，恢复时才能落在新位置。
         const payloads = [], words = new Map();
-        for (const e of source) {
+        for (const e of content) {
           if (e.kind === 'stroke') { payloads.push(e.payload); continue; }
           if (e.kind !== NS.NOTE_KIND || !Number.isFinite(change.dx) || !Number.isFinite(change.dy)) {
             throw new Error('美化字仅支持平移');
@@ -738,15 +831,20 @@
         }
         const result = payloads.length ? await ink.transform(payloads, change) : [];
         if (result.length !== payloads.length) throw new Error('变换失败，请缩小选区');
+        const copiedZ = new Map();
+        const copyZ = z => {
+          if (!copiedZ.has(z)) copiedZ.set(z, ctx.nextZ());
+          return copiedZ.get(z);
+        };
         let i = 0;
-        return source.map(e => {
-          const z = copy ? ctx.nextZ() : e.z, note = words.get(e);
+        return content.map(e => {
+          const z = copy ? copyZ(e.z) : e.z, note = words.get(e);
           if (!note) return strokeElement(result[i++], z);
           for (const s of note.handwriting.strokes) {
             const { bytes, bounds: [minX, minY, maxX, maxY] } = result[i++];
             s.b = NS.noteInkBase64(bytes);
             s.bounds = { minX, minY, maxX, maxY };
-            if (copy) s.z = ctx.nextZ();
+            if (copy) s.z = copyZ(s.z);
           }
           return { ...e, elementId: ctx.newId(), version: ctx.nextVersion(), z,
             bounds: shifted(e.bounds, change.dx, change.dy), payload: new TextEncoder().encode(JSON.stringify(note)) };
@@ -856,11 +954,7 @@
       if (id === 'card' && region && ctx.cards) return ctx.cards.create(region);
       if (id === 'png') return ctx.screenshot();
       if (ctx.readOnly || ctx.layers?.writable === false) return;
-      if (id === 'paste' && clip.length) {
-        const b = selectionBounds(clip);
-        const p = ctx.toWorld({ x: ctx.width / 2, y: ctx.height / 2 });
-        return transform(clip, { dx: p.x - (b.minX + b.maxX) / 2, dy: p.y - (b.minY + b.maxY) / 2 }, true);
-      }
+      if (id === 'paste' && clip.length) return transform(clip, null, true);
       if (!selected.length) return;
       if (id === 'mindmap') {
         natural.exclude(selected);
@@ -870,8 +964,8 @@
       if (id === 'flipV') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, sx: 1, sy: -1, keepWidth: true });
       if (id === 'rot90') return transform(selected, { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, angle: Math.PI / 2, keepWidth: true });
       if (id === 'word' || id === 'natural') return beautifySelection();
-      if (id === 'original') return restyleSelection(0);
-      if (id === 'copy' || id === 'cut') { clip = selected.slice(); ctx.toast('已复制，可在画布中粘贴'); }
+      if (id === 'original') return hasWords ? restoreSelectedWords() : restyleSelection(0);
+      if (id === 'copy' || id === 'cut') { clip = selectedContent(selected).slice(); ctx.toast('已复制，可在画布中粘贴'); }
       if (id === 'copy') return render();
       if (id === 'cut' || id === 'remove') return replace(selected, async () => []);
       if (id === 'color') return transform(selected, { color: tools.strokeStyle({}).style.color });
@@ -894,8 +988,8 @@
         session: ctx.sessions.open('edit', () => { clearTimeout(drag.timer); clearMove(drag.translation); drag = null; render(); }) };
       if (handle === 'move') {
         // 跨出套索的笔迹仍要整笔重绘，避免在轮廓外留下残影。
-        const origin = freeRegion() ? selectionBounds(selected) : box;
-        drag.translation = { ids: new Set(selected.map(e => e.elementId)), origin, bounds: origin, box };
+        const origin = freeRegion() ? selectionBounds(selectedContent(selected)) : box;
+        drag.translation = { ids: new Set(selected.map(e => e.elementId)), wordParts, origin, bounds: origin, box };
       }
       return true;
     }
@@ -972,8 +1066,20 @@
         } else preview(paths, false);
       } else if (end) {
         svg.replaceChildren();
-        if (movedPx < 14) { if (!ctx.readOnly && !ctx.screenshotOnly) tapSelect(start); else reset(); return true; }
         const poly = mode === 'rect' ? corners(bounds([start, p])) : points;
+        if (movedPx < 14) {
+          // 缩小时圈一个字也可能不到 14px。按屏幕面积区分小选区和轻点时的抖动。
+          let twiceArea = 0;
+          const origin = poly[0];
+          for (let i = 2; i < poly.length; i++) {
+            const a = poly[i - 1], b = poly[i];
+            twiceArea += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+          }
+          if (Math.abs(twiceArea) * ctx.view.z ** 2 < 2 * 24) {
+            if (!ctx.readOnly && !ctx.screenshotOnly) tapSelect(start); else reset();
+            return true;
+          }
+        }
         if (poly.length >= 3) select(poly);
         else reset();
       } else if (mode === 'rect') {

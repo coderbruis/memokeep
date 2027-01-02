@@ -494,3 +494,167 @@ fn only_one_initial_versioned_write_can_use_revision_zero() -> Result<(), Box<dy
     assert_eq!(read(&first)?.versions.ok_or("versions")?[0].version, 1);
     Ok(())
 }
+
+#[test]
+fn nullable_columns_and_old_version_triggers_preserve_extension_data() -> Result<(), Box<dyn Error>>
+{
+    let (_dir, path) = fixture()?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "ALTER TABLE workspace_field ADD COLUMN extension TEXT;
+        ALTER TABLE workspace_revision ADD COLUMN extension TEXT;
+        UPDATE workspace_field SET extension='keep' WHERE field='unknown'",
+    )?;
+    let mut snapshot = read(&path, "desktop")?;
+    snapshot.data["unknown"] = json!({"changed":true});
+    write(&path, "desktop", 1, &snapshot.data)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT extension FROM workspace_field WHERE field='unknown'",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "keep"
+    );
+    records::activate(&path, "desktop", 2)?;
+    db.execute_batch(
+        "DROP TRIGGER workspace_record_version_UPDATE;
+       CREATE TRIGGER workspace_record_version_UPDATE AFTER UPDATE ON workspace_record BEGIN
+       INSERT INTO workspace_record_version VALUES(NEW.scope,NEW.field,NEW.id,1)
+       ON CONFLICT(scope,field,id) DO UPDATE SET version=version+1; END;
+       ALTER TABLE workspace_record ADD COLUMN extension TEXT;
+       ALTER TABLE workspace_record_version ADD COLUMN extension TEXT;
+       ALTER TABLE workspace_record_collection ADD COLUMN extension TEXT;",
+    )?;
+    initialize(&path)?;
+    let change = patch("a", Some(json!({"id":"a","title":"changed"})));
+    records::write(&path, "desktop", 2, &change, &Fields::new(), &[])?;
+    db.execute(
+        "UPDATE workspace_record_version SET extension='keep' WHERE id='a'",
+        [],
+    )?;
+    records::write(&path, "desktop", 3, &patch("a", None), &Fields::new(), &[])?;
+    records::write(&path, "desktop", 4, &change, &Fields::new(), &[])?;
+    assert_eq!(
+        db.query_row(
+            "SELECT extension FROM workspace_record_version WHERE id='a'",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "keep"
+    );
+    Ok(())
+}
+
+#[test]
+fn domain_layout_activates_from_v3_and_v4_and_separates_daily_changes() -> Result<(), Box<dyn Error>>
+{
+    for legacy_v4 in [false, true] {
+        let (_dir, path) = fixture()?;
+        let mut original = read(&path, "desktop")?.data;
+        original["documents"][0]["tagIds"] = json!(["x", "y"]);
+        original.extend(serde_json::from_value::<Fields>(json!({
+            "knowledgeBases":[{"id":"kb","parentId":"base","extension":42}],
+            "noteTags":[{"id":"x"},{"id":"y"}],
+            "cards":[{"id":"c","dueAt":5,"status":"active"}],
+            "items":[], "reviewRecords":null,
+            "memos":[{"id":"m","title":"memo","completed":false,"reminder":{"timeZone":"UTC"},"extension":1}],
+            "focusSessions":[{"id":"s","start":1,"end":2}],
+            "plans":[{"id":"p","generation":3,"fixed":[{"id":"a","name":"A"}],"archivedFixed":[{"id":"z"}],"days":{
+              "2026-01-01":{"fixedIds":["a"],"doneFixed":["a"],"autoFixed":["a"],"templateGenerations":{"a":2}},
+              "2026-01-02":{"fixedIds":["a"],"tasks":[{"id":"t","done":false,"extension":true}],"autoDismissed":[],"doneFixed":[],"autoFixed":[]},
+              "2026-01-03":{"doneFixed":["a"],"extension":null}
+            }}]
+        }))?);
+        let rev = write(&path, "desktop", 1, &original)?;
+        if legacy_v4 {
+            records::activate(&path, "desktop", rev)?;
+        }
+        let mut db = Connection::open(&path)?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let tx = db.transaction()?;
+        assert_eq!(memokeep_storage::domains::activate_on(&tx, rev)?, rev);
+        tx.commit()?;
+        initialize(&path)?;
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            5
+        );
+        assert_eq!(read(&path, "desktop")?.data, original);
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM note_tag_links WHERE note_id='b'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            2
+        );
+        assert_eq!(db.query_row("SELECT count(*) FROM plan_occurrences WHERE plan_generation=3 AND task_generation=2",[],|r|r.get::<_,i64>(0))?,1);
+        db.execute_batch("CREATE TRIGGER stop_card BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT,'unrelated card'); END;
+          CREATE TRIGGER stop_day BEFORE DELETE ON plan_occurrences BEGIN SELECT RAISE(ABORT,'unchanged instance'); END;
+          CREATE TRIGGER stop_replace BEFORE UPDATE ON plan_occurrences BEGIN SELECT RAISE(ABORT,'unchanged instance'); END;
+          ALTER TABLE plan_completions ADD COLUMN extension TEXT;
+          UPDATE plan_completions SET extension='keep' WHERE task_id='t';
+          CREATE TRIGGER stop_rule BEFORE UPDATE ON memo_rules BEGIN SELECT RAISE(ABORT,'unchanged rule'); END;")?;
+        let mut changed = original;
+        let day = &mut changed["plans"][0]["days"]["2026-01-02"];
+        day["tasks"][0]["done"] = json!(true);
+        day["autoDismissed"] = json!(["a"]);
+        changed["memos"][0]["completed"] = json!(true);
+        changed["documents"][0]["tagIds"] = json!(["y"]);
+        changed.remove("items");
+        changed.insert("cardFolders".into(), json!([]));
+        let new = write(&path, "desktop", rev, &changed)?;
+        assert_eq!(new, rev + 1);
+        assert_eq!(
+            db.query_row(
+                "SELECT extension FROM plan_completions WHERE task_id='t'",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
+            "keep"
+        );
+        assert_eq!(write(&path, "desktop", new, &changed)?, new);
+        assert_eq!(read(&path, "desktop")?.data, changed);
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM note_tag_links WHERE note_id='b'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))?,
+            0
+        );
+        assert_eq!(records::activate(&path, "desktop", new)?, new);
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            5
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_domain_upgrade_keeps_the_entire_previous_layout() -> Result<(), Box<dyn Error>> {
+    let (_dir, path) = fixture()?;
+    let mut original = read(&path, "desktop")?.data;
+    original.insert("cards".into(), json!([{"id":"a"},{"id":"a"}]));
+    let revision = write(&path, "desktop", 1, &original)?;
+    records::activate(&path, "desktop", revision)?;
+    let mut db = Connection::open(&path)?;
+    let tx = db.transaction()?;
+    assert!(memokeep_storage::domains::activate_on(&tx, revision).is_err());
+    tx.rollback()?;
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        4
+    );
+    assert_eq!(read(&path, "desktop")?.data, original);
+    Ok(())
+}

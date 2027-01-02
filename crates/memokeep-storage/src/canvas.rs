@@ -13,6 +13,8 @@
 //!   - `canvas_op_journal` 是同步出站队列：每条有全局唯一的 `op_id`、设备号、设备内递增序号 `seq`
 //!     和画布代次；画布本身的新建、改名、换纸、删除也记一条（`element_id` 为空）。
 
+mod folders;
+pub use folders::{assembled_canvas_layout, separate_canvas_layout, Folder};
 mod library;
 pub use library::{Organization, TextHit};
 
@@ -167,7 +169,7 @@ impl CanvasLayout {
         if self.pages.is_empty() || self.pages.len() > LAYOUT_PAGES_MAX { return bad(&format!("页面数应在 1–{LAYOUT_PAGES_MAX} 之间")); }
         let mut seen = std::collections::HashSet::new();
         for p in &self.pages {
-            if p.iter().any(|v| v.abs() > LAYOUT_PAGE_INDEX_MAX) { return bad("页面位置超出范围"); }
+            if p.iter().any(|v| v.unsigned_abs() > LAYOUT_PAGE_INDEX_MAX as u32) { return bad("页面位置超出范围"); }
             if !seen.insert(*p) { return bad("页面重复"); }
         }
         if self.anchors.len() > LAYOUT_ANCHORS_MAX { return bad(&format!("定位点最多 {LAYOUT_ANCHORS_MAX} 个")); }
@@ -484,7 +486,7 @@ impl CanvasStore {
         // WAL 下应用崩溃不丢已提交数据；NORMAL 省掉每次提交的强制刷盘，只在系统断电时可能丢最后几次提交。
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if !(0..=CANVAS_SCHEMA_VERSION).contains(&version) {
+        if version != 6 && !(0..=CANVAS_SCHEMA_VERSION).contains(&version) {
             return Err(CanvasError::UnsupportedSchema(version));
         }
         if version < CANVAS_SCHEMA_VERSION {
@@ -681,6 +683,7 @@ impl CanvasStore {
             "INSERT INTO canvas (canvas_id, title, created_at, updated_at, paper, layout) VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
             params![canvas_id, title, now, paper, layout],
         )?;
+        separate_canvas_layout(&tx, canvas_id, layout.as_deref())?;
         // 有自选名单时，新画布占用一个名额加入名单。
         let has_list: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM canvas_writable)", [], |r| r.get(0))?;
         if has_list {
@@ -697,15 +700,26 @@ impl CanvasStore {
             Some(limit) => Some(writable_ids(&self.conn, limit)?),
             None => None,
         };
-        let mut stmt = self.conn.prepare(
-            "SELECT canvas_id, title, created_at, updated_at, paper, layout, generation FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC, canvas_id",
-        )?;
+        let query = if folders::enabled(&self.conn)? {
+            "SELECT canvas_id,title,created_at,updated_at,paper,layout,generation,organization
+             FROM canvas LEFT JOIN canvas_classification USING(canvas_id)
+             WHERE deleted_at IS NULL ORDER BY updated_at DESC,canvas_id"
+        } else {
+            "SELECT canvas_id,title,created_at,updated_at,paper,layout,generation,NULL
+             FROM canvas WHERE deleted_at IS NULL ORDER BY updated_at DESC,canvas_id"
+        };
+        let mut stmt = self.conn.prepare(query)?;
         let rows = stmt.query_map([], |r| {
             let paper: Option<String> = r.get(4)?;
             // 读不懂的纸张设置（例如以后的新字段）按默认纸张显示，不影响打开画布。
             let paper = paper.and_then(|text| serde_json::from_str(&text).ok());
             let layout: Option<String> = r.get(5)?;
-            let layout = layout.and_then(|text| serde_json::from_str(&text).ok());
+            let mut layout = layout.and_then(|text| serde_json::from_str(&text).ok());
+            if let Some(text) = r.get::<_, Option<String>>(7)? {
+                let org = serde_json::from_str(&text).map_err(|error|
+                    rusqlite::Error::FromSqlConversionFailure(7,rusqlite::types::Type::Text,Box::new(error)))?;
+                layout.get_or_insert_with(library::blank).extra.insert("organization".into(),org);
+            }
             Ok(CanvasInfo { canvas_id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, writable: true, paper, layout, generation: r.get(6)? })
         })?;
         let mut out = Vec::new();
@@ -823,7 +837,9 @@ impl CanvasStore {
         }
         let saved = layout.map(|value| library::editor_layout(&tx, canvas_id, value)).transpose()?;
         let layout_changed = if let Some(layout) = &saved {
-            let text = layout.encode()?;
+            let mut geometry = layout.clone();
+            if folders::enabled(&tx)? { geometry.extra.remove("organization"); }
+            let text = geometry.encode()?;
             let changed = tx.execute(
                 "UPDATE canvas SET layout = ?2 WHERE canvas_id = ?1 AND layout IS NOT ?2",
                 params![canvas_id, text],

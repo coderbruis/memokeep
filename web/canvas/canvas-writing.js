@@ -36,7 +36,8 @@
     function append({ note, element }) {
       if (!note?.handwriting || (element.elementId && ctx.layers && !ctx.layers.canEdit(element))) return;
       const b = element.bounds;
-      words.push({ note, element, x: b.minX, y: b.maxY, end: b.maxX, h: note.size || note.h, text: note.text });
+      words.push({ note, element, x: b.minX, y: b.maxY, end: b.maxX, h: note.size || note.h,
+        text: note.text, symbol: NS.isSymbolText(note.text) });
     }
     for (const entry of ctx.cache.values()) append(entry);
     // 与画布原笔使用相同单位。只从当前插入点向左收集连续的同行文字。
@@ -54,7 +55,7 @@
         if (t.end > edge + (before ? .2 * h : margin(t))) continue;
         const space = /[a-z]$/i.test(t.text) && (/^[a-z]/i.test(before) || (!before && edge - t.end > .2 * h));
         before = t.text + (space ? ' ' : '') + before;
-        heights.push(t.h);
+        if (!t.symbol) heights.push(t.h);
         edge = t.x;
         if ([...before].length >= 20) break;
       }
@@ -64,23 +65,48 @@
     function place(box, text) {
       const bottom = box.y + box.h, h = box.h;
       const center = box.y + h / 2;
-      const near = words.filter(w => w.h > h * .68 && w.h < h * 1.85 &&
-        w.end > box.x - h * 12 && w.x < box.x + box.w + h * 12);
-      const row = near.filter(w => Math.abs(w.y - w.h / 2 - center) <= Math.max(h, w.h) * .55)
-        .sort((a, b) => a.x - b.x);
+      // 独立标点借用邻字的字号与行基线，避免句号、逗号、冒号在行间忽高忽低。
+      if (NS.isSymbolText(text)) {
+        const adjacent = words.filter(w => !w.symbol && w.end >= box.x - 1.6 * w.h &&
+          w.x <= box.x + box.w + 1.6 * w.h && center >= w.y - 1.1 * w.h && center <= w.y + .2 * w.h);
+        const size = settings.fixedSize || median(adjacent.map(w => w.h)) || h;
+        const base = adjacent.length ? median(adjacent.map(w => w.y)) : null;
+        return { box: base !== null ? { x: box.x, y: base - size, w: Math.max(box.w, size * .42), h: size } : { ...box }, size };
+      }
+      const near = words.filter(w => !w.symbol && w.end > box.x - h * 12 && w.x < box.x + box.w + h * 12);
+      const similar = w => w.h > h * .68 && w.h < h * 1.85;
+      const aligned = w => Math.abs(w.y - w.h / 2 - center) <= Math.max(h, w.h) * .55;
+      let row = near.filter(w => similar(w) && aligned(w));
+      let previousSize = 0;
+      if (settings.uniform && !row.length) {
+        // 停笔后首字可能偏大或偏小。按位置找紧邻的正文，再用中位数排除大标题。
+        const adjacent = near.filter(w => Math.max(box.x - w.end, w.x - box.x - box.w) <= 2 * Math.max(h, w.h));
+        const bodyHeight = group => {
+          const size = median(group.map(w => w.h));
+          return h >= .5 * size && h <= 1.8 * size ? size : 0;
+        };
+        const ruling = step && ratio ? Math.round(bottom / step) : null;
+        const neighbors = adjacent.filter(w => ruling === null ? aligned(w) :
+          Math.abs(w.y - w.h / 2 - center) < step / 2 && (aligned(w) || Math.round(w.y / step) === ruling));
+        if (bodyHeight(neighbors)) row = neighbors;
+        // 换行缩进时只借上一行的字号，不能沿用上一行基线。
+        else if (ruling !== null) previousSize = bodyHeight(adjacent.filter(w => Math.round(w.y / step) === ruling - 1));
+      }
+      row.sort((a, b) => a.x - b.x);
       const left = row.filter(w => w.x < box.x).at(-1);
       const right = row.find(w => w.x >= box.x);
-      const above = near.filter(w => Math.abs(w.x - box.x) < .65 * h && bottom - w.y > h * .8 && bottom - w.y < h * 2.4)
+      const above = !row.length && near.filter(w => similar(w) && Math.abs(w.x - box.x) < .65 * h &&
+        bottom - w.y > h * .8 && bottom - w.y < h * 2.4)
         .sort((a, b) => b.y - a.y)[0];
       const normal = p.count >= 5 && Math.abs(h - p.height) < .22 * h;
-      const ref = median(row.map(w => w.h)) || above?.h || (normal ? .75 * h + .25 * p.height : h);
+      const ref = median(row.map(w => w.h)) || above?.h || previousSize || (normal ? .75 * h + .25 * p.height : h);
       const size = settings.fixedSize || (settings.uniform ? ref : h);
       let baseline = bottom, x = box.x;
       if (row.length) {
         baseline = median(row.map(w => w.y));
       } else if (above && settings.uniform) {
         const lineMul = Number.isFinite(settings.lineHeight) && settings.lineHeight >= 1.1 && settings.lineHeight <= 2.0 ? settings.lineHeight : 1.4;
-        const prior = words.filter(w => Math.abs(w.x - above.x) < h * .55 &&
+        const prior = words.filter(w => !w.symbol && Math.abs(w.x - above.x) < h * .55 &&
           above.y - w.y > h * .9 && above.y - w.y < h * 2.3);
         const autoLead = median(prior.map(w => above.y - w.y)) || ref * 1.45;
         baseline = above.y + (Math.abs(lineMul - 1.4) > 0.01 ? size * lineMul : autoLead);
@@ -98,18 +124,28 @@
         x = edge + (latin ? Math.max(size * .28, pad) : pad);
       }
       // 保留左右安全间隔，不把当前位置的误差逐字累积到下一笔的书写区域。
-      const min = edge + size * .055;
+      let min = edge + size * .055;
       const single = /^\p{Script=Han}$/u.test(text);
-      const natural = single ? Math.max(box.w, size * .85) : box.w;
-      const max = Math.min(box.x + natural, right ? right.x - size * .055 : Infinity);
-      x = Math.max(min, box.x + clamp(x - box.x, -.2 * h, .12 * box.w) * ratio);
+      // 窄竖的墨迹宽度远小于数字的印刷宽度。以原笔中心为准给数字留出空间，仍受左右邻字限制。
+      const numeric = NS.isNumericText(text);
+      const em = numeric ? [...text].reduce((sum, ch) => sum + (ch === '1' ? .36 : /\d/.test(ch) ? .54 : .32), 0) : 0;
+      const natural = Math.max(box.w, size * (single ? .85 : em));
+      const start = numeric ? box.x - (natural - box.w) / 2 : box.x;
+      let max = Math.min(start + natural, right ? right.x - size * .055 : Infinity);
+      // 点号不参与基线计算，但扩宽窄数字时不能盖住它。
+      if (numeric) for (const mark of words) {
+        if (!mark.symbol || mark.y < box.y || mark.element.bounds.minY > bottom) continue;
+        if (mark.end <= box.x) min = Math.max(min, mark.end);
+        if (mark.x >= box.x + box.w) max = Math.min(max, mark.x);
+      }
+      x = Math.max(min, start + clamp(x - box.x, -.2 * h, .12 * box.w) * ratio);
       const width = Math.min(natural, max - x);
       if (width < box.w * .45) return null;
       const y = row.length && (settings.uniform || (step && ratio)) ? baseline : bottom + (baseline - bottom) * ratio;
       const previousSlant = left && gap < 1 && left.text === text ? left.note.handwriting.style?.slant : undefined;
       return { gap, previousSlant, box: { x, y: y - size, h: size, w: width } };
     }
-    function resolve(ranks, before, hint, split, box) {
+    function resolve(ranks, before, hint, split, box, digitPair) {
       // 回头补字时右侧可能已有美化文字，只参考紧邻的同一行。
       const end = box.x + box.w;
       const right = words.filter(t => t.x >= end - box.h * .16 && t.x < end + 6 * box.h &&
@@ -121,7 +157,7 @@
         after += t.text;
         edge = t.end;
       }
-      return resolveInk(ranks, before, hint, p.fixes, split, after);
+      return resolveInk(ranks, before, hint, p.fixes, split, after, digitPair);
     }
     return { append, place, context, tilt: p.tilt, resolve };
   }
@@ -242,7 +278,7 @@
     if (matches(next) && !matches(first)) return next;
   }
   // 两次轨迹的名次不可当作独立概率。仅在两榜前列交集内比较，冲突没有旁证时保留原笔。
-  function resolveInk({ original, review, vision, alternatives = [] }, before, hint, fixes, split, after) {
+  function resolveInk({ original, review, vision, alternatives = [] }, before, hint, fixes, split, after, digitPair) {
     const reject = { accepted: false };
     if (!NS.isWordText(original?.[0]) || !NS.isWordText(review?.[0])) return reject;
     const pool = [...new Set([...original, ...review, ...alternatives])].filter(NS.isWordText);
@@ -253,7 +289,12 @@
     const first = original[0], second = review[0];
     const unique = list => list.length === 1 ? list[0] : undefined;
     let text;
-    if (vision) {
+    // 两列独立且左窄右高时，优先核对两榜共同支持的两位数。识图冲突或数字有歧义则保留原迹。
+    if (digitPair && common.some(t => /^1\d$/.test(t))) {
+      const digits = common.filter(t => /^\d{2}$/.test(t));
+      const confirmed = vision || hint;
+      text = confirmed ? digits.find(t => t === confirmed) : first === second && digits.includes(first) ? first : unique(digits);
+    } else if (vision) {
       if (common.includes(vision) && (vision === first || vision === second || vision === hint ||
           (first === second && vision === secondChoice(original, review, before, after, vision)))) text = vision;
     } else if (hint && common.includes(hint) && (hint === first || hint === second)) {

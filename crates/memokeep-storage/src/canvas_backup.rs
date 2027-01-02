@@ -1,6 +1,6 @@
 //! 把画布库（`canvas.sqlite3`）放进工作空间备份：备份扩展命名空间 `canvas`。
 //!
-//! - 备份时用 `VACUUM INTO` 拷一份一致的快照，作为一个附件放进同一个备份文件。没有画布时不加这部分，
+//! - 备份时用 `VACUUM INTO` 拷一份一致的快照，作为一个附件放进同一个备份文件。没有画布和目录时不加这部分，
 //!   备份保持版本 1，旧版也能打开。
 //! - 画布在单独的库里，不能和主库同一个事务提交。所以恢复分两步：[`BackupExtension::restore`] 只把备份里的
 //!   画布写成临时文件并检查能打开（主库事务失败时由宿主调用 [`CanvasBackup::discard`] 删掉）；主库提交成功后，
@@ -76,8 +76,8 @@ impl CanvasBackup {
         sidecar(&self.path, &format!(".{tag}-{}", uuid::Uuid::new_v4()))
     }
 
-    /// 画布内容的修改标记：笔画操作流水号 + 画布列表 + 可写名单。任何写入都会改变它。
-    fn marker(conn: &Connection) -> Result<String, BackupError> {
+    /// v6 的目录升级不产生笔画流水，独立归类与目录也参与快照缓存校验。
+    fn marker(conn: &Connection, version: i64) -> Result<String, BackupError> {
         let text: String = conn
             .query_row(
                 "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'canvas_op_journal'), 0)
@@ -92,10 +92,26 @@ impl CanvasBackup {
         let floor = if conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='canvas_meta')", [], |r| r.get::<_,bool>(0)).map_err(sql)? {
             super::canvas::journal_floor(conn).map_err(|err| failure(err.to_string()))?
         } else { 0 };
-        Ok(format!("{:x}", Sha256::digest(format!("{text}|{floor}").as_bytes())))
+        let mut digest = Sha256::new();
+        digest.update(format!("{text}|{floor}|{version}"));
+        if version == 6 {
+            for query in [
+                "SELECT json_array(id,parent,name,color,revision) FROM canvas_folders ORDER BY id",
+                "SELECT json_array(canvas_id,folder_id,favorite,extensions,revision) FROM canvas_organization ORDER BY canvas_id",
+                "SELECT json_array(canvas_id,position,tag) FROM canvas_tags ORDER BY canvas_id,position",
+            ] {
+                let mut stmt = conn.prepare(query).map_err(sql)?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?;
+                digest.update([0]);
+                for row in rows {
+                    digest.update(row.map_err(sql)?.as_bytes());
+                }
+            }
+        }
+        Ok(format!("{:x}", digest.finalize()))
     }
 
-    /// 当前画布的快照；没有画布库或库里没有任何画布时为 `None`。
+    /// 仅有空目录或颜色也必须进入备份。
     fn snapshot(&self) -> Result<Option<Vec<u8>>, BackupError> {
         if !self.path.is_file() {
             return Ok(None);
@@ -104,10 +120,14 @@ impl CanvasBackup {
         let has_table: bool = conn
             .query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas')", [], |r| r.get(0))
             .map_err(sql)?;
-        if !has_table || !conn.query_row("SELECT EXISTS (SELECT 1 FROM canvas)", [], |r| r.get::<_, bool>(0)).map_err(sql)? {
+        let metadata = conn.unchecked_transaction().map_err(sql)?;
+        let version: i64 = metadata.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(sql)?;
+        if !has_table || (!metadata.query_row("SELECT EXISTS (SELECT 1 FROM canvas)", [], |r| r.get::<_, bool>(0)).map_err(sql)?
+            && (version != 6 || !metadata.query_row("SELECT EXISTS (SELECT 1 FROM canvas_folders)", [], |r| r.get::<_, bool>(0)).map_err(sql)?)) {
             return Ok(None);
         }
-        let marker = Self::marker(&conn)?;
+        let marker = Self::marker(&metadata, version)?;
+        metadata.commit().map_err(sql)?;
         let mut cache = self.cache.lock().map_err(|_| failure("画布备份状态已损坏"))?;
         if let Some((cached, bytes)) = cache.as_ref() {
             if *cached == marker {
@@ -143,6 +163,16 @@ impl CanvasBackup {
             store.reset_device_id().map_err(|error| failure(format!("备份里的画布无法打开：{error}")))?;
             drop(store);
             let conn = Connection::open(&temp).map_err(sql)?;
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(sql)?;
+            if version == 6 {
+                Self::marker(&conn, version)?;
+                let valid: bool = conn.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+                        AND (SELECT count(*) FROM canvas_folders)=(SELECT count(*) FROM canvas_paths)",
+                    [], |r| r.get(0),
+                ).map_err(sql)?;
+                if !valid { return Err(failure("备份中的画布目录关系不完整")); }
+            }
             let count: i64 = conn.query_row("SELECT COUNT(*) FROM canvas WHERE deleted_at IS NULL", [], |r| r.get(0)).map_err(sql)?;
             Ok(usize::try_from(count).unwrap_or(0))
         })();
@@ -238,7 +268,7 @@ impl BackupExtension for CanvasBackup {
                 let (temp, count) = self.check(&attachment.bytes)?;
                 remove_with_sidecars(&temp);
                 summary.attachments = 1;
-                summary.warnings.push(format!("恢复后，画布将替换为备份中的 {count} 张；当前画布只能通过撤销本次恢复取回。"));
+                summary.warnings.push(format!("恢复后将使用备份中的 {count} 张画布及目录。当前画布和目录只能通过撤销本次恢复取回。"));
             }
             None if snapshot.is_some_and(|s| s.metadata.get("empty").and_then(Value::as_bool) == Some(true)) => {
                 summary.warnings.push("恢复后将没有画布；当前画布只能通过撤销本次恢复取回。".into());

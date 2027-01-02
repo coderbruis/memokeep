@@ -211,7 +211,7 @@ test('前一笔的美化任务已排队时，后一笔仍须等新的停笔计�
   assert.equal(natural.pending, false);
 });
 
-function penEdits() {
+function penEdits(clock = {}) {
   const dom = { created: 0, replaced: 0, writes: 0 };
   const node = () => ({
     classList: { toggle() {}, remove() {} },
@@ -221,7 +221,7 @@ function penEdits() {
     setAttribute(key, value) { dom.writes++; this.attrs[key] = String(value); },
     replaceChildren(...children) { dom.replaced++; this.children = children; },
   });
-  const context = vm.createContext({ clearTimeout, setTimeout,
+  const context = vm.createContext({ clearTimeout, setTimeout, ...clock,
     document: { createElement: node, createElementNS() { dom.created++; return node(); } } });
   for (const file of ['tools', 'canvas-viewport', 'canvas-edit-tools']) {
     vm.runInContext(fs.readFileSync(path.join(dir, file + '.js'), 'utf8'), context);
@@ -315,6 +315,30 @@ test('停笔前快速平移，整板中仍存在的笔迹可自动美化，撤�
     assert.equal(writes.length, state === 'offscreen' ? 1 : 0, state);
     assert.equal(step.added[0].payload, state === 'offscreen' ? 50 : 0);
   }
+});
+
+test('原迹美化 Worker 超时后释放写队列，丢弃迟到结果且原笔可恢复', async () => {
+  const timers = new Map();
+  const { ctx, element, edit, writes, full } = penEdits({
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  let finish;
+  ctx.ink.restyle = () => new Promise(resolve => { finish = resolve; });
+  edit.natural.add({ added: [element] });
+  const pending = edit.natural.flush();
+  await new Promise(setImmediate);
+  assert.equal(timers.size, 1);
+  const [[expire, delay]] = timers;
+  assert.ok(delay > 0 && delay <= 4000);
+  expire();
+  await assert.rejects(pending, /美化超时/);
+  finish([{ bytes: 20, bounds: [60, 40, 80, 60] }]);
+  await new Promise(setImmediate);
+  assert.equal(edit.natural.pending, false);
+  assert.equal(full.get('raw').element, element);
+  assert.equal(writes.length, 0);
+  assert.equal(timers.size, 0);
 });
 
 test('套索点美化后立即完成、换工具或重排，保留已确认的写入且不重开选框', async () => {

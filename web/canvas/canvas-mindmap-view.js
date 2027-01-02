@@ -18,15 +18,8 @@
     const cards = NS.svg('<rect x="3" y="7" width="14" height="12" rx="2.5"/><path d="M6 3.5h12.5a2 2 0 0 1 2 2V15"/>');
     const layers = NS.svg('<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/>');
     controls.innerHTML = `
-      <div class="mkc-mm-left mkc-glass">
-        ${button('edit', NS.svg(NS.ICON.mindmap) + '脑图', '脑图编辑')}
-        ${button('annotation', pen + '批注笔', '自由手写批注')}
-        ${button('convert', NS.svg(NS.ICON.lasso) + '转节点', '圈选笔迹转节点')}
-      </div>
       <div class="mkc-mm-top mkc-glass">
-        ${button('exit', '', '退出脑图，返回书写')}
         ${button('theme', '<i></i>', '切换主题色')}
-        ${button('toggle', layers + '<span></span>')}
         ${button('cards', cards + '制卡 <i></i>')}
       </div>
       <div class="mkc-mm-bar mkc-glass">
@@ -35,6 +28,10 @@
         ${button('cards', '制卡')}${button('detach', '拆出')}${button('delete', '删除', '删除节点及其分支')}
       </div>
       <div class="mkc-mm-bottom mkc-glass">
+        ${button('edit', NS.svg(NS.ICON.mindmap) + '脑图', '脑图编辑')}
+        ${button('annotation', pen + '批注笔', '自由手写批注')}
+        ${button('toggle', layers + '<span></span>', '显示或隐藏手写批注')}
+        ${button('convert', NS.svg(NS.ICON.lasso) + '转节点', '圈选笔迹转节点')}
         ${button('root', '＋ 中心主题')}${button('child', '＋ 子节点')}${button('sibling', '↳ 同级')}
         ${button('tidy', '✨ 一键整齐排版')}${button('layout', '布局：向右树')}${button('cards', '🗂 分支批量制卡')}
         ${button('write', '手写节点', '在空白处写一个独立节点')}
@@ -255,7 +252,7 @@
       if (drag) { bar.hidden = true; return; }
       const n = visible.get(selected);
       world.classList.toggle('writing', !!draft || annotating);
-      exit.textContent = '‹　' + (info?.title || '手写脑图');
+      exit.title = '退出「' + (info?.title || '手写脑图') + '」，返回书写';
       find('edit').classList.toggle('on', !annotating && !draft);
       find('annotation').classList.toggle('on', annotating);
       find('toggle').classList.toggle('on', annotations);
@@ -268,8 +265,10 @@
       for (const b of bottom.children) {
         const key = b.dataset.mm;
         if (draft) b.hidden = !['cancel', 'finish'].includes(key);
+        else if (annotating) b.hidden = !['edit', 'annotation', 'toggle', 'write', 'clear', 'exit'].includes(key);
+        else if (['edit', 'annotation', 'toggle', 'convert', 'exit'].includes(key)) b.hidden = false;
         else if (key === 'root') b.hidden = !!n;
-        else if (key === 'clear') b.hidden = !annotating;
+        else if (key === 'clear') b.hidden = true;
         else if (key === 'write') b.hidden = false;
         else b.hidden = ['cancel', 'finish'].includes(key) || !current || (!n && ['child', 'sibling'].includes(key));
       }

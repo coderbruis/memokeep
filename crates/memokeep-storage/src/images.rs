@@ -67,7 +67,7 @@ pub fn save(path: &Path, encoded: &str, name: &str) -> Result<SavedImage, Storag
         .replace(['\r', '\n', '\t'], " ");
     let name: String = name.trim().chars().take(160).collect();
     let db = connect(path)?;
-    db.execute("INSERT INTO note_image VALUES (?1, ?2)", params![id, bytes])?;
+    db.execute("INSERT INTO note_image(id,payload) VALUES (?1, ?2)", params![id, bytes])?;
     Ok(SavedImage {
         file_name: format!("{id}.{extension}"),
         reference: format!("memokeep-image://{id}"),
@@ -129,7 +129,7 @@ pub fn delete_unreferenced(path: &Path, id: &str) -> Result<bool, StorageError> 
     let reference = format!("memokeep-image://{id}");
     if crate::records::installed_on(&tx)? {
         let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace_record WHERE instr(lower(payload),?1)>0)", [&reference], |row| row.get(0))?;
-        if referenced { tx.commit()?; return Ok(false); }
+        if referenced || crate::domains::references(&tx,&reference)? { tx.commit()?; return Ok(false); }
     }
     let count = tx.execute(
         "DELETE FROM note_image WHERE id = ?1 AND NOT EXISTS (

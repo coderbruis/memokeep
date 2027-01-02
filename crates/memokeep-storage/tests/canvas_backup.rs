@@ -196,3 +196,36 @@ fn compaction_invalidates_cached_snapshot_and_restore_keeps_the_floor() -> R {
     assert_eq!(restored.journal_after(base.seq, 10)?[0].seq, base.seq + 1);
     Ok(())
 }
+
+#[test]
+fn folder_upgrade_invalidates_cached_snapshot_and_empty_folders_restore_without_boards() -> R {
+    use memokeep_storage::canvas::Folder;
+    for with_board in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (source, source_canvas) = workspace(root.path(), "source")?;
+        let (target, target_canvas) = workspace(root.path(), "target")?;
+        if with_board { add_canvas(&source_canvas, "笔记", 1)?; }
+        let backup = CanvasBackup::new(source_canvas.clone());
+        let file = root.path().join("portable.json");
+        backup::export_with_extensions(&source, &root.path().join("before.json"), &[&backup])?;
+        CanvasStore::open(&source_canvas)?.upgrade_folders(&[
+            Folder { path: "资料/未分类".into(), color: Some("blue".into()) },
+        ])?;
+        backup::export_with_extensions(&source, &file, &[&backup])?;
+        let restored = CanvasBackup::new(target_canvas.clone());
+        let preview = backup::preview_with_extensions(&target, &file, &[&restored])?;
+        backup::apply_preview_with_extensions(&target, &preview.token, &[&restored])?;
+        restored.finish()?;
+        backup::refresh_extension_undo(&target, &[&restored])?;
+        let folders = CanvasStore::open(&target_canvas)?.folders()?;
+        assert!(folders.iter().any(|f| f.path == "资料/未分类" && f.color.as_deref() == Some("blue")));
+        assert_eq!(titles(&target_canvas)?.len(), usize::from(with_board));
+        assert!(backup::can_undo_with_extensions(&target, &[&restored])?);
+        // A directory-only edit must invalidate an undo even without a stroke.
+        rusqlite::Connection::open(&target_canvas)?.execute(
+            "UPDATE canvas_folders SET color='red',revision=revision+1 WHERE name='未分类'", [],
+        )?;
+        assert!(!backup::can_undo_with_extensions(&target, &[&restored])?);
+    }
+    Ok(())
+}
